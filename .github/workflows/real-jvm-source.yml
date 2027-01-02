@@ -4,11 +4,28 @@ on:
   pull_request:
     paths:
       - .github/workflows/real-jvm-source.yml
+      - native/windows/src/process.cc
+      - scripts/lib/verifier-source-loader.mjs
       - scripts/verify-jvm.mjs
+      - scripts/rea.mjs
+      - .github/actions/windows-cross-compiler/action.yml
+      - scripts/lib/owned-mcp-stdio.mjs
+      - src/process/OwnedMcpStdioTransport.ts
+      - scripts/lib/mcp-verifier-results.mjs
+      - scripts/lib/verifier-run.mjs
+      - scripts/lib/verify-commands.mjs
+      - scripts/lib/verifier-command-owner.mts
+      - scripts/lib/windows-owned-command.mjs
       - scripts/verify/jvm/**
+      - scripts/lib/complete-evidence.mjs
+      - scripts/lib/verifier-cleanup.mjs
+      - scripts/lib/verifier-fixture.mjs
       - src/jvm/**
       - src/domain/jvm/**
       - src/contracts/jvm/**
+      - src/windows/WindowsNativeLoader.ts
+      - src/windows/WindowsOwnedProcess.ts
+      - src/application/analysisView/AnalysisViewService.ts
       - src/cli/jvmCommands.ts
       - src/composition/jvm.ts
   workflow_dispatch:
@@ -24,12 +41,33 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
-            .github/actions
-            native/windows
-            scripts/lib
-            src/domain
-            src/kernel
+            /.gitattributes
+            /.npmrc
+            /.nvmrc
+            /package.json
+            /.github/actions/windows-cross-compiler/action.yml
+            /.github/actions/ubuntu-archive/action.yml
+            /.github/actions/host-apt-packages/action.yml
+            /native/windows/
+            /scripts/build-windows-native.mjs
+            /scripts/verify-windows-native-artifact.mjs
+            /scripts/lib/verifier-source-loader.mjs
+            /src/domain/binaryContainer.ts
+            /src/domain/dosMz*.ts
+            /src/domain/keyedCollection.ts
+            /src/domain/parseFailure.ts
+            /src/domain/peCoffHeader*.ts
+            /src/domain/peOptionalHeader*.ts
+            /src/domain/peSectionHeader*.ts
+            /src/domain/result.ts
+            /src/domain/virtualFileMapping.ts
+            /src/domain/windowsNativeArtifact*.ts
+            /src/kernel/isSafeByteRange.ts
+            /src/kernel/partitionPoint.ts
+            /src/kernel/reportedSystemCode.ts
+            /src/kernel/sha256Hex.ts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -83,6 +121,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/
+            !/website/
+            !/.cursor-plugin/
+            !/.github/workflows/
+            !/CHANGELOG.md
+            !/assets/rea-plugin.png
+            !/licenses/
+            !/scripts/*website*.py
+            !/scripts/*/
+            /scripts/lib/
+            !/scripts/verify-*.mjs
+            /scripts/verify-jvm.mjs
+            /scripts/verify-windows-native-artifact.mjs
+            /scripts/verify/jvm/
+            !/src/**/*.fixture.ts
+            !/src/**/*.test.ts
+            !/tests/
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -109,6 +167,7 @@ jobs:
             root="$(cygpath -u "$root")"
           fi
           mkdir -p "$root/input"
+          bash scripts/verify/jvm/fetch-vineflower.sh "$root/input/vineflower.jar"
           cd "$root"
           "$jdk/bin/java" -XshowSettings:properties -version 2>&1 | tee runtime.txt
           grep -E 'java\.specification\.version = 21[[:space:]]*$' runtime.txt
@@ -118,10 +177,6 @@ jobs:
             *) exit 1 ;;
           esac
           grep -E "os\\.arch = ${arch}[[:space:]]*$" runtime.txt
-          curl --proto '=https' --fail --silent --show-error --retry 3 \
-            https://repo.maven.apache.org/maven2/org/vineflower/vineflower/1.12.0/vineflower-1.12.0.jar \
-            -o input/vineflower.jar
-          node -e 'const crypto=require("node:crypto");const bytes=require("node:fs").readFileSync("input/vineflower.jar");require("node:assert/strict").equal(crypto.createHash("sha256").update(bytes).digest("hex"),"1dfcfe974395734fa467ce620661c7623d05ba83670de0529b1fbd63ff548b9d")'
           if [[ "$RUNNER_OS" == Windows ]]; then
             "$jdk/bin/jpackage" --type app-image --name vineflower --win-console \
               --runtime-image "$jdk" --input input --main-jar vineflower.jar \

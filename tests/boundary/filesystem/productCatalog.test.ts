@@ -9,6 +9,11 @@ import {
   createTestTempFile,
 } from "../../fixtures/temporaryDirectory.js";
 
+import { processTest } from "../../support/process/processFixture.js";
+import {
+  providerCatalog,
+  toolFamilyCatalog,
+} from "../../../scripts/lib/catalog-builders.mjs";
 import { BYTE_ENTROPY_PROVIDER } from "../../../src/domain/investigationProviders.js";
 import { SUPPORTED_CLIENT_DEFINITIONS } from "../../../src/application/SupportedClients.js";
 import { CLI_COMMAND_NAMES } from "../../../src/contracts/catalog/catalogIdentity.js";
@@ -16,6 +21,7 @@ import { createCli } from "../../../src/cli.js";
 import { cliCommands } from "../../../src/cli/commandRegistry.js";
 import { FRIDA_PROVIDER_IDENTITY } from "../../../src/frida/FridaProviderIdentity.js";
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
+import { compareBrowserScenariosInputSchema } from "../../../src/domain/browserScenarioDiffValues.js";
 import {
   HOPPER_OPERATIONS,
   HOPPER_PROVIDER_IDENTITY,
@@ -46,24 +52,103 @@ import {
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 
 describe("canonical product catalog", () => {
-  it("admits every documented browser scenario through the named contract", async () => {
+  it("orders catalog identifiers by code unit across inventories", () => {
+    const names = ["alpha_1", "alpha0"];
+    const expected = ["alpha0", "alpha_1"];
+    const contracts = names.map((name) => ({ name }));
+    const entries = names.map((name) => ({
+      name,
+      source: { kind: "host" as const },
+      operations: [],
+      definition: {
+        run: () => {
+          throw new Error("Unexpected command execution");
+        },
+      },
+    }));
+    const toolContracts = {
+      TOOL_CONTRACTS: contracts,
+      TOOL_CONTRACT_GROUPS: {},
+    };
+    const tools = toolFamilyCatalog({
+      toolContracts,
+      toolFamilies: {
+        TOOL_FAMILY_DEFINITIONS: [
+          { id: "example", surface: "example", contracts },
+        ],
+      },
+      catalogIdentity: {
+        DEFAULT_CATALOG_IDENTITY: { counts: { mcp_tools: contracts.length } },
+      },
+    });
+    const providers = names.map((id) => ({
+      identity: { id, name: id, version: null },
+      operations: names,
+    }));
+    const catalog = providerCatalog({
+      toolContracts,
+      capabilityDeclarations: {
+        CAPABILITY_DECLARATIONS: { example: { providers } },
+      },
+    });
+    expect({
+      commands: createCliInventory(entries).primary,
+      tools: tools.families[0]?.tools,
+      providers: catalog.map(({ id }) => id),
+      capabilities: catalog[0]?.capabilities,
+    }).toEqual({
+      commands: expected,
+      tools: expected,
+      providers: expected,
+      capabilities: expected,
+    });
+  });
+
+  processTest(
+    "checks the generated product catalog with LC_ALL set to lt_LT.UTF-8",
+    async ({ processes }) => {
+      const result = await processes.run(
+        process.execPath,
+        ["scripts/generate-product-catalog.mjs", "--check"],
+        {
+          cwd: root,
+          env: { ...process.env, LC_ALL: "lt_LT.UTF-8", LANG: "lt_LT.UTF-8" },
+        },
+      );
+      expect(result.exitCode, result.stderr).toBe(0);
+    },
+  );
+
+  it("admits documented browser scenarios and normalization policies through their contracts", async () => {
     const guide = await readFile(
       join(root, "docs/guides/web/browser-scenario-contract.md"),
       "utf8",
     );
-    const examples = [
-      ...guide.matchAll(/```json\r?\n([\s\S]*?)\r?\n```/gu),
-    ].map((match) => match[1] ?? "");
+    const sections = guide.split(/(?=^## )/mu);
+    const comparison = sections.find((section) =>
+      /^## Scenario comparison\r?$/mu.test(section),
+    );
+    if (comparison === undefined)
+      throw new Error("Missing browser scenario comparison documentation");
+    const readExamples = (section: string): unknown[] =>
+      [...section.matchAll(/```json\r?\n([\s\S]*?)\r?\n```/gu)].map(
+        (match): unknown => JSON.parse(match[1] ?? ""),
+      );
+    const examples = sections
+      .filter((section) => section !== comparison)
+      .flatMap(readExamples);
     expect(examples.length).toBeGreaterThanOrEqual(2);
     const contract = TOOL_CONTRACTS.find(
       ({ name }) => name === "capture_browser_scenario",
     );
     if (contract === undefined)
       throw new Error("Missing browser scenario contract");
-    for (const example of examples)
-      expect(contract.inputSchema.safeParse(JSON.parse(example)).success).toBe(
-        true,
-      );
+    for (const example of examples) contract.inputSchema.parse(example);
+
+    const policies = readExamples(comparison);
+    expect(policies.length).toBeGreaterThan(0);
+    for (const policy of policies)
+      compareBrowserScenariosInputSchema.shape.normalization.parse(policy);
   });
 
   it("matches every source-derived build-generated product fact", async () => {
@@ -174,6 +259,69 @@ describe("canonical product catalog drift", () => {
     expect(await skillReferenceIssues(bundle)).toEqual([
       "SKILL.md: missing skill reference: missing.md",
       "SKILL.md: reference escapes installed skill bundle: ../repo-only.md",
+    ]);
+  });
+
+  it("checks rendered skill references and images in document order", async () => {
+    const bundle = await createTestTempDirectory("rea-skill-links-");
+    await writeFile(join(bundle, "local guide.md"), "Guide");
+    await writeFile(
+      join(bundle, "SKILL.md"),
+      [
+        '[local](local%20guide.md?view=1#intro "Guide")',
+        '[missing](missing.md "Guide")',
+        "[outside][external]",
+        '![image](picture.png "Diagram")',
+        "[public](https://example.test/guide)",
+        "[section](#intro)",
+        "",
+        "[external]: ../repo.md",
+      ].join("\n"),
+    );
+    expect(await skillReferenceIssues(bundle)).toEqual([
+      "SKILL.md: missing skill reference: missing.md",
+      "SKILL.md: reference escapes installed skill bundle: ../repo.md",
+      "SKILL.md: missing skill reference: picture.png",
+    ]);
+  });
+
+  it("skips same-document and external skill references", async () => {
+    const bundle = await createTestTempDirectory("rea-skill-external-");
+    await writeFile(
+      join(bundle, "SKILL.md"),
+      [
+        "[self]() [query](?view=1) [section](#intro)",
+        "<tel:+123456> <ftp://example.org/file>",
+        '[pic](//example.org/a.png "pic")',
+        "[drive](C:/%00)",
+      ].join("\n"),
+    );
+    expect(await skillReferenceIssues(bundle)).toEqual([
+      "SKILL.md: invalid skill reference: C:/%00",
+    ]);
+  });
+
+  it("ignores skill references in code examples", async () => {
+    const bundle = await createTestTempDirectory("rea-skill-code-");
+    await writeFile(
+      join(bundle, "SKILL.md"),
+      ["`[inline](missing.md)`", "~~~md", "[example](absent.md)", "~~~"].join(
+        "\n",
+      ),
+    );
+    expect(await skillReferenceIssues(bundle)).toEqual([]);
+  });
+
+  it("reports invalid skill references without dropping later issues", async () => {
+    const bundle = await createTestTempDirectory("rea-skill-invalid-");
+    await writeFile(
+      join(bundle, "SKILL.md"),
+      "[bad](%FF) [null](%00) [missing](later.md)",
+    );
+    expect(await skillReferenceIssues(bundle)).toEqual([
+      "SKILL.md: invalid skill reference: %FF",
+      "SKILL.md: invalid skill reference: %00",
+      "SKILL.md: missing skill reference: later.md",
     ]);
   });
 

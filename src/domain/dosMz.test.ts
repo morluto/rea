@@ -55,12 +55,22 @@ describe("DOS MZ load-module validation", () => {
     });
   });
 
+  it("reports the declared image end and measured file length when the load module is cut short", () => {
+    const bytes = dosMz(480);
+    expect(dosHeader(bytes.subarray(0, 400), 400)).toEqual({
+      ok: false,
+      error:
+        "truncated DOS MZ load module: the image ends at byte 512 but the file has 400 bytes",
+    });
+  });
+
   it("uses the actual file length rather than the bounded prefix length", () => {
     const bytes = dosMz(8192);
     expect(dosHeader(bytes.subarray(0, 64), bytes.length).ok).toBe(true);
     expect(dosHeader(bytes.subarray(0, 64))).toMatchObject({
       ok: false,
-      error: "truncated DOS MZ load module",
+      error:
+        "truncated DOS MZ load module: the image ends at byte 8224 but the file has 64 bytes",
     });
   });
 
@@ -194,9 +204,10 @@ describe("DOS MZ load-module validation", () => {
   it("rejects a truncated relocation table even when the file size is known", () => {
     const bytes = dosMz();
     bytes.writeUInt16LE(1, 6);
-    expect(dosHeader(bytes.subarray(0, 30), bytes.length)).toMatchObject({
+    expect(dosHeader(bytes.subarray(0, 30), bytes.length)).toEqual({
       ok: false,
-      error: "truncated DOS MZ relocation table",
+      error:
+        "truncated DOS MZ relocation table: the table ends at byte 32 but only 30 bytes were read",
     });
   });
 });
@@ -471,7 +482,8 @@ it("retains fixed declarations while requesting only a source-bounded relocation
   expect(evidence.relocationTableRead).toEqual({ offset: 0, byteLength: 4104 });
   expect(evidence.dos).toEqual({
     ok: false,
-    error: "truncated DOS MZ relocation table",
+    error:
+      "truncated DOS MZ relocation table: the table ends at byte 4104 but only 64 bytes were read",
   });
   const observed = parseMzHeaderEvidence(bytes.subarray(0, 4104), bytes.length);
   expect(observed.relocationTableRead).toBeUndefined();
@@ -532,7 +544,8 @@ it("keeps independent malformed declarations and the established DOS error prece
   bytes.writeUInt16LE(17, 4);
   expect(dosHeader(bytes.subarray(0, 64), bytes.length)).toEqual({
     ok: false,
-    error: "truncated DOS MZ relocation table",
+    error:
+      "truncated DOS MZ relocation table: the table ends at byte 4104 but only 64 bytes were read",
   });
   expect(dosHeader(bytes)).toEqual({
     ok: false,
@@ -554,7 +567,8 @@ it("keeps declared Windows signatures independent of incomplete DOS relocations"
   });
   expect(evidence.dos).toEqual({
     ok: false,
-    error: "truncated DOS MZ relocation table",
+    error:
+      "truncated DOS MZ relocation table: the table ends at byte 4104 but only 64 bytes were read",
   });
   expect(evidence.relocationTableRead?.byteLength).toBe(4104);
 });

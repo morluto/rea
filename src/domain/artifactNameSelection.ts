@@ -1,3 +1,4 @@
+import { isTruncatedInesSelection } from "./inesContainer.js";
 import { zipPackageFormatForPath } from "./zipPackageFormat.js";
 
 export const hasRiffXma2Filename = (path: string): boolean =>
@@ -19,11 +20,29 @@ export const hasQualcommMbnFilename = (path: string): boolean =>
 export const artifactNameForClassification = (
   selectedPath: string,
   canonicalPath: string,
+  evidence?: { readonly prefix: Buffer; readonly fileSize: number },
 ): string =>
   hasRiffXma2Filename(selectedPath) ||
   namedArtifactFormat(selectedPath) !== undefined ||
   zipPackageFormatForPath(selectedPath) !== undefined ||
   hasQualcommMbnFilename(selectedPath) ||
+  (evidence !== undefined &&
+    isTruncatedInesSelection(
+      selectedPath,
+      evidence.prefix,
+      evidence.fileSize,
+    )) ||
   /\.(?:app|pkg|dmg)$/iu.test(selectedPath)
     ? selectedPath
     : canonicalPath;
+
+export const selectsAsarArchive = (
+  selectedPath: string,
+  canonicalPath: string,
+): boolean =>
+  namedArtifactFormat(
+    artifactNameForClassification(selectedPath, canonicalPath),
+  ) === "asar";
+
+export const asarUnpackedPath = (archive: string): string =>
+  `${archive}.unpacked`;

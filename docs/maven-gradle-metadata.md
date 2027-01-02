@@ -28,14 +28,21 @@ in another `http://maven.apache.org/POM/` model namespace is
 `unsupported_target`, and so is a project in a Maven POM namespace whose
 `modelVersion` names another model. A legacy unqualified project that declares
 another `modelVersion` is read with the 4.0.0 model rules. REA reads structural
-declarations in the project's namespace. A POM is read as UTF-8, as UTF-16
-with a byte order mark, or as ISO-8859-1 when its XML declaration says so; a
-POM that declares another encoding is `unsupported_target`. A Gradle metadata
-object starts with
-`formatVersion`.
+declarations in the project's namespace. REA reads POMs in UTF-8 and
+UTF-16 with a byte order mark. Without a byte order mark, UTF-16 requires
+an XML declaration of `UTF-16LE` or `UTF-16BE` that matches the bytes.
+REA also reads ISO-8859-1 when the XML declaration specifies it. Other
+declared encodings return `unsupported_target`.
+
+A Gradle metadata object starts with `formatVersion`.
 Version `1.1` can omit `component` and `variants`. For other revisions, REA
 also requires a `component` object or `variants` array as format evidence.
 [Gradle Module Metadata 1.1 specification](https://github.com/gradle/gradle/blob/v9.2.1/platforms/documentation/docs/src/docs/design/gradle-module-metadata-latest-specification.md#contents)
+
+`inspect-artifact` recognizes a Maven POM by its XML project element and
+suggests `inspect_maven_gradle_metadata` even if the file has been renamed.
+For a project without a Maven namespace, the reader checks for a direct
+`modelVersion` or `artifactId` child.
 
 ## Observations
 
@@ -86,9 +93,15 @@ row keeps scope, type, optional, classifier, and exclusions as present.
 `optional` is the interpreted boolean and `optional_spelling` keeps the text as
 written, so a `${property}` value stays visible and is listed in `unresolved`
 with `field` `optional`.
-`version_kind` is `literal`, `range`, `dynamic`, `property`, or `missing`;
-`dynamic` is Gradle's `+` prefix (`1.+`) or a `latest.<status>` selector
-(`latest.release`).
+`version_kind` is `literal`, `range`, `dynamic`, `property`, or `missing`.
+For Gradle, a trailing `+` marks a dynamic selector. For example,
+`1.+` reports `dynamic`, while `+1` reports `literal`. A selector starting
+with `latest.` such as `latest.release` also reports `dynamic`. In a Maven
+POM, both `1.+` and `latest.release` report `literal`. The exact uppercase
+[Maven selectors](https://maven.apache.org/ref/3.9.11/maven-resolver-provider/xref/org/apache/maven/repository/internal/DefaultVersionResolver.html#L156)
+`LATEST` and `RELEASE` report `dynamic` in a POM and `literal` in Gradle
+module metadata. A version such as `1.2.RELEASE` remains `literal`. Property
+references take precedence in both formats, so `${major}.+` reports `property`.
 
 For Gradle module metadata, `gradle` records `format_version`,
 `created_by_gradle`, and each variant's name, `org.gradle.category`,
@@ -107,6 +120,39 @@ in `thirdPartyCompatibility.artifactSelector`. REA copies the selector's
 `classifier` and `type` to the dependency row as written, corresponding to
 `<classifier>` and `<type>` in a POM. The selector must be an object. The
 `classifier` and `type` must be strings when present.
+
+Before merging apparent duplicates in `normalized_result.dependencies`,
+compare `classifier` and `type` even within one variant. For example,
+`rea inspect-maven-gradle-metadata demo.module --json` can report two
+`runtimeElements` rows for `org.lwjgl:lwjgl:3.3.3` with type `jar`.
+The classifiers `natives-linux` and `natives-macos-arm64` distinguish
+two platform requests. Removing both artifact selectors leaves two
+rows with `null` in both fields. The row count alone cannot tell you
+how many different artifacts the declarations request.
+
+A dependency can also select a variant by capability, for example a
+library's test fixtures or the build of a plugin for one Gradle version.
+REA copies `requestedCapabilities` to the dependency row as
+`requested_capabilities`, and a variant's own `capabilities` to its entry in
+`gradle.variants`. Each entry has `group`, `name` and `version`. The version
+is `null` when the file omits it, as a request without a version does. Compare
+these fields before merging rows with the same coordinates.
+
+For example, the `gradle70ApiElements` variant in
+`kotlin-gradle-plugin-1.7.20.module` declares
+`org.jetbrains.kotlin:kotlin-gradle-plugin-api:1.7.20` twice. One row requests
+the capability `kotlin-gradle-plugin-api-gradle70`. The other row has no
+`requested_capabilities`. All their other fields are equal.
+
+When a variant or a dependency lacks the field, the file declares no
+capabilities for it. Gradle then uses the coordinates of the variant's module,
+or of the requested module, as the implicit capability. Constraint rows never
+carry the field, because Gradle does not read capabilities from a constraint.
+Older Evidence also omits both fields, without saying whether the file declared
+any.
+
+Both lists must be arrays of objects. The `group`, `name` and `version` of an
+entry must be strings when present, and `version` may also be `null`.
 
 The same string requirement applies to `createdBy.gradle.version`,
 `available-at.url`, `org.gradle.category` and `org.gradle.usage`. Other
@@ -133,10 +179,45 @@ REA interprets familiar fields using the 1.1 rules and reports the limitation.
 Complete byte coverage means the whole file was examined. Declarations specific
 to an unfamiliar format version may still be unreported.
 
-`unresolved` names every property reference in the coordinates, packaging, and
-each dependency's scope, type, classifier, and optional, plus missing
+`unresolved` lists property references from the declarations REA reads,
+including coordinates, packaging and each dependency's version, scope,
+type, classifier and optional, plus missing
 coordinates that a parent would normally supply and other missing coordinates. These are explicit
 unknowns, not guesses.
+
+### Check whether a missing dependency moved into a Maven profile
+
+Suppose a POM with literal project coordinates declares one dependency,
+`org.example:demo`, with version `${demo.version}`. At project level,
+the dependency appears in `dependencies` and its version produces an
+`unresolved` row with `owner: "dependency"`, `index: 0` and `field: "version"`.
+
+Move that declaration into a profile with `<activeByDefault>true</activeByDefault>`
+and both lists can be empty while `coverage.status` remains `complete`.
+When comparing revisions, check `limitations` for unread profiles and
+inspect the original `<profile>` blocks before concluding that a dependency
+was removed or its version resolved.
+
+### Read a Gradle rich version
+
+For a dependency or constraint, REA fills `version` from the first
+non-null field among `requires`, `strictly` and `prefers`, in that order.
+`version_kind` describes that one string. Check `gradle_version` for the
+full declaration before comparing two dependencies.
+
+`unresolved` includes property references in all three selectors and in
+every `rejects` entry, even when the displayed version is literal. Repeating
+the same property across selectors in one row produces one `version` record.
+A constraint that mentions it again gets its own record.
+
+For example, a row with `requires: "1.+"`, `strictly: "[1,2)"` and
+`prefers: "1.4"` reports `version: "1.+"` and `version_kind: "dynamic"`.
+Omitting `requires` makes the displayed version the range `[1,2)`. This
+display order does not predict which version Gradle will select.
+
+A row declaring only `rejects: ["1.5"]` reports `version_kind: "missing"`
+and a missing version in `unresolved`. The rejected version remains in
+`gradle_version.rejects`.
 
 ### Locating an unresolved Gradle version
 
@@ -171,7 +252,8 @@ each counted before its report records are built: `xml_nodes` (1,048,576 XML
 nodes: elements, attributes, text, CDATA, comments and processing
 instructions), `dependency_rows` (65,536 dependency and constraint rows),
 `variants` (4,096 Gradle variants), `exclusions` (65,536 dependency exclusions
-summed over every row), `rejected_versions` (65,536 Gradle version rejection
+summed over every row), `capabilities` (65,536 Gradle variant capabilities and
+dependency capability requests), `rejected_versions` (65,536 Gradle version rejection
 entries across dependencies and constraints), `unresolved_records` (65,536 property-reference and
 coordinate-gap records) and `repeated_variant_name_chars` (4,194,304 UTF-16
 code units of variant names repeated across dependency and constraint rows).

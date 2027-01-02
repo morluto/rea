@@ -18,7 +18,7 @@ it("retains upstream body failure and joins the active updater and installer chi
   const prefix = join(testRoot, "prefix");
   const tarball = join(testRoot, "release.tgz");
   const application = join(packageRoot, "dist", "application");
-  const descendants = join(workspace, "updater-pids.json");
+  const observation = join(workspace, "updater.json");
   await Promise.all([
     mkdir(application, { recursive: true }),
     mkdir(join(packageRoot, "scripts"), { recursive: true }),
@@ -38,7 +38,9 @@ it("retains upstream body failure and joins the active updater and installer chi
     writeFile(
       join(packageRoot, "scripts", "rea.mjs"),
       [
+        'import assert from "node:assert/strict";',
         'import { readFileSync } from "node:fs";',
+        'assert.equal(process.env.NODE_OPTIONS, "--max-old-space-size=1024");',
         'const metadata = new URL("../package.json", import.meta.url);',
         "console.log(JSON.parse(readFileSync(metadata, 'utf8')).version);",
         "",
@@ -52,7 +54,12 @@ it("retains upstream body failure and joins the active updater and installer chi
         "export async function runUpdate() {",
         '  const child = spawn(process.execPath, ["--eval", "setInterval(() => {}, 1000)"], { stdio: "ignore" });',
         '  await new Promise((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });',
-        `  await writeFile(${JSON.stringify(descendants)}, JSON.stringify([process.pid, child.pid]));`,
+        `  await writeFile(${JSON.stringify(observation)}, JSON.stringify({`,
+        "    pids: [process.pid, child.pid],",
+        "    notifier: process.env.npm_config_update_notifier,",
+        "    workers: process.env.UV_THREADPOOL_SIZE,",
+        "    nodeOptions: process.env.NODE_OPTIONS,",
+        "  }));",
         "  const registry = process.env.npm_config_registry;",
         "  const response = await fetch(`${registry}/unlisted`, {",
         "    signal: AbortSignal.timeout(5000),",
@@ -93,7 +100,7 @@ const { verifyPackageUpdate } = await import(${JSON.stringify(verifierUrl)});
 const scratch = { path: ${JSON.stringify(workspace)}, close: () => rm(${JSON.stringify(workspace)}, { recursive: true, force: true }) };
 let commands;
 let failure;
-let pids;
+let updater;
 await withVerifierCleanup(async () => {
 commands = await createPackageVerifierCommands({ workspace: scratch });
 try {
@@ -102,14 +109,22 @@ try {
     packageRoot: ${JSON.stringify(packageRoot)},
     tarball: ${JSON.stringify(tarball)},
     workspace: ${JSON.stringify(workspace)},
-    environment: { PATH: process.env.PATH },
+    environment: {
+      PATH: process.env.PATH,
+      npm_config_update_notifier: "true",
+      GITHUB_ACTIONS: "true",
+      RUNNER_OS: "macOS",
+      UV_THREADPOOL_SIZE: "2",
+      NODE_OPTIONS: "--max-old-space-size=1024",
+    },
     commands,
   });
 } catch (cause) {
   failure = cause instanceof Error ? cause.message : String(cause);
 }
-pids = JSON.parse(await readFile(${JSON.stringify(descendants)}, "utf8"));
+updater = JSON.parse(await readFile(${JSON.stringify(observation)}, "utf8"));
 }, [() => commands === undefined ? scratch.close() : commands.close()]);
+const { pids, notifier, workers, nodeOptions } = updater;
 let livePids;
 if (process.platform === "win32") {
   livePids = pids.filter((pid) => {
@@ -121,7 +136,7 @@ if (process.platform === "win32") {
   const { liveProcesses } = await import(${JSON.stringify(pathToFileURL(resolve("dist/process/ProcessOwnershipProcessTree.js")).href)});
   livePids = liveProcesses(await systemProcessOwnershipHost.listProcesses()).filter(({pid}) => pids.includes(pid)).map(({pid}) => pid);
 }
-process.stdout.write(JSON.stringify({ failure, observedPids: pids.length, livePids }));
+process.stdout.write(JSON.stringify({ failure, notifier, workers, nodeOptions, observedPids: pids.length, livePids }));
 `;
   const { stdout } = await execFileAsync(
     process.execPath,
@@ -131,6 +146,9 @@ process.stdout.write(JSON.stringify({ failure, observedPids: pids.length, livePi
 
   expect(JSON.parse(stdout)).toEqual({
     failure: injectedFailure,
+    notifier: "false",
+    workers: "4",
+    nodeOptions: "--max-semi-space-size=16 --max-old-space-size=1024",
     observedPids: 2,
     livePids: [],
   });

@@ -60,7 +60,8 @@
       button.title = label;
     };
     window.addEventListener("website-theme-change", updateLabel);
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
       choice = root.dataset.theme === "dark" ? "light" : "dark";
       try {
         storage?.setItem(storageKey, choice);

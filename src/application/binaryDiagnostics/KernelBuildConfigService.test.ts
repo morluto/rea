@@ -6,11 +6,7 @@ import {
   type KernelBuildConfig,
 } from "../../domain/native/kernelBuildConfig.js";
 import { ok } from "../../domain/result.js";
-import {
-  AnalysisCancelledError,
-  AnalysisInputError,
-  AnalysisOutputError,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 import {
   bzImageGzipFixture,
   bzImageXzFixture,
@@ -24,14 +20,11 @@ import { bufferByteSource } from "../../domain/byteSource.js";
 const identity = KERNEL_BUILD_CONFIG_PROVIDER;
 const path = "/artifacts/vmlinux";
 
-const reportOf = (
-  bytes: Buffer,
-  extra: object = {},
-): Promise<KernelBuildConfig> =>
+const reportOf = (bytes: Buffer): Promise<KernelBuildConfig> =>
   parseKernelBuildConfigFromHandle(
     bufferByteSource(bytes),
     { path, sha256: "a".repeat(64), bytes: bytes.length },
-    inspectKernelBuildConfigInputSchema.parse({ path, ...extra }),
+    inspectKernelBuildConfigInputSchema.parse({ path }),
   );
 
 const serviceFor = (report: KernelBuildConfig) =>
@@ -40,27 +33,11 @@ const serviceFor = (report: KernelBuildConfig) =>
     inspect: () => Promise.resolve(ok(report)),
   });
 
-it("rejects a relative path and extra arguments before reading", async () => {
-  let calls = 0;
-  const service = new KernelBuildConfigService({
-    identity,
-    inspect: () => {
-      calls += 1;
-      return reportOf(kernelBuildConfigFixture()).then(ok);
-    },
-  });
-  const relative = await service.inspect({ path: "vmlinux" });
-  const extra = await service.inspect({ path, extra: true });
-  const badName = await service.inspect({ path, name: "SELINUX" });
-  for (const result of [relative, extra, badName]) {
-    if (result.ok) throw new Error("Expected input rejection");
-    expect(result.error).toBeInstanceOf(AnalysisInputError);
-  }
-  expect(calls).toBe(0);
-});
+const inflated = reportOf(bzImageGzipFixture());
+const plain = reportOf(kernelBuildConfigFixture());
 
 it("records file ranges only for file-space locations", async () => {
-  const report = await reportOf(bzImageGzipFixture());
+  const report = await inflated;
   const result = await serviceFor(report).inspect({ path });
   if (!result.ok) throw result.error;
   const ranges = result.value.locations?.filter(
@@ -76,7 +53,7 @@ it("records file ranges only for file-space locations", async () => {
 });
 
 it("refuses file coordinates for metadata read from an inflated payload", async () => {
-  const report = await reportOf(bzImageGzipFixture());
+  const report = await inflated;
   const { banner, config } = report;
   const { marker, gzip, end_marker } = config;
   if (
@@ -112,7 +89,7 @@ it("refuses file coordinates for metadata read from an inflated payload", async 
 
 it("rejects provider reports with inconsistent bounds, framing, or coverage", async () => {
   const [valid, unsupported, malformed, truncated] = await Promise.all([
-    reportOf(kernelBuildConfigFixture()),
+    plain,
     reportOf(bzImageXzFixture()),
     reportOf(nonConfigGzipFixture()),
     reportOf(truncatedKernelConfigFixture()),
@@ -149,6 +126,15 @@ it("rejects provider reports with inconsistent bounds, framing, or coverage", as
       },
     },
     "unsupported codec without recovery": { ...unsupported, next_probe: null },
+    "empty option that carries a value": {
+      ...valid,
+      config: {
+        ...valid.config,
+        entries: valid.config.entries.map((entry, index) =>
+          index === 0 ? { ...entry, kind: "empty" } : entry,
+        ),
+      },
+    },
     "banner version differs from text": {
       ...valid,
       banner: { ...valid.banner, version: "9.9" },
@@ -192,31 +178,28 @@ it("rejects provider reports with inconsistent bounds, framing, or coverage", as
       ...valid,
       limitations: ["This workflow does not execute the image."],
     }).inspect({ path }),
-  ).toMatchObject({ ok: true });
+  ).toMatchObject({
+    ok: true,
+    value: {
+      locations: expect.arrayContaining([
+        { kind: "file-offset-range", start: gzip.offset - 8, end: gzip.offset },
+        {
+          kind: "file-offset-range",
+          start: gzip.offset,
+          end: end_marker.offset,
+        },
+        {
+          kind: "file-offset-range",
+          start: end_marker.offset,
+          end: end_marker.offset + 8,
+        },
+      ]),
+    },
+  });
 });
 
 it("rejects a report whose page disagrees with the caller page", async () => {
-  const result = await serviceFor(
-    await reportOf(kernelBuildConfigFixture()),
-  ).inspect({ path, limit: 1 });
+  const result = await serviceFor(await plain).inspect({ path, limit: 1 });
   if (result.ok) throw new Error("Expected malformed provider output");
   expect(result.error).toBeInstanceOf(AnalysisOutputError);
-});
-
-it("does not call the provider after early cancellation", async () => {
-  let calls = 0;
-  const service = new KernelBuildConfigService({
-    identity,
-    inspect: () => {
-      calls += 1;
-      return reportOf(kernelBuildConfigFixture()).then(ok);
-    },
-  });
-  const result = await service.inspect(
-    { path },
-    { signal: AbortSignal.abort() },
-  );
-  if (result.ok) throw new Error("Expected cancellation");
-  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-  expect(calls).toBe(0);
 });

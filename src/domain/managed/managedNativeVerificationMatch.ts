@@ -26,6 +26,7 @@ export const collectNativeSymbols = (
 ): {
   readonly symbols: readonly NativeSymbol[];
   readonly symbolIndicesByName: ReadonlyMap<string, readonly number[]>;
+  readonly stdcallIndicesByEntryPoint: ReadonlyMap<string, readonly number[]>;
   readonly accepted: number;
   readonly unsupported: number;
   readonly partialExports: boolean;
@@ -37,6 +38,7 @@ export const collectNativeSymbols = (
 } => {
   const symbols: NativeSymbol[] = [];
   const symbolIndicesByName = new Map<string, number[]>();
+  const stdcallIndicesByEntryPoint = new Map<string, number[]>();
   const modulePlatformsByEvidenceId = new Map<string, ManagedNativePlatform>();
   let accepted = 0;
   let unsupported = 0;
@@ -51,11 +53,17 @@ export const collectNativeSymbols = (
       unsupported += 1;
     } else {
       accepted += 1;
+      const isX86Pe =
+        observation.platform === "pe" && observation.architecture === "x86";
       for (const symbol of observation.symbols) {
         const index = symbols.length;
         symbols.push(symbol);
         const name = lookupSymbolName(symbol);
-        if (name !== null) appendToMapList(symbolIndicesByName, name, index);
+        if (name === null) continue;
+        appendToMapList(symbolIndicesByName, name, index);
+        const entryPoint = isX86Pe ? stdcallEntryPoint(name) : undefined;
+        if (entryPoint !== undefined)
+          appendToMapList(stdcallIndicesByEntryPoint, entryPoint, index);
       }
       if (observation.exportCoverage !== undefined) {
         if (!observation.exportCoverage.exhaustive) partialExports = true;
@@ -69,6 +77,7 @@ export const collectNativeSymbols = (
   return {
     symbols,
     symbolIndicesByName,
+    stdcallIndicesByEntryPoint,
     accepted,
     unsupported,
     partialExports,
@@ -81,6 +90,9 @@ const lookupSymbolName = (native: NativeSymbol): string | null =>
   native.source === "macho-export"
     ? machoRuntimeSymbolName(native.name)
     : native.name;
+
+const stdcallEntryPoint = (name: string): string | undefined =>
+  /^_(.+)@\d+$/su.exec(name)?.[1];
 
 const isExportInventory = (native: NativeSymbol): boolean =>
   native.source === "macho-export" || native.source === "native-export";
@@ -266,11 +278,8 @@ const moduleCompatibility = (
   return "mismatch";
 };
 
-const candidateNames = (
-  managed: Pick<
-    PinvokeImport,
-    "import_name" | "char_set" | "call_convention" | "no_mangle"
-  >,
+const entryPointNames = (
+  managed: Pick<PinvokeImport, "import_name" | "char_set" | "no_mangle">,
   platform: ManagedNativePlatform,
 ): readonly string[] => {
   if (managed.import_name.length === 0) return [];
@@ -286,13 +295,38 @@ const candidateNames = (
       (platform === "pe" && managed.char_set === "not-specified")
     )
       names.add(`${managed.import_name}A`);
-    if (managed.call_convention === "stdcall") {
-      names.add(`_${managed.import_name}`);
-      names.add(`_${managed.import_name}@0`);
-    }
   }
   return [...names];
 };
+
+const candidateNames = (
+  managed: PinvokeImport,
+  platform: ManagedNativePlatform,
+): readonly string[] => {
+  const names = entryPointNames(managed, platform);
+  return names.length > 0 &&
+    !managed.no_mangle &&
+    (platform === "pe" || platform === null) &&
+    managed.call_convention === "stdcall"
+    ? [...names, `_${managed.import_name}`, `_${managed.import_name}@0`]
+    : names;
+};
+
+const stdcallEntryPointNames = (managed: PinvokeImport): readonly string[] =>
+  !managed.no_mangle &&
+  (managed.call_convention === "stdcall" ||
+    managed.call_convention === "winapi")
+    ? entryPointNames(managed, "pe")
+    : [];
+
+type PinvokeNativeSymbols = Pick<
+  ReturnType<typeof collectNativeSymbols>,
+  | "symbols"
+  | "symbolIndicesByName"
+  | "stdcallIndicesByEntryPoint"
+  | "accepted"
+  | "modulePlatformsByEvidenceId"
+>;
 
 type PinvokeMatchField =
   | "status"
@@ -308,9 +342,12 @@ type PinvokeMatch<
 
 const pinvokeCandidates = (
   managed: PinvokeImport,
-  symbols: readonly NativeSymbol[],
-  symbolIndicesByName: ReadonlyMap<string, readonly number[]>,
-  modulePlatformsByEvidenceId: ReadonlyMap<string, ManagedNativePlatform>,
+  {
+    symbols,
+    symbolIndicesByName,
+    stdcallIndicesByEntryPoint,
+    modulePlatformsByEvidenceId,
+  }: PinvokeNativeSymbols,
 ): readonly NativeSymbol[] => {
   const selected = new Set<number>();
   for (const platform of MANAGED_NATIVE_PLATFORMS)
@@ -321,6 +358,9 @@ const pinvokeCandidates = (
             null) === platform
         )
           selected.add(index);
+  for (const name of stdcallEntryPointNames(managed))
+    for (const index of stdcallIndicesByEntryPoint.get(name) ?? [])
+      selected.add(index);
   // Keep repeated observations distinct and retain their original order.
   return [...selected]
     .sort((left, right) => left - right)
@@ -329,23 +369,15 @@ const pinvokeCandidates = (
 
 const matchPinvoke = (
   managed: PinvokeImport,
-  symbols: readonly NativeSymbol[],
-  symbolIndicesByName: ReadonlyMap<string, readonly number[]>,
-  supportedNativeEvidence: number,
-  modulePlatformsByEvidenceId: ReadonlyMap<string, ManagedNativePlatform>,
+  native: PinvokeNativeSymbols,
 ): PinvokeMatch => {
-  const allCandidates = pinvokeCandidates(
-    managed,
-    symbols,
-    symbolIndicesByName,
-    modulePlatformsByEvidenceId,
-  );
+  const allCandidates = pinvokeCandidates(managed, native);
   const [first, ...remaining] = allCandidates;
   if (first === undefined)
     return {
       status: "unresolved",
       basis:
-        supportedNativeEvidence > 0
+        native.accepted > 0
           ? "no-native-candidate"
           : "unsupported-native-evidence",
       confidence: "unknown",
@@ -362,7 +394,7 @@ const matchPinvoke = (
     const relation = moduleCompatibility(
       managed.import_scope_name,
       symbol,
-      modulePlatformsByEvidenceId.get(symbol.evidence_id) ?? null,
+      native.modulePlatformsByEvidenceId.get(symbol.evidence_id) ?? null,
     );
     const isExactName = managed.import_name === lookupSymbolName(symbol);
     if (relation === "match") {
@@ -416,9 +448,28 @@ const matchPinvoke = (
   };
 };
 
+const hasSeveralDecoratedNames = (
+  { candidates }: PinvokeMatch,
+  managed: PinvokeImport,
+  platforms: PinvokeNativeSymbols["modulePlatformsByEvidenceId"],
+): boolean =>
+  new Set(
+    candidates
+      .filter(
+        (symbol) =>
+          moduleCompatibility(
+            managed.import_scope_name,
+            symbol,
+            platforms.get(symbol.evidence_id) ?? null,
+          ) === "match",
+      )
+      .map(({ name }) => name),
+  ).size > 1;
+
 const pinvokeLimitations = (
   match: PinvokeMatch,
   managed: PinvokeImport,
+  platforms: PinvokeNativeSymbols["modulePlatformsByEvidenceId"],
 ): string[] => [
   ...(managed.import_scope_name === null ||
   managed.import_scope_name.trim().length === 0
@@ -427,6 +478,11 @@ const pinvokeLimitations = (
   ...(match.status === "inferred"
     ? [
         "Native symbol matched a decorated candidate rather than the exact declared import name.",
+        ...(hasSeveralDecoratedNames(match, managed, platforms)
+          ? [
+              "Several decorated names match this import; matched_native is the first one observed, not a choice based on the declared signature.",
+            ]
+          : []),
       ]
     : []),
   ...(match.status === "contradicted"
@@ -448,15 +504,7 @@ const pinvokeLimitations = (
 interface VerifyPinvokeContext {
   readonly item: PinvokeImport;
   readonly managedEvidenceId: string;
-  readonly native: {
-    readonly symbols: readonly NativeSymbol[];
-    readonly symbolIndicesByName: ReadonlyMap<string, readonly number[]>;
-    readonly accepted: number;
-    readonly modulePlatformsByEvidenceId: ReadonlyMap<
-      string,
-      ManagedNativePlatform
-    >;
-  };
+  readonly native: PinvokeNativeSymbols;
 }
 
 type PinvokeVerificationContext = Pick<
@@ -480,14 +528,12 @@ export const verifyPinvoke = ({
     call_convention: item.call_convention,
     declaration_verification: item.verification,
   };
-  const selection = matchPinvoke(
+  const selection = matchPinvoke(item, native);
+  const limitations = pinvokeLimitations(
+    selection,
     item,
-    native.symbols,
-    native.symbolIndicesByName,
-    native.accepted,
     native.modulePlatformsByEvidenceId,
   );
-  const limitations = pinvokeLimitations(selection, item);
   const context: PinvokeVerificationContext = {
     item_id: `mnv_pinvoke_${digestCanonicalValue(
       {

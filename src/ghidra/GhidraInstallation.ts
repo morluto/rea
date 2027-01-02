@@ -390,6 +390,9 @@ export const ghidraInstallationDiagnostics = (
                 process_error_code:
                   inspection.javaProbeFailure.processErrorCode,
               }),
+          ...(inspection.javaProbeFailure.timeoutMs === undefined
+            ? {}
+            : { timeout_ms: inspection.javaProbeFailure.timeoutMs }),
           detail: inspection.javaProbeFailure.detail,
           ...(inspection.javaProbeFailure.cancellation === undefined
             ? {}

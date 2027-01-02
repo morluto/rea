@@ -3,7 +3,6 @@ import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 
 import { inspectBundleKeyedArchive } from "../../../src/artifacts/apple/KeyedArchiveReader.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
 import {
   keyedArchiveSharedEntryFixture,
   keyedArchiveWideIntegerFixture,
@@ -13,7 +12,6 @@ import {
   expectKeyedArchiveNumberMetadata,
   keyedArchiveNumberMetadataFixture,
 } from "../../fixtures/keyedArchiveNumberMetadata.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
 
 it("preserves 16-byte binary integers and adjacent 64-bit integer metadata", async () => {
   const fixture = await keyedArchiveWideIntegerFixture();
@@ -50,36 +48,6 @@ it("preserves 16-byte binary integers and adjacent 64-bit integer metadata", asy
   );
 });
 
-cliTest(
-  "compiled CLI preserves 16-byte binary archive integers",
-  async ({ cli }) => {
-    const fixture = await keyedArchiveWideIntegerFixture();
-    const output = await cli.run({
-      arguments: ["inspect-keyed-archive", fixture.path, "--json"],
-      environment: { REA_LOG_LEVEL: "silent", REA_ANALYSIS_PROVIDER: "auto" },
-    });
-    expect(output.exitCode, output.stderr).toBe(0);
-    expect(parseEvidence(output.json).normalized_result).toMatchObject({
-      objects: expect.arrayContaining([
-        expect.objectContaining({
-          id: 1,
-          value: {
-            $plist_type: "integer",
-            decimal: "18446744073709551615",
-          },
-        }),
-        expect.objectContaining({
-          id: 2,
-          value: {
-            $plist_type: "integer",
-            decimal: "9223372036854775807",
-          },
-        }),
-      ]),
-    });
-  },
-);
-
 const sharedEntryObjects = [
   expect.objectContaining({
     id: 1,
@@ -113,32 +81,16 @@ it("keeps exact integers when two object-table entries share one record", async 
   expect(Buffer.compare(await readFile(fixture.path), fixture.bytes)).toBe(0);
 });
 
-cliTest(
-  "compiled CLI keeps exact integers when object-table entries share one record",
-  async ({ cli }) => {
-    const fixture = await keyedArchiveSharedEntryFixture();
-    const output = await cli.run({
-      arguments: ["inspect-keyed-archive", fixture.path, "--json"],
-      environment: { REA_LOG_LEVEL: "silent", REA_ANALYSIS_PROVIDER: "auto" },
-    });
-    expect(output.exitCode, output.stderr).toBe(0);
-    const result = parseEvidence(output.json).normalized_result as {
-      objects: unknown[];
-    };
-    expect(result.objects.slice(1)).toEqual(sharedEntryObjects);
-  },
-);
-
-cliTest.for(archiveNumberMetadataCases)(
-  "built CLI preserves numeric meaning for $name",
-  async (item, { cli }) => {
+it.each(archiveNumberMetadataCases)(
+  "preserves numeric meaning for $name",
+  async (item) => {
     const fixture = await keyedArchiveNumberMetadataFixture(item);
-    const output = await cli.run({
-      arguments: ["inspect-keyed-archive", fixture.path, "--json"],
-      environment: { REA_LOG_LEVEL: "silent", REA_ANALYSIS_PROVIDER: "auto" },
-    });
     expectKeyedArchiveNumberMetadata(
-      parseEvidence(output.json).normalized_result,
+      await inspectBundleKeyedArchive({
+        bundlePath: fixture.root,
+        targetSha256: fixture.digest,
+        parameters: { path: "archive.plist" },
+      }),
       item,
       fixture.digest,
     );

@@ -64,11 +64,25 @@ describe("diffDesktopStates", () => {
     expect(differences[0]?.kind).toBe("modified");
   });
 
-  it("ignores directory time changes caused by their entries", () => {
+  it.each([{ inode: "1:9" }, { mode: 0o700 }])(
+    "reports a directory modified when only %j changes",
+    (change) => {
+      const before = directory("1");
+      const after = { ...before, ...change };
+      expect(
+        diffDesktopStates(walk([["/h/d", before]]), walk([["/h/d", after]])),
+      ).toEqual({
+        differences: [{ path: "/h/d", kind: "modified", before, after }],
+        unconfirmed: 0,
+      });
+    },
+  );
+
+  it("ignores directory time and size changes caused by their entries", () => {
     expect(
       diffDesktopStates(
         walk([["/h/d", directory("1")]]),
-        walk([["/h/d", directory("2")]]),
+        walk([["/h/d", { ...directory("2"), size: 8192 }]]),
       ).differences,
     ).toEqual([]);
   });

@@ -1,12 +1,55 @@
 import { describe, expect, it } from "vitest";
 
-import { glbLayout } from "./GpuAssetLayouts.js";
-import { GLB_IMAGE, glbWithJson } from "./gpuAsset.fixture.js";
+import { ddsLayout, glbLayout } from "./GpuAssetLayouts.js";
+import { ddsDx10Fixture, GLB_IMAGE, glbWithJson } from "./gpuAsset.fixture.js";
 
 const readGlb = (bytes: Buffer) =>
   glbLayout(bytes.subarray(0, 4096), bytes.length, (offset, length) =>
     Promise.resolve(bytes.subarray(offset, offset + length)),
   );
+
+describe("DDS DX10 volume array size", () => {
+  const volume = (layers: number, mips = 1) => {
+    const bytes = ddsDx10Fixture(98, 32, { width: 4, height: 4, layers, mips });
+    bytes.writeUInt32LE(bytes.readUInt32LE(8) | 0x800000, 8);
+    bytes.writeUInt32LE(2, 24);
+    bytes.writeUInt32LE(0x200000, 112);
+    bytes.writeUInt32LE(4, 132);
+    return ddsLayout(bytes, bytes.length);
+  };
+  it.each([0, 2, 0xffff_ffff])(
+    "keeps the mip limit visible when the array size is %i",
+    (layers) => {
+      const layout = volume(layers, 33);
+      expect(layout.regionsExamined).toBe("unknown");
+      expect(layout.metadata).toMatchObject({
+        mip_map_count: 33,
+        dx10: { array_size: layers },
+        expected_payload_bytes: null,
+      });
+      expect(layout.limitations).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining("arraySize"),
+          expect.stringContaining("33 mip levels"),
+        ]),
+      );
+    },
+  );
+
+  it.each([0, 1, 2])("checks a 3D texture with arraySize %i", (layers) => {
+    const layout = volume(layers);
+    expect(layout.metadata).toMatchObject({
+      dx10: { array_size: layers },
+      expected_payload_bytes: layers === 1 ? 32 : null,
+      extent_check: "consistent",
+    });
+    expect(layout.regionsExamined).toBe(layers === 1 ? "complete" : "unknown");
+    expect(layout.limitations).toEqual(
+      layers === 1 ? [] : [expect.stringContaining("arraySize")],
+    );
+    expect(layout.regions).toMatchObject([{ offset: 148, length: 32 }]);
+  });
+});
 
 describe("GLB JSON root and images member shape", () => {
   it.each([
@@ -87,6 +130,140 @@ describe("GLB JSON root and images member shape", () => {
   );
 });
 
+describe("GLB-stored buffer coverage", () => {
+  const document = JSON.stringify({
+    asset: { version: "2.0" },
+    buffers: [{ byteLength: 32 }],
+    bufferViews: [{ buffer: 0, byteLength: 32 }],
+  });
+
+  it.each([
+    ["JSON", 1, "JSON"],
+    ["BIN\0", 2, "BIN"],
+    ["EXT0", 1, "BIN"],
+  ] as const)(
+    "flags %s at index %i without discarding readable chunks",
+    async (tag, position, misplaced) => {
+      const original = glbWithJson(document, Buffer.alloc(32));
+      const at = position === 1 ? original.length - 40 : original.length;
+      const extra = Buffer.from("\x04\0\0\0" + tag + "{}  ", "latin1");
+      const bytes = Buffer.concat([
+        original.subarray(0, at),
+        extra,
+        original.subarray(at),
+      ]);
+      bytes.writeUInt32LE(bytes.length, 8);
+      const layout = await readGlb(bytes);
+      expect(layout.metadata.extent_check).toBe("consistent");
+      expect(layout.regionsExamined).toBe("unknown");
+      expect(layout.regions).toHaveLength(3);
+      const dataOffset = at + (tag === "EXT0" ? extra.length : 0) + 8;
+      expect(layout.limitations).toEqual([
+        expect.stringContaining(
+          `The ${misplaced} chunk with data at offset ${String(dataOffset)} is out of place.`,
+        ),
+      ]);
+      expect(layout.metadata.asset_version).toBe("2.0");
+    },
+  );
+
+  it("reports the first of two misplaced BIN chunks by its data offset", async () => {
+    const original = glbWithJson(document, Buffer.alloc(32));
+    const duplicate = Buffer.from("\x04\0\0\0BIN\0data", "latin1");
+    const bytes = Buffer.concat([original, duplicate, duplicate]);
+    bytes.writeUInt32LE(bytes.length, 8);
+
+    const layout = await readGlb(bytes);
+    expect(layout.regionsExamined).toBe("unknown");
+    expect(layout.regions).toHaveLength(4);
+    expect(layout.limitations).toEqual([
+      expect.stringContaining(
+        `The BIN chunk with data at offset ${String(original.length + 8)} is out of place.`,
+      ),
+    ]);
+  });
+
+  it("allows an extension after the standard chunks", async () => {
+    const bytes = Buffer.concat([
+      glbWithJson(document, Buffer.alloc(32)),
+      Buffer.from("\x04\0\0\0EXT0data", "latin1"),
+    ]);
+    bytes.writeUInt32LE(bytes.length, 8);
+    const layout = await readGlb(bytes);
+    expect(layout.regionsExamined).toBe("complete");
+    expect(layout.regions).toHaveLength(3);
+    expect(layout.limitations).toEqual([]);
+  });
+
+  it("reports an absent BIN chunk even when there are no images", async () => {
+    const layout = await readGlb(glbWithJson(document, Buffer.alloc(0)));
+    expect(layout.regionsExamined).toBe("unknown");
+    expect(layout.limitations).toEqual([
+      expect.stringContaining("no BIN chunk"),
+    ]);
+    expect(layout.metadata.extent_check).toBe("consistent");
+    expect(layout.regions.map(({ path }) => path)).toEqual(["chunks/0.json"]);
+  });
+
+  it("retains a shorter BIN chunk and a fully contained sibling image", async () => {
+    const bytes = glbWithJson(
+      JSON.stringify({
+        asset: { version: "2.0" },
+        buffers: [{ byteLength: 32 }],
+        bufferViews: [{ buffer: 0, byteLength: GLB_IMAGE.length }],
+        images: [{ bufferView: 0, mimeType: "image/png" }],
+      }),
+    );
+    const layout = await readGlb(bytes);
+    expect(layout.regionsExamined).toBe("unknown");
+    expect(layout.limitations).toEqual([
+      expect.stringContaining("BIN chunk declares 16 bytes"),
+    ]);
+    expect(layout.metadata.extent_check).toBe("consistent");
+    expect(layout.regions.map(({ path }) => path)).toEqual([
+      "chunks/0.json",
+      "chunks/1.bin",
+      "images/0.png",
+    ]);
+  });
+
+  it("does not report an absent chunk when the chunk header is truncated", async () => {
+    const bytes = glbWithJson(document, Buffer.alloc(32));
+    const layout = await readGlb(bytes.subarray(0, -36));
+    expect(layout.metadata.extent_check).toBe("truncated");
+    expect(layout.limitations).toEqual([
+      expect.stringContaining("is truncated"),
+    ]);
+  });
+
+  it("allows BIN padding beyond the declared buffer length", async () => {
+    const layout = await readGlb(
+      glbWithJson(
+        JSON.stringify({
+          asset: { version: "2.0" },
+          buffers: [{ byteLength: 13 }],
+        }),
+      ),
+    );
+    expect(layout.regionsExamined).toBe("complete");
+    expect(layout.limitations).toEqual([]);
+  });
+
+  it("does not require a BIN chunk for external or secondary buffers", async () => {
+    const layout = await readGlb(
+      glbWithJson(
+        JSON.stringify({
+          asset: { version: "2.0" },
+          buffers: [{ uri: "mesh.bin", byteLength: 32 }, { byteLength: 32 }],
+        }),
+        Buffer.alloc(0),
+      ),
+    );
+    expect(layout.regionsExamined).toBe("complete");
+    expect(layout.limitations).toEqual([]);
+  });
+});
+
 describe("GLB image bufferView and buffer resolution", () => {
   it("keeps BIN padding in the chunk and out of embedded image ranges", async () => {
     const logicalLength = GLB_IMAGE.length - 3;
@@ -149,6 +326,84 @@ describe("GLB image bufferView and buffer resolution", () => {
       { path: "images/0.png", length: GLB_IMAGE.length },
     ]);
   });
+
+  it.each(["atlas.bin", "data:application/octet-stream;base64,AQIDBA=="])(
+    "checks image views against the declared buffer length for %s",
+    async (uri) => {
+      const layout = await readGlb(
+        glbWithJson(
+          JSON.stringify({
+            asset: { version: "2.0" },
+            buffers: [{ uri, byteLength: 4 }],
+            bufferViews: [
+              { buffer: 0, byteOffset: 1, byteLength: 4 },
+              { buffer: 0, byteLength: 4 },
+            ],
+            images: [
+              { bufferView: 0, mimeType: "image/png" },
+              { bufferView: 1, mimeType: "image/png" },
+            ],
+          }),
+          Buffer.alloc(0),
+        ),
+      );
+      expect(layout.regionsExamined).toBe("unknown");
+      expect(layout.limitations).toEqual([
+        expect.stringContaining("1 GLB image"),
+      ]);
+      expect(layout.metadata.external_images).toBe(uri === "atlas.bin" ? 2 : 0);
+      expect(layout.regions.map(({ path }) => path)).toEqual(["chunks/0.json"]);
+    },
+  );
+
+  it.each(["atlas.bin", "data:application/octet-stream;base64,AQIDBA=="])(
+    "applies the same nonempty range rule to BIN and %s",
+    async (uri) => {
+      for (const [byteOffset, byteLength, valid] of [
+        [undefined, 4, true],
+        [3, 1, true],
+        [4, 1, false],
+        [1, 3, true],
+        [0, 0, false],
+        [1, undefined, false],
+        [-1, 1, false],
+        [0, 1.5, false],
+        [Number.MAX_SAFE_INTEGER, 2, false],
+      ] as const) {
+        const images = [
+          { bufferView: 0, mimeType: "image/png" },
+          { bufferView: 1, mimeType: "image/png" },
+        ];
+        const buffers = [{ byteLength: 4 }, { byteLength: 4, uri }];
+        for (const buffer of [0, 1]) {
+          const bufferViews = [
+            { buffer, byteOffset, byteLength },
+            { buffer: 0, byteLength: 4 },
+          ];
+          const layout = await readGlb(
+            glbWithJson(
+              JSON.stringify({
+                asset: { version: "2.0" },
+                images,
+                buffers,
+                bufferViews,
+              }),
+              Buffer.from([1, 2, 3, 4]),
+            ),
+          );
+          expect(layout.regionsExamined).toBe(valid ? "complete" : "unknown");
+          expect(layout.metadata.external_images).toBe(
+            buffer === 1 && uri === "atlas.bin" ? 1 : 0,
+          );
+          expect(
+            layout.regions
+              .filter((q) => q.role === "image")
+              .map((q) => q.index),
+          ).toEqual(buffer === 0 && valid ? [0, 1] : [1]);
+        }
+      }
+    },
+  );
 
   it("does not count data URI images or data URI buffers as external", async () => {
     const layout = await readGlb(
@@ -226,6 +481,34 @@ describe("GLB image bufferView and buffer resolution", () => {
       ["chunks/0.json", "chunks/1.bin"],
     ],
     [
+      "an explicit null URI on the first buffer",
+      {
+        buffers: [{ uri: null, byteLength: GLB_IMAGE.length }],
+      },
+      ["chunks/0.json", "chunks/1.bin"],
+    ],
+    [
+      "a numeric URI on the first buffer",
+      {
+        buffers: [{ uri: 0, byteLength: GLB_IMAGE.length }],
+      },
+      ["chunks/0.json", "chunks/1.bin"],
+    ],
+    [
+      "an empty image view before a valid sibling",
+      {
+        bufferViews: [
+          { buffer: 0, byteLength: 0 },
+          { buffer: 0, byteLength: GLB_IMAGE.length },
+        ],
+        images: [
+          { bufferView: 0, mimeType: "image/png" },
+          { bufferView: 1, mimeType: "image/png" },
+        ],
+      },
+      ["chunks/0.json", "chunks/1.bin", "images/1.png"],
+    ],
+    [
       "an explicit null byteOffset",
       {
         bufferViews: [
@@ -265,6 +548,7 @@ describe("GLB image bufferView and buffer resolution", () => {
       const layout = await readGlb(glbWithJson(JSON.stringify(document)));
       expect(layout.metadata.json_status).toBe("parsed");
       expect(layout.regionsExamined).toBe("unknown");
+      expect(layout.metadata.external_images).toBe(0);
       expect(layout.regions.map(({ path }) => path)).toEqual(expectedPaths);
       expect(layout.limitations).toEqual([
         "1 GLB image(s) name no URI and no bufferView that resolves inside the BIN chunk; they were not listed.",

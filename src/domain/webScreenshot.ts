@@ -3,6 +3,7 @@ import {
   webScreenshotRegionSchema,
   webScreenshotRegionsSchema,
   screenshotRegionPixelVisitBudgetSchema,
+  screenshotWorkingMemoryBudgetSchema,
   webScreenshotRegionDiffSchema,
   validateScreenshotSpatialMetrics,
 } from "./screenshotRegion.js";
@@ -20,6 +21,7 @@ import {
   browserAllowedOriginsSchema,
   browserObservationEndpointSchema,
   browserPageUrlSchema,
+  browserTargetIdSchema,
 } from "./browserObservation.js";
 import { browserVersionSchema } from "./browserObservationSchemas.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
@@ -77,7 +79,7 @@ export const captureWebScreenshotInputSchema = z
     allowed_origins: browserAllowedOriginsSchema,
     allowed_file_paths: browserAllowedFilePathsSchema,
     discovery_timeout_ms: browserDiscoveryTimeoutSchema,
-    target_id: z.string().min(1).optional(),
+    target_id: browserTargetIdSchema.optional(),
     command_timeout_ms: webRuntimeCommandTimeoutSchema,
     url: browserPageUrlSchema
       .optional()
@@ -218,6 +220,9 @@ export const compareWebScreenshotsInputSchema = z.strictObject({
   include_diff_image: z.boolean().default(false),
   max_region_pixel_visits: screenshotRegionPixelVisitBudgetSchema.describe(
     "Maximum additional pixel comparisons across selected regions. Overlaps count independently. Defaults to 67108864; raise this per-call budget or select fewer/smaller regions after a work refusal.",
+  ),
+  max_working_memory_bytes: screenshotWorkingMemoryBudgetSchema.describe(
+    "Maximum estimated memory for the decoded images. Defaults to 268435456; raise it for long or high-density screenshots after a memory refusal.",
   ),
   regions: webScreenshotRegionsSchema
     .optional()

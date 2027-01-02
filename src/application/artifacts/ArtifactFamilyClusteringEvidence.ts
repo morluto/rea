@@ -3,7 +3,7 @@ import {
   parseAnalysisInput,
 } from "../AnalysisInput.js";
 import { artifactFamilyClusteringInputSchema } from "../../contracts/artifactFamilyClusteringContracts.js";
-import { clusterArtifactFamilies } from "../../domain/artifactFamilyClustering.js";
+import { clusterArtifactFamilySteps } from "../../domain/artifactFamilyClustering.js";
 import {
   admitArtifactFamilyMembers,
   selectedArtifactFamilyBudgets,
@@ -14,14 +14,20 @@ import type { InvestigationWorkflowExecution } from "../investigation/Investigat
 
 import type { EvidenceLookup } from "../EvidenceInputResolver.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisInputError,
+  cancelledBy,
+} from "../../domain/analysisErrorCore.js";
 import type { EvidenceInput } from "../../domain/evidenceReference.js";
 import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import { err, ok, type Result } from "../../domain/result.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 import {
-  collectArtifactInventorySourceEvidence,
+  collectArtifactInventorySourceEvidenceForRequest,
   resolveArtifactInventoryEvidence,
 } from "./ArtifactInventorySources.js";
+
+const OPERATION = "cluster_artifacts";
 
 export const resolveArtifactFamilyClusteringEvidence = async (
   input: EvidenceInput,
@@ -30,7 +36,7 @@ export const resolveArtifactFamilyClusteringEvidence = async (
 ): Promise<Result<Evidence, AnalysisError>> => {
   const path = ["members", memberIndex, "evidence"];
   const resolved = await resolveArtifactInventoryEvidence(input, lookup, {
-    operation: "cluster_artifacts",
+    operation: OPERATION,
     path,
   });
   if (!resolved.ok) return resolved;
@@ -40,7 +46,7 @@ export const resolveArtifactFamilyClusteringEvidence = async (
     evidence.operation !== "inventory_artifact"
   )
     return err(
-      new AnalysisInputError("cluster_artifacts", undefined, [
+      new AnalysisInputError(OPERATION, undefined, [
         {
           path,
           reason: "invalid_value",
@@ -58,7 +64,7 @@ export interface ArtifactFamilyClusteringSources {
     readonly evidence: Evidence;
   }[];
   readonly sourceEvidence: readonly Evidence[];
-  readonly options: Parameters<typeof clusterArtifactFamilies>[1];
+  readonly options: Parameters<typeof clusterArtifactFamilySteps>[1];
   readonly parameters: Readonly<Record<string, number>>;
 }
 
@@ -68,7 +74,7 @@ export const resolveArtifactFamilyClusteringSources = async (
   signal?: AbortSignal,
 ): Promise<Result<ArtifactFamilyClusteringSources, AnalysisError>> => {
   const request = parseAnalysisInput(
-    "cluster_artifacts",
+    OPERATION,
     input,
     artifactFamilyClusteringInputSchema,
     signal,
@@ -86,8 +92,20 @@ export const resolveArtifactFamilyClusteringSources = async (
         index,
       );
       if (!resolved.ok) return resolved;
+      if (signal !== undefined) {
+        await dispatchQueuedInterrupts();
+        if (signal.aborted) return err(cancelledBy(OPERATION, signal));
+      }
       members.push({ label: member.label, evidence: resolved.value });
     }
+    const sourceEvidence =
+      await collectArtifactInventorySourceEvidenceForRequest(
+        members.map((member) => member.evidence),
+        lookup,
+        OPERATION,
+        signal,
+      );
+    if (!sourceEvidence.ok) return sourceEvidence;
     const selected = callerAnalysisParameters(input)(request.value);
     const parameters: Record<string, number> = {};
     for (const key of [
@@ -103,10 +121,7 @@ export const resolveArtifactFamilyClusteringSources = async (
     }
     return ok({
       members,
-      sourceEvidence: collectArtifactInventorySourceEvidence(
-        members.map((member) => member.evidence),
-        lookup,
-      ),
+      sourceEvidence: sourceEvidence.value,
       options: {
         budgets,
         offset: request.value.offset,
@@ -123,11 +138,22 @@ export const resolveArtifactFamilyClusteringSources = async (
   }
 };
 
-export const artifactFamilyClusteringExecution = (
+export const artifactFamilyClusteringExecution = async (
   sources: ArtifactFamilyClusteringSources,
-): Result<InvestigationWorkflowExecution, AnalysisError> => {
+  signal?: AbortSignal,
+): Promise<Result<InvestigationWorkflowExecution, AnalysisError>> => {
+  if (signal?.aborted) return err(cancelledBy(OPERATION, signal));
+  const steps = clusterArtifactFamilySteps(sources.members, sources.options);
   try {
-    const result = clusterArtifactFamilies(sources.members, sources.options);
+    let step;
+    do {
+      step = steps.next();
+      if (signal !== undefined) {
+        await dispatchQueuedInterrupts();
+        if (signal.aborted) return err(cancelledBy(OPERATION, signal));
+      }
+    } while (!step.done);
+    const result = step.value;
     const roster = sources.members.map(({ label, evidence }) => ({
       label,
       evidence_id: evidence.evidence_id,
@@ -138,7 +164,7 @@ export const artifactFamilyClusteringExecution = (
         ARTIFACT_COMPARISON_PROVIDER,
         {
           predicateType: "rea.artifact-family-clustering",
-          operation: "cluster_artifacts",
+          operation: OPERATION,
           parameters: { ...sources.parameters, members: roster },
           result,
           confidence: "derived",
@@ -153,5 +179,7 @@ export const artifactFamilyClusteringExecution = (
   } catch (cause) {
     if (cause instanceof AnalysisError) return err(cause);
     throw cause;
+  } finally {
+    steps.return(undefined as never);
   }
 };

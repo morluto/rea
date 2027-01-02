@@ -1,6 +1,8 @@
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { createRequire } from "node:module";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
+import { Deadline } from "../domain/deadline.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import {
   browserDeadlineRetry,
@@ -19,9 +21,14 @@ type ScenarioCommandDeadlinePhase =
   | Extract<CdpCommandDeadlinePhase, "handshake" | "command">
   | "launch";
 
+export interface PendingScenarioCommand {
+  readonly operation: Promise<unknown>;
+  readonly release: RetryableClose;
+}
+
 const pendingScenarioCommands = new WeakMap<
   BrowserObservationError,
-  Promise<unknown>
+  PendingScenarioCommand
 >();
 
 export const scenarioCommandTimeoutMs = (
@@ -62,13 +69,13 @@ const scenarioCommandDeadlineRecovery = (
 
 export const scenarioCommandPending = (
   cause: unknown,
-): Promise<unknown> | undefined =>
+): PendingScenarioCommand | undefined =>
   cause instanceof BrowserObservationError
     ? pendingScenarioCommands.get(cause)
     : undefined;
 
 export const settleScenarioCommand = async (cause: unknown): Promise<void> => {
-  await scenarioCommandPending(cause)?.catch(() => undefined);
+  await scenarioCommandPending(cause)?.operation.catch(() => undefined);
 };
 
 const releasableCommandResult = (
@@ -80,21 +87,15 @@ const releasableCommandResult = (
 
 export const releaseLateScenarioCommand = async (
   cause: unknown,
-  pending: Promise<unknown> | undefined = scenarioCommandPending(cause),
+  pending: PendingScenarioCommand | undefined = scenarioCommandPending(cause),
 ): Promise<void> => {
   if (pending === undefined) return;
-  let value: unknown;
-  try {
-    value = await pending;
-  } catch {
-    return;
-  }
-  if (!releasableCommandResult(value)) return;
-  if (typeof value.detach === "function") {
-    await value.detach();
-    return;
-  }
-  if (typeof value.close === "function") await value.close();
+  return pending.release.run(async () => {
+    const value = await pending.operation.catch(() => undefined);
+    if (!releasableCommandResult(value)) return;
+    if (typeof value.detach === "function") await value.detach();
+    else if (typeof value.close === "function") await value.close();
+  });
 };
 
 export const withScenarioCommandDeadline = async <T>(
@@ -106,18 +107,13 @@ export const withScenarioCommandDeadline = async <T>(
   additionalDiagnostics: Readonly<Record<string, JsonValue>> = {},
   browserOperation: BrowserObservationOperation = OPERATION,
 ): Promise<T> => {
-  const startedAt = performance.now();
-  const elapsedMs = (): number =>
-    Math.max(0, Math.round(performance.now() - startedAt));
-  let timedOutError: BrowserObservationError | undefined;
+  const budget = Deadline.after(timeoutMs);
   let operation: Promise<T>;
   try {
     operation = work();
   } catch (cause: unknown) {
     operation = Promise.reject(cause);
   }
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let settled = false;
   const deadlineFailure = (cause?: Error): BrowserObservationError => {
     const deadline = scenarioCommandDeadlineRecovery(
       timeoutMs,
@@ -133,7 +129,7 @@ export const withScenarioCommandDeadline = async <T>(
         ...additionalDiagnostics,
         phase,
         command_timeout_ms: timeoutMs,
-        elapsed_ms: elapsedMs(),
+        elapsed_ms: budget.elapsedMs(),
         ...(launchExecutablePath === undefined
           ? {}
           : { executable_path: launchExecutablePath }),
@@ -144,48 +140,39 @@ export const withScenarioCommandDeadline = async <T>(
       },
     });
   };
-  try {
-    return await new Promise<T>((resolve, reject) => {
-      const fail = (cause: unknown): void => {
-        if (settled) return;
-        settled = true;
-        reject(cause);
-      };
-      timer = setTimeout(() => {
-        const timeout = deadlineFailure();
-        timedOutError = timeout;
-        pendingScenarioCommands.set(timeout, operation);
-        fail(timeout);
-      }, timeoutMs);
-      operation.then(
-        (value) => {
-          if (settled) {
-            timedOutError?.retainDiagnostics({
-              operation_settled_elapsed_ms: elapsedMs(),
-              operation_settled: "resolved",
-            });
-            return;
-          }
-          settled = true;
-          resolve(value);
-        },
-        (cause: unknown) => {
-          if (settled) {
-            timedOutError?.retainDiagnostics({
-              operation_settled_elapsed_ms: elapsedMs(),
-              operation_settled: "rejected",
-            });
-            return;
-          }
-          if (playwrightTimedOut(cause)) {
-            fail(deadlineFailure(cause));
-            return;
-          }
-          fail(cause);
-        },
-      );
-    });
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
+  return new Promise<T>((resolve, reject) => {
+    let timedOut: BrowserObservationError | undefined;
+    const expire = (): BrowserObservationError => {
+      const error = deadlineFailure();
+      timedOut = error;
+      pendingScenarioCommands.set(error, {
+        operation,
+        release: new RetryableClose(),
+      });
+      reject(error);
+      return error;
+    };
+    const timer = setTimeout(expire, budget.remainingMs());
+    const onTime = (outcome: "resolved" | "rejected"): boolean => {
+      clearTimeout(timer);
+      if (timedOut === undefined && !budget.expired()) return true;
+      const error = timedOut ?? expire();
+      error.retainDiagnostics({
+        operation_settled_elapsed_ms: budget.elapsedMs(),
+        operation_settled: outcome,
+      });
+      return false;
+    };
+    operation.then(
+      (value) => {
+        if (onTime("resolved")) resolve(value);
+      },
+      (cause: unknown) => {
+        if (timedOut === undefined && playwrightTimedOut(cause)) {
+          clearTimeout(timer);
+          reject(deadlineFailure(cause));
+        } else if (onTime("rejected")) reject(cause);
+      },
+    );
+  });
 };

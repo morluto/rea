@@ -30,12 +30,37 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.cursor-plugin/
+            !/.github/workflows/
+            !/assets/
+            !/docs/
+            !/licenses/
+            !/website/
+            !/CHANGELOG.md
+            !/scripts/*website*.py
+            !/scripts/lint/
+            !/scripts/verify/
+            /scripts/verify/javascript/
+            /scripts/verify/managed/
+            !/src/**/*.fixture.ts
+            !/tests/
+            /tests/conformance/
+            /tests/fixtures/historicalHar.ts
+            !/**/*.test.ts
       - uses: ./.github/actions/prepare-provider-verification
         with:
           build_cache_artifact: ${{ inputs.build_cache_artifact }}
       - uses: ./.github/actions/prepare-google-chrome
       - name: Install the pinned compiler into an isolated fixture directory
-        run: npm install --prefix "$RUNNER_TEMP/rea-web-source-map-compiler" --no-audit --no-fund --package-lock=false esbuild@0.25.10
+        run: |
+          prefix="$RUNNER_TEMP/rea-web-source-map-compiler"
+          mkdir -p "$prefix"
+          cp scripts/fixtures/web-source-map-toolchain/package{,-lock}.json "$prefix/"
+          npm ci --prefix "$prefix" --ignore-scripts --no-audit --no-fund
       - run: dbus-run-session -- npm run verify:browser:source-maps
         env:
           DEBUG: pw:browser

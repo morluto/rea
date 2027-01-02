@@ -1,0 +1,13 @@
+{
+  "name": "rea-evm-fixture-toolchain",
+  "version": "0.0.0",
+  "private": true,
+  "dependencies": {
+    "solc": "0.8.30"
+  },
+  "overrides": {
+    "solc": {
+      "tmp": "0.2.7"
+    }
+  }
+}

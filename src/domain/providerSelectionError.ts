@@ -34,6 +34,7 @@ export interface ProviderSelectionErrorOptions extends Pick<
   readonly reason: ProviderSelectionFailureReason;
   readonly requestedProviderId: string;
   readonly candidateIds: readonly string[];
+  readonly offeredProviderIds?: readonly string[];
   readonly rejections?: readonly ProviderSelectionRejection[];
 }
 
@@ -45,6 +46,7 @@ export class ProviderSelectionError extends AnalysisError {
   readonly candidateIds: readonly string[];
   readonly rejections: readonly ProviderSelectionRejection[];
   readonly remediationAction: string | undefined;
+  readonly repairsListedInAction: ReadonlySet<string>;
   override readonly userMessage: string;
 
   constructor(options: ProviderSelectionErrorOptions) {
@@ -63,12 +65,23 @@ export class ProviderSelectionError extends AnalysisError {
       ...rejection,
       diagnostics: structuredClone(rejection.diagnostics),
     }));
+    const offered =
+      options.reason === "target_unsupported"
+        ? options.offeredProviderIds
+        : undefined;
+    const setup =
+      options.remediationAction === undefined
+        ? noReadyProviderRecovery(options)
+        : undefined;
     this.remediationAction =
-      options.remediationAction ??
-      requestedProviderRepair(options) ??
-      noReadyProviderRecovery(options);
+      options.remediationAction === undefined
+        ? (requestedProviderRepair(options) ?? setup?.action)
+        : withTargetRecovery(options.remediationAction, offered);
+    this.repairsListedInAction = new Set(setup?.providerIds);
     this.userMessage =
-      options.userMessage ?? providerSelectionUserMessage(options);
+      options.userMessage === undefined
+        ? providerSelectionUserMessage(options)
+        : withTargetRecovery(options.userMessage, offered);
   }
 }
 
@@ -95,7 +108,9 @@ const requestedProviderRepair = (
 
 const noReadyProviderRecovery = (
   options: ProviderSelectionErrorOptions,
-): string | undefined => {
+):
+  | { readonly action: string; readonly providerIds: readonly string[] }
+  | undefined => {
   if (
     options.reason !== "provider_unavailable" ||
     options.requestedProviderId !== "auto"
@@ -127,7 +142,10 @@ const noReadyProviderRecovery = (
           .join(
             " ",
           )} Ask the person which one, if any, they want set up. If they agree, set it up, rerun \`rea setup\` so the client registration records its location, restart the client, and retry.`;
-  return `${choices} ${WITHOUT_PROVIDER}`;
+  return {
+    action: `${choices} ${WITHOUT_PROVIDER}`,
+    providerIds: settable.map(({ providerId }) => providerId),
+  };
 };
 
 const WITHOUT_PROVIDER =
@@ -155,8 +173,23 @@ const providerSelectionUserMessage = (
         ? "No analysis tool that can open this file is set up on this computer yet."
         : "Provider selection failed local readiness checks. No target-support refusal was reported. Review the local provider diagnostics or run `rea doctor`, then retry.";
     case "target_unsupported":
-      return "The selected analysis provider does not support this target. Choose another provider or open a supported extracted binary.";
+      return withTargetRecovery(
+        "The selected analysis provider does not support this target.",
+        options.offeredProviderIds ?? [],
+      );
     case "invalid_options":
       return "The analysis provider selection or open options are invalid. Correct them and try again.";
   }
+};
+
+const withTargetRecovery = (
+  text: string,
+  offeredProviderIds: readonly string[] | undefined,
+): string => {
+  if (offeredProviderIds === undefined) return text;
+  const nextStep =
+    offeredProviderIds.length > 0
+      ? `Choose another provider (${offeredProviderIds.join(", ")}) or open a supported extracted binary.`
+      : "No other available provider has confirmed support for it. Open a supported extracted binary.";
+  return `${text} ${nextStep}`;
 };

@@ -15,6 +15,30 @@ type CliInstance = ReturnType<typeof createCommandCli>;
 const serve = (cli: CliInstance, argv: string[]) =>
   serveInProcessCli(cli, [...argv, "--json"]);
 
+it("offers line continuation advice only for a final unescaped argument", async () => {
+  const cli = createCli({});
+  const command = [
+    "read-file-bytes",
+    "firmware.bin",
+    "--offset",
+    "0",
+    "--length",
+    "1",
+  ];
+  const hint = "Rewrite your command in one line";
+  for (const [suffix, expected] of [
+    [["--json", "\\"], true],
+    [["\\", "--json"], false],
+    [["\\", "--format", "json"], false],
+    [["--json", "--", "\\"], false],
+  ] as const) {
+    const result = await serveInProcessCli(cli, [...command, ...suffix]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toContain("Unexpected positional arguments");
+    expect(result.stdout.includes(hint)).toBe(expected);
+  }
+});
+
 it("rejects surplus public CLI inputs before importing and retains the one-path control", async () => {
   const directory = await createTestTempDirectory(
     "rea-strict-cli-positionals-",

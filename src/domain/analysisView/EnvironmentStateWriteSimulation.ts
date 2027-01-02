@@ -98,7 +98,10 @@ import {
   type StateWritePlan,
 } from "./environmentStateWriteRules.js";
 import { WriteTaint } from "./environmentStateWriteTaint.js";
-import { writeVerdict } from "./environmentStateWriteVerdict.js";
+import {
+  noteNumericReceipt,
+  writeVerdict,
+} from "./environmentStateWriteVerdict.js";
 import { orderedBy } from "./environmentStateWriteExplain.js";
 
 const listedSorts = (
@@ -478,6 +481,9 @@ export class EnvironmentStateWriteSimulation {
         (!built(draft) || draft.linked !== undefined)
       )
         this.#unseen.unplanned(index);
+      const single = results[0];
+      if (!bulk && single?.kind === "applied" && single.entity !== undefined)
+        noteNumericReceipt(draft, context.io, record.ordinal, single.entity.id);
       for (const result of results)
         this.#settle(result, {
           index,

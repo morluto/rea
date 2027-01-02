@@ -51,6 +51,7 @@ const NUGET_NUPKG_FOLDER_ROLES = [
   "build",
   "buildTransitive",
   "buildMultiTargeting",
+  "buildCrossTargeting",
   "content",
   "contentFiles",
   "tools",
@@ -76,7 +77,8 @@ export const nugetNupkgEntryRole = (name: string): NugetNupkgEntryRole => {
     lower === "[content_types].xml" ||
     lower.startsWith("_rels/") ||
     lower.startsWith("package/") ||
-    lower.endsWith(".rels")
+    (lower.endsWith(".rels") &&
+      lower.slice(0, lower.lastIndexOf("/") + 1).endsWith("/_rels/"))
   )
     return "opc";
   const slash = lower.indexOf("/");

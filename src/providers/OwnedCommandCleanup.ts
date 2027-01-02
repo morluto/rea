@@ -31,9 +31,13 @@ import {
 } from "../process/ProviderOutcome.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
+export interface CommandCleanupScope extends RetainedResourceScope {
+  observeCommandStop?(lease: Pick<AnalysisCleanupLease, "released">): void;
+}
+
 export const retainOwnedCommandCleanup = (
   cause: unknown,
-  resourceOwner: RetainedResourceScope,
+  resourceOwner: CommandCleanupScope,
   providerId: string,
   operation: string,
   completed?: { readonly capturedOutput: AnalysisCapturedOutput },
@@ -132,6 +136,7 @@ export const retainOwnedCommandCleanup = (
       },
       commandFailure.resources[0] ?? "Provider prerequisite process",
     );
+    resourceOwner.observeCommandStop?.(lease);
   }
   return cleanups;
 };

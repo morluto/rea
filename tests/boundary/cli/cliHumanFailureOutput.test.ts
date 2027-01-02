@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   captureOutput,
   captureResultOutput,
@@ -8,13 +10,15 @@ import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 
+import { parseCliJsonInput } from "../../../src/cli/cliJsonInput.js";
 import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
 import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import {
   CliOutcome,
-  logProjected,
-  projectedCliOutcome,
+  cliFailureOutcome,
+  cliOutcomeFromResult,
+  logCliOutcome,
 } from "../../../src/cliLogging.js";
 import {
   AnalysisInputError,
@@ -141,7 +145,9 @@ describe("CLI human-TTY failure rendering", () => {
     registerCliCommand(cli, "inspect-target", {
       args: z.object({}),
       run: () =>
-        logProjected(silentLogger, "inspect-target", async () => projection),
+        logCliOutcome(silentLogger, "inspect-target", async () =>
+          cliFailureOutcome(projection),
+        ),
     });
 
     const previousExitCode = process.exitCode;
@@ -181,7 +187,7 @@ describe("CLI human-TTY failure rendering", () => {
 
       expect(
         await output.write(
-          projectedCliOutcome(projection),
+          cliFailureOutcome(projection),
           inspectTargetMetadata("2ms"),
         ),
       ).toBe(true);
@@ -204,7 +210,7 @@ describe("CLI human-TTY failure rendering", () => {
 
     expect(
       await output.write(
-        projectedCliOutcome(projection),
+        cliFailureOutcome(projection),
         inspectTargetMetadata("1ms"),
       ),
     ).toBe(true);
@@ -223,7 +229,7 @@ describe("CLI human-TTY failure rendering", () => {
 
     expect(
       await output.write(
-        projectedCliOutcome(projection),
+        cliFailureOutcome(projection),
         inspectTargetMetadata("1ms"),
       ),
     ).toBe(true);
@@ -266,7 +272,7 @@ describe("CLI human-TTY failure rendering", () => {
 
       expect(
         await output.write(
-          projectedCliOutcome(projection),
+          cliFailureOutcome(projection),
           inspectTargetMetadata("1ms"),
         ),
       ).toBe(true);
@@ -302,7 +308,7 @@ describe("CLI human-TTY failure rendering", () => {
 
     await expect(
       output.write(
-        projectedCliOutcome(unsupportedTargetProjection()),
+        cliFailureOutcome(unsupportedTargetProjection()),
         inspectTargetMetadata("1ms"),
       ),
     ).rejects.toBe(cause);
@@ -338,7 +344,7 @@ describe("CLI human-TTY failure rendering", () => {
     output.begin(parseCliOutputArguments(["inspect-target"]));
     expect(
       await output.write(
-        projectedCliOutcome(projection),
+        cliFailureOutcome(projection),
         inspectTargetMetadata("1ms"),
       ),
     ).toBe(true);
@@ -483,7 +489,7 @@ describe("CLI human-TTY failure rendering", () => {
       );
 
       expect(
-        await output.write(projectedCliOutcome(projection), {
+        await output.write(cliFailureOutcome(projection), {
           command: "analyze-javascript-application",
           duration: "12ms",
         }),
@@ -500,3 +506,26 @@ describe("CLI human-TTY failure rendering", () => {
     },
   );
 });
+
+it.each(["ENOENT", "EISDIR"])(
+  "shows the JSON file failure and a path correction on a terminal for %s",
+  async (code) => {
+    const root = await createTestTempDirectory("rea-cli-json-tty-");
+    const path = code === "ENOENT" ? join(root, "missing.json") : root;
+    const command = "inspect-analysis-view";
+    const outcome = cliOutcomeFromResult(
+      await parseCliJsonInput(path, "inspect_analysis_view"),
+    );
+    const { output, text } = captureFailureOutput([command, path], true);
+    await output.write(outcome, { command, duration: "1ms" });
+    expect(text()).toContain("Error (invalid_request):");
+    expect(text()).toContain(`(${code})`);
+    expect(text()).toMatch(/Next step: .*regular JSON file/u);
+    expect(outcome.value).toMatchObject({
+      input_path: path,
+      input_reason: "read-failed",
+      details: { issues: [{ message: expect.stringContaining(code) }] },
+    });
+    expect(outcome.value).not.toHaveProperty("recovery");
+  },
+);

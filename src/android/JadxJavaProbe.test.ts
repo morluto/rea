@@ -1,7 +1,8 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { validateJadxConfiguration } from "./JadxConfiguration.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { inspectJadxJava, type JadxJavaProbeOptions } from "./JadxJavaProbe.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { ProcessOwnershipInspectionCancelled } from "../process/ProcessInspectionCancellation.js";
@@ -13,6 +14,8 @@ import {
 import { createInspectionResources } from "../../tests/fixtures/inspectionResources.js";
 import { spawnFailure } from "../../tests/support/process/spawnFailure.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import { ArtifactResourceScope } from "../resources/index.js";
 
 it.each([false, true])(
   "retains physical preparation instead of reporting a Java refusal (batch: %s)",
@@ -67,21 +70,23 @@ it.each(["probe", "configuration"] as const)(
     const prepare = vi
       .spyOn(systemProcessOwnershipHost, "prepare")
       .mockResolvedValue(undefined);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const caller = new AbortController();
     let stopped: ProcessOwnershipInspectionCancelled | undefined;
     const options: JadxJavaProbeOptions = {
       resourceOwner: resources.owner,
       signal: caller.signal,
-      timeoutMs: 20,
       launcher: async (input) => {
         const signal = input.signal;
         if (signal === undefined)
           throw new Error("Expected owned deadline signal");
-        await new Promise<void>((resolve) => {
-          if (signal.aborted) resolve();
-          else
-            signal.addEventListener("abort", () => resolve(), { once: true });
-        });
+        await vi.advanceTimersByTimeAsync(9_999);
+        expect(signal.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(signal.aborted).toBe(true);
         stopped = new ProcessOwnershipInspectionCancelled(signal.reason);
         throw stopped;
       },
@@ -108,7 +113,7 @@ it.each(["probe", "configuration"] as const)(
           error: {
             code: "version_unresolved",
             kind: "java_probe",
-            diagnostics: { failure: "probe_terminated", deadline_ms: 20 },
+            diagnostics: { failure: "probe_terminated", deadline_ms: 10_000 },
             inspectionFailure: stopped,
           },
         });
@@ -255,3 +260,73 @@ it("reports EMFILE during macOS ownership helper preparation as a resource const
     await resources.close();
   }
 });
+
+it.each(["caller", "deadline", "both"] as const)(
+  "interrupts the Java module probe during retained cleanup (%s)",
+  async (origin) => {
+    const deadline = new AbortController();
+    const scope = new ArtifactResourceScope();
+    const cleanup = phaseGate();
+    scope.retain({
+      kind: "lease",
+      resource: "/retained/java-probe-resource",
+      lease: { release: () => cleanup.hold() },
+    });
+    const caller = new AbortController();
+    const reason = new Error("Java probe interrupted");
+    const startJava = vi.fn(() => {
+      throw new Error("Java must not start");
+    });
+    const probe = inspectJadxJava(
+      "/selected/java",
+      {},
+      {
+        resourceOwner: scope.forCloseOwners(),
+        operation: "inspect_android_package",
+        operationDeadline: { signal: deadline.signal, timeoutMs: 1500 },
+        signal: AbortSignal.any([caller.signal, deadline.signal]),
+        launcher: javaPreparationLauncher(startJava),
+      },
+    );
+    try {
+      await cleanup.reached(probe, "retained Java probe cleanup");
+      if (origin === "deadline") deadline.abort(reason);
+      else caller.abort(reason);
+      if (origin === "both") deadline.abort(new Error(reason.message));
+      const outcome = await Promise.race([
+        probe.catch((cause: unknown) => cause),
+        nextTurn("waiting for retained Java probe cleanup" as const),
+      ]);
+      if (!(outcome instanceof AnalysisError))
+        throw new Error("Expected a probe interruption", { cause: outcome });
+      expect(outcome._tag).toBe(
+        origin === "deadline"
+          ? "AnalysisTimeoutError"
+          : "AnalysisCancelledError",
+      );
+      expect(outcome).toMatchObject({ operation: "inspect_android_package" });
+      expect(outcome.cause).toBe(reason);
+      if (origin === "deadline")
+        expect(projectAnalysisError(outcome)).toMatchObject({
+          details: {
+            limit: {
+              setting: "jadx.operation_timeout_ms",
+              effective_value: 1500,
+              unit: "ms",
+            },
+          },
+          remediation: {
+            action: expect.stringContaining("update_analysis_settings"),
+          },
+        });
+      expect(startJava).not.toHaveBeenCalled();
+      expect(scope.hasPending).toBe(true);
+    } finally {
+      cleanup.release();
+      await probe.catch(() => undefined);
+      await scope.close();
+    }
+    expect(scope.hasPending).toBe(false);
+    expect(startJava).not.toHaveBeenCalled();
+  },
+);

@@ -247,6 +247,7 @@ it("packs missing platform versions once and matches every lock path by identity
   expect(execNpm).toHaveBeenCalledExactlyOnceWith(
     [
       "pack",
+      "--prefer-offline",
       "--ignore-scripts",
       "--json",
       "--pack-destination",
@@ -268,6 +269,53 @@ it("packs missing platform versions once and matches every lock path by identity
       packPluginPlatforms(missing, "packs", { execNpm }),
     ).rejects.toThrow("one distinct archive");
   }
+});
+
+it("refreshes stale platform metadata once and still verifies the lock", async () => {
+  const locked = pluginPlatformPackages(platformLock())[0]!;
+  const exit = (text: string) =>
+    Object.assign(new Error("npm pack failed"), {
+      name: "VerifierCommandExitError",
+      code: 1,
+      snapshot: { stdout: { text } },
+    });
+  const stale = exit(JSON.stringify({ error: { code: "ETARGET" } }));
+  const archive = { ...locked, filename: "platform.tgz", integrity: "wrong" };
+  const execNpm = vi
+    .fn(async () => ({
+      stdout: JSON.stringify([archive]),
+      stderr: "",
+    }))
+    .mockRejectedValueOnce(stale);
+  const pack = () => packPluginPlatforms([locked], "packs", { execNpm });
+
+  await expect(pack()).rejects.toThrow(
+    "Plugin platform archive differs from the lock",
+  );
+  expect(execNpm).toHaveBeenCalledTimes(2);
+  expect(execNpm).toHaveBeenLastCalledWith(
+    [
+      "pack",
+      "--ignore-scripts",
+      "--json",
+      "--pack-destination",
+      "packs",
+      `${locked.name}@${locked.version}`,
+    ],
+    { cwd: "packs" },
+  );
+  for (const failure of [
+    exit("ETARGET"),
+    exit(JSON.stringify({ error: { code: "EINTEGRITY" } })),
+    new Error("cleanup failed"),
+  ]) {
+    execNpm.mockClear().mockRejectedValueOnce(failure);
+    await expect(pack()).rejects.toBe(failure);
+    expect(execNpm).toHaveBeenCalledTimes(1);
+  }
+  execNpm.mockClear().mockRejectedValueOnce(stale).mockRejectedValueOnce(stale);
+  await expect(pack()).rejects.toBe(stale);
+  expect(execNpm).toHaveBeenCalledTimes(2);
 });
 
 it("refuses a supported-host binary the lock cannot pin", () => {

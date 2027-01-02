@@ -35,10 +35,6 @@ const artifactTarget = {
 } as const satisfies CliSessionTarget;
 
 const artifactFields = {
-  artifact_limits: {
-    description:
-      "JSON artifact producer admissions: bun, dotnet_bundle, node_sea, godot, android_sparse_image, android_super_image, android_vbmeta, media_asset, android_dtbo, swf, and expanded_bytes. Omitted fields keep defaults; changes apply on the next call without restart. Independent of summary/paging and client delivery limits.",
-  },
   integrity_policy: {
     description: "Behavior when declared artifact integrity does not match",
   },
@@ -71,12 +67,32 @@ export const registerInventoryCommands = (
     contractNamed(ARTIFACT_TOOL_CONTRACTS, "inspect_jvm_members"),
     {
       description:
-        "Read field or method declarations from a standalone JVM class",
+        "Read declarations, interfaces, class constants or member references from a JVM class",
       sessionTarget: { description: "JVM class file" },
       fields: {
-        table: { description: "Declaration table to read" },
-        offset: { description: "First zero-based declaration index" },
-        limit: { description: "Maximum declarations to return" },
+        table: {
+          description:
+            "Read fields, methods, interfaces, class_constants or references",
+        },
+        owner: {
+          description:
+            "Exact symbolic owner for references, such as java/lang/StringBuilder",
+        },
+        name: {
+          description:
+            "Exact member or class name, including array descriptors for class constants",
+        },
+        include_bytecode: {
+          description:
+            "Include the original Code bytes and SHA-256 for selected methods",
+        },
+        descriptor: {
+          description: "Exact field or method descriptor, such as (I)V",
+        },
+        offset: {
+          description: "Zero-based offset within matching JVM rows",
+        },
+        limit: { description: "Maximum matching rows to return" },
       },
     },
     run,
@@ -89,7 +105,7 @@ export const registerInventoryCommands = (
       description:
         "Extract all or selected regular artifact contents safely; DMG extraction is unavailable",
       sessionTarget: artifactTarget,
-      jsonText: ["artifact_limits"],
+      jsonText: ["artifact_limits", "jar_class"],
       fields: {
         ...artifactFields,
         occurrence_ids: {

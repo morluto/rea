@@ -3,7 +3,9 @@ const messages = JSON.parse(
 );
 
 export function t(message, values = {}) {
-  const translated = messages[message] ?? message;
+  const translated = Object.hasOwn(messages, message)
+    ? (messages[message] ?? message)
+    : message;
   return translated.replace(/\{([a-zA-Z][a-zA-Z0-9_]*)\}/g, (match, key) =>
     Object.hasOwn(values, key) ? String(values[key]) : match,
   );
@@ -29,13 +31,29 @@ function rememberLanguage(code) {
 }
 
 function followLanguage(link) {
-  const choose = (event) => {
-    if (event.defaultPrevented) return;
+  const updateDestination = () => {
     const target = new URL(link.href);
     target.hash = window.location.hash;
+    if (
+      document.getElementById("contributor-search") !== null &&
+      target.origin === window.location.origin
+    ) {
+      const contributor = new URLSearchParams(window.location.search).get(
+        "contributor",
+      );
+      if (contributor !== null)
+        target.searchParams.set("contributor", contributor);
+    }
     link.href = target.href;
+  };
+  link.addEventListener("contextmenu", (event) => {
+    if (!event.defaultPrevented) updateDestination();
+  });
+  const choose = (event) => {
+    if (event.defaultPrevented) return;
+    updateDestination();
     if (rememberLanguage(link.dataset.language) && event.detail === 0)
-      picker.querySelector("summary")?.focus({ preventScroll: true });
+      restorePickerFocus();
   };
   link.addEventListener("click", choose);
   link.addEventListener("auxclick", (event) => {
@@ -53,7 +71,7 @@ if (picker !== null) {
     if (!picker.contains(event.target)) picker.open = false;
   });
   picker.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
+    if (!event.defaultPrevented && event.key === "Escape") {
       picker.open = false;
       picker.querySelector("summary").focus();
     }
@@ -107,8 +125,9 @@ function offerLanguage(link, current) {
   dismiss.setAttribute("aria-label", link.dataset.dismiss ?? "Dismiss");
   if (link.dataset.dismiss === undefined) dismiss.lang = "en";
   dismiss.addEventListener("click", (event) => {
+    if (event.defaultPrevented) return;
     rememberLanguage(current);
-    if (event.detail === 0) picker.querySelector("summary")?.focus();
+    if (event.detail === 0) restorePickerFocus();
   });
   notice.append(offer, dismiss);
   document.body.append(notice);
@@ -149,6 +168,15 @@ function suggestLanguage() {
     if (link === undefined) continue;
     if (link === current) return;
     offerLanguage(link, current.dataset.language);
+    window.addEventListener("pageshow", (event) => {
+      if (!event.persisted) return;
+      try {
+        if (storage.getItem(LANGUAGE_CHOICE) === null) return;
+      } catch {
+        return;
+      }
+      if (dismissSuggestion()) restorePickerFocus();
+    });
     window.addEventListener("storage", (event) => {
       if (
         event.storageArea === storage &&
@@ -156,10 +184,14 @@ function suggestLanguage() {
         event.newValue !== null &&
         dismissSuggestion()
       )
-        picker.querySelector("summary")?.focus();
+        restorePickerFocus();
     });
     return;
   }
+}
+
+function restorePickerFocus() {
+  picker.querySelector("summary")?.focus({ preventScroll: true });
 }
 
 suggestLanguage();

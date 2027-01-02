@@ -229,6 +229,22 @@ describe("readDotnetResourceSetHeader", () => {
     });
   });
 
+  it.each([0, 0x7fff_ffff])(
+    "ignores the declared ResourceManager header length for version 1 (skip %i)",
+    (skip) => {
+      const bytes = dotnetResourcesFile({ a: resourceInt32(1) });
+      bytes.writeInt32LE(skip, 8);
+      expect(header(bytes)).toMatchObject({
+        managerHeaderVersion: 1,
+        readerType: expect.stringContaining("System.Resources.ResourceReader"),
+        resourceSetType: "System.Resources.RuntimeResourceSet",
+        version: 2,
+        resourceCount: 1,
+        typeNames: [],
+      });
+    },
+  );
+
   it("reports an unsupported set version as unsupported", () => {
     const bytes = dotnetResourcesFile({ a: resourceInt32(1) });
     const set = 12 + bytes.readInt32LE(8);

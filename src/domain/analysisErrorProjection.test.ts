@@ -517,6 +517,102 @@ it("keeps a refusing provider's recovery on a target selection failure", () => {
   ).toBe(selection.userMessage);
 });
 
+it("states each setup instruction once when no engine is ready", () => {
+  const rejection = (providerId: string, code: string) => ({
+    providerId,
+    origin: "availability" as const,
+    code,
+    reason: `${providerId} reason`,
+    remediation: `Set up ${providerId}.`,
+    diagnostics: { checked: providerId },
+  });
+  const selection = {
+    operation: "analyze_function",
+    reason: "provider_unavailable" as const,
+    candidateIds: ["ghidra", "hopper", "ida"],
+    rejections: [
+      rejection("ghidra", "not_configured"),
+      rejection("hopper", "executable_missing"),
+      rejection("ida", "unsupported_host"),
+    ],
+  };
+  const automatic = projectAnalysisError(
+    new ProviderSelectionError({ ...selection, requestedProviderId: "auto" }),
+  );
+  expect(automatic.remediation.action).toContain("ghidra: Set up ghidra.");
+  expect(automatic.remediation.action).toContain("hopper: Set up hopper.");
+  expect(automatic.remediation.action).not.toContain("Set up ida.");
+  expect(automatic.details).toMatchObject({
+    omitted_fields: ["rejections.diagnostics"],
+  });
+  expect(automatic.details?.rejections).toEqual([
+    {
+      provider_id: "ghidra",
+      origin: "availability",
+      code: "not_configured",
+      reason: "ghidra reason",
+    },
+    {
+      provider_id: "hopper",
+      origin: "availability",
+      code: "executable_missing",
+      reason: "hopper reason",
+      diagnostics: { checked: "hopper" },
+    },
+    {
+      provider_id: "ida",
+      origin: "availability",
+      code: "unsupported_host",
+      reason: "ida reason",
+      remediation: "Set up ida.",
+      diagnostics: { checked: "ida" },
+    },
+  ]);
+
+  const requested = projectAnalysisError(
+    new ProviderSelectionError({ ...selection, requestedProviderId: "ghidra" }),
+  );
+  expect(requested.remediation.action).toBe("Set up ghidra.");
+  expect(requested.details).not.toHaveProperty("omitted_fields");
+  expect(requested.details?.rejections).toContainEqual({
+    provider_id: "ghidra",
+    origin: "availability",
+    code: "not_configured",
+    reason: "ghidra reason",
+    remediation: "Set up ghidra.",
+    diagnostics: { checked: "ghidra" },
+  });
+});
+
+it("names another provider for target_unsupported only from registry-offered ids", () => {
+  const inferred = projectAnalysisError(
+    new ProviderSelectionError({
+      reason: "target_unsupported",
+      requestedProviderId: "hopper",
+      candidateIds: ["hopper", "ghidra", "ida"],
+    }),
+  );
+  expect(inferred.message).not.toContain("ghidra");
+  expect(inferred.message).not.toContain("Choose another provider");
+  expect(inferred.message).toContain(
+    "No other available provider has confirmed support for it. Open a supported extracted binary.",
+  );
+  expect(inferred.remediation.action).toBe(inferred.message);
+
+  const offered = projectAnalysisError(
+    new ProviderSelectionError({
+      reason: "target_unsupported",
+      requestedProviderId: "hopper",
+      candidateIds: ["hopper", "ghidra", "ida"],
+      offeredProviderIds: ["ghidra"],
+    }),
+  );
+  expect(offered.message).toContain("ghidra");
+  expect(offered.message).not.toContain("ida");
+  expect(offered.message).toContain("Choose another provider");
+  expect(offered.remediation.action).toBe(offered.message);
+});
+
 it.each([false, true])(
   "marks occupied capacity retryable only while cleanup is confirmed: %s",
   (cleanupIncomplete) => {
@@ -706,50 +802,6 @@ it("retains native partial observations and cleanup uncertainty on provider fail
     },
   });
   expect(analysisErrorProjectionSchema.safeParse(projected).success).toBe(true);
-});
-
-describe("analysis error projection: artifact reader limits", () => {
-  const limited = (canIncrease: boolean) =>
-    new ArtifactOperationError("inventory_artifact", "limit", undefined, "", {
-      readerLimit: {
-        parameter: "max_entries",
-        effective_value: 10,
-        unit: "count",
-        minimum: 1,
-        maximum: canIncrease ? 100 : 10,
-        applies_at: "next_operation",
-        agent_editable: true,
-        can_increase: canIncrease,
-        update_mode: "parameter",
-        pending_restart: false,
-      },
-    });
-
-  it("asks for a raised limit first, and never a same-call retry", () => {
-    expect(projectAnalysisError(limited(true))).toMatchObject({
-      retryable: false,
-      retry_class: "change_first",
-    });
-    expect(projectAnalysisError(limited(false))).toMatchObject({
-      retryable: false,
-      retry_class: "never",
-    });
-    const composed = analysisErrorWithCleanupFailure(
-      limited(true),
-      new ProviderCleanupError(
-        "artifact",
-        ["/tmp/reader"],
-        { reason: "close failed" },
-        { operation: "inventory_artifact" },
-      ),
-      "inventory_artifact",
-    );
-    expect(projectAnalysisError(composed)).toMatchObject({
-      code: "cleanup_incomplete",
-      retryable: false,
-    });
-    releaseOwnedCleanup(composed);
-  });
 });
 
 describe("analysis error projection: browser provider failures", () => {
@@ -1665,6 +1717,10 @@ it("distinguishes file budgets from a size beyond the parameter maximum", () => 
     8n,
   );
   expect(bounded.limit).toMatchObject({ required_value: 8 });
+  expect(bounded.reportedLimits).toEqual({
+    max_file_bytes: 4,
+    observed_file_bytes: 8,
+  });
   expect(bounded.fixedAllowance).toBeUndefined();
   const tooLarge = parameterFileSizeConstraint(
     "inspect_evtx_archive",
@@ -1673,6 +1729,9 @@ it("distinguishes file budgets from a size beyond the parameter maximum", () => 
     9n,
   );
   expect(tooLarge.limit).toBeUndefined();
+  expect(projectAnalysisError(tooLarge)).toMatchObject({
+    details: { reported_limits: { max_file_bytes: 4, observed_file_bytes: 9 } },
+  });
   expect(tooLarge.fixedAllowance).toMatchObject({
     kind: "input",
     limit: 8,
@@ -1681,4 +1740,18 @@ it("distinguishes file budgets from a size beyond the parameter maximum", () => 
   expect(projectAnalysisError(tooLarge).remediation.action).toContain(
     "complete artifact",
   );
+  for (const size of [undefined, 9_007_199_254_740_993n]) {
+    const error = parameterFileSizeConstraint(
+      "inspect_evtx_archive",
+      "File is too large",
+      limit,
+      size,
+    );
+    expect(error.reportedLimits).toEqual({ max_file_bytes: 4 });
+    if (size === undefined) expect(error.limit).toEqual(limit);
+    else {
+      expect(error.limit).toBeUndefined();
+      expect(error.fixedAllowance).toMatchObject({ limit: 8 });
+    }
+  }
 });

@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { expect, it } from "vitest";
 
@@ -28,27 +29,14 @@ const omittedRequestCount = new RegExp(
 const projectManifest = async (capture: BrowserScenarioCapture) => {
   const cli = createCommandCli();
   registerAnalysisViewCommands(cli, silentLogger);
-  let stdout = "";
-  let exitCode = 0;
-  await cli.serve(
-    [
-      "inspect-analysis-view",
-      JSON.stringify({
-        source: { kind: "inline", evidence: scenarioCaptureEvidence(capture) },
-        view: { kind: "environment-manifest" },
-      }),
-      "--json",
-    ],
-    {
-      env: {},
-      stdout: (text) => {
-        stdout += text;
-      },
-      exit: (code) => {
-        exitCode = code;
-      },
-    },
-  );
+  const { stdout, exitCode } = await serveInProcessCli(cli, [
+    "inspect-analysis-view",
+    JSON.stringify({
+      source: { kind: "inline", evidence: scenarioCaptureEvidence(capture) },
+      view: { kind: "environment-manifest" },
+    }),
+    "--json",
+  ]);
   expect(exitCode, stdout).toBe(0);
   return (
     JSON.parse(stdout) as {

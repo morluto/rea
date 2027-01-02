@@ -166,9 +166,17 @@ const POSTGREST_COLUMN_FILTERS: ReadonlySet<string> = new Set([
   "lt",
   "lte",
   "like",
+  "likeAllOf",
+  "likeAnyOf",
   "ilike",
+  "ilikeAllOf",
+  "ilikeAnyOf",
+  "regexMatch",
+  "regexIMatch",
   "is",
+  "isDistinct",
   "in",
+  "notIn",
   "contains",
   "containedBy",
   "rangeGt",
@@ -200,6 +208,10 @@ const POSTGREST_CHAIN_MODIFIERS: ReadonlySet<string> = new Set([
   "explain",
   "rollback",
   "geojson",
+  "maxAffected",
+  "stripNulls",
+  "setHeader",
+  "retry",
 ]);
 
 interface StorageMethodSpec {

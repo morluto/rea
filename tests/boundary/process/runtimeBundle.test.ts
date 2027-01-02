@@ -7,6 +7,17 @@ import { describe, expect } from "vitest";
 import { bundleRuntime } from "../../../scripts/bundle-runtime.mjs";
 import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
 
+const checkSharedCliState = `
+const entries = await Promise.all([
+  import("./cli.js"),
+  import("./cliOneShot.js"),
+  import("./cliResources.js"),
+  import("./cliResultOutput.js"),
+]);
+const { facts, entryUrl } = entries[0];
+const shared = facts !== undefined && entries.every((entry) => entry.facts === facts);
+process.stdout.write(JSON.stringify({ shared, entryUrl }));`;
+
 describe("CLI and MCP runtime bundles", () => {
   workspaceCliTest(
     "preserves module locations, lazy side effects, package resolution and worker entrypoints",
@@ -16,6 +27,7 @@ describe("CLI and MCP runtime bundles", () => {
       await workspace.mkdir("dist/cli");
       await workspace.mkdir("bridge");
       await workspace.mkdir("node_modules/external-probe");
+      const entryLocation = "export const entryUrl = import.meta.url;";
       const files = {
         "package.json": JSON.stringify({
           type: "module",
@@ -33,12 +45,14 @@ describe("CLI and MCP runtime bundles", () => {
         "dist/provider/probe λ.js": `
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import imported from 'external-probe';
 globalThis.effects ??= [];
 globalThis.effects.push('provider');
 export const facts = {
   url: import.meta.url,
   resource: readFileSync(new URL('../../bridge/resource.txt', import.meta.url), 'utf8'),
   external: createRequire(import.meta.url)('external-probe'),
+  imported,
   worker: import.meta.resolve('#javascript-analysis-worker')
 };`,
         "dist/lazy.js": `
@@ -48,13 +62,20 @@ export const lazyUrl = import.meta.url;`,
           'process.stdout.write("worker-entry");',
         "dist/generatedPackageMetadata.js":
           'export const generatedPackageMetadata = { version: "1.0.0" };',
-        "dist/cli.js": 'export { facts, run } from "./main.js";',
+        "dist/cli-location.js": entryLocation,
+        "dist/mcp-location.js": entryLocation,
+        "dist/cli.js": `
+export { entryUrl } from "./cli-location.js";
+export { facts, run } from "./main.js";`,
         "dist/cliBuiltinArguments.js": "export {};\n",
         "dist/cliOneShot.js": 'export { facts } from "./provider/probe λ.js";',
+        "dist/cli/cliResources.js":
+          'export { facts } from "../provider/probe λ.js";',
         "dist/cli/cliResultOutput.js":
           'export { facts } from "../provider/probe λ.js";',
         "dist/mcpDoctor.js": 'export { run } from "./main.js";',
         "dist/main.js": `
+export { entryUrl } from './mcp-location.js';
 import { facts } from './provider/probe λ.js';
 import { generatedPackageMetadata } from './generatedPackageMetadata.js';
 export { facts };
@@ -93,20 +114,20 @@ export const run = async () => {
       expect(await invoke("dist/cli-runtime/cli.js")).toEqual(
         await invoke("dist/cli.js"),
       );
-      const cliDirectory = join(workspace.root, "dist/cli-runtime");
       const identity = await processes.run(
         process.execPath,
-        [
-          "--input-type=module",
-          "--eval",
-          `const { facts } = await import(${JSON.stringify(pathToFileURL(join(cliDirectory, "cli.js")).href)}); const oneShot = await import(${JSON.stringify(pathToFileURL(join(cliDirectory, "cliOneShot.js")).href)}); const streamed = await import(${JSON.stringify(pathToFileURL(join(cliDirectory, "cliResultOutput.js")).href)}); process.stdout.write(JSON.stringify(facts === oneShot.facts && facts === streamed.facts));`,
-        ],
-        { cwd: workspace.root },
+        ["--input-type=module", "--eval", checkSharedCliState],
+        { cwd: join(workspace.root, "dist/cli-runtime") },
       );
-      expect(identity).toMatchObject({ exitCode: 0, stdout: "true" });
+      expect(identity.exitCode, identity.stderr).toBe(0);
+      expect(JSON.parse(identity.stdout)).toEqual({
+        shared: true,
+        entryUrl: pathToFileURL(workspace.path("dist/cli-location.js")).href,
+      });
       expect(bundled).toMatchObject({
         resource: "bridge resource\n",
         external: "external",
+        imported: "external",
         beforeLazy: ["provider", "main"],
         afterLazy: ["provider", "main", "lazy"],
         workerOutput: "worker-entry",
@@ -122,8 +143,15 @@ export const run = async () => {
         "dist/generatedPackageMetadata.js",
         'export const generatedPackageMetadata = { version: "0.0.0" };',
       );
+      await workspace.write(
+        "node_modules/external-probe/index.cjs",
+        'module.exports = "replacement";',
+      );
       const previousRelease = await invoke("dist/main.js");
-      expect(previousRelease).toMatchObject({ version: "0.0.0" });
+      expect(previousRelease).toMatchObject({
+        version: "0.0.0",
+        imported: "replacement",
+      });
       expect(await invoke("dist/mcp/main.js")).toEqual(previousRelease);
       expect(await invoke("dist/cli-runtime/cli.js")).toEqual(previousRelease);
     },
@@ -138,6 +166,7 @@ export const run = async () => {
       for (const path of [
         "dist/cliBuiltinArguments.js",
         "dist/cliOneShot.js",
+        "dist/cli/cliResources.js",
         "dist/cli/cliResultOutput.js",
         "dist/mcpDoctor.js",
       ])

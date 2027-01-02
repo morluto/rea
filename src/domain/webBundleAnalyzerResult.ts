@@ -23,6 +23,7 @@ import {
 } from "./webBundleScriptAnalysis.js";
 import { appendAll } from "./appendAll.js";
 import { compositeKey } from "./unicodeCodePointOrder.js";
+import { sourceMapExclusionLimitation } from "./webSourceMapCoverage.js";
 
 export const buildCapturedWebBundleAnalysis = (
   inspection: WebPageInspection,
@@ -494,22 +495,43 @@ const buildUnknowns = (input: UnknownsInput): WebBundleAnalysis["unknowns"] => [
         },
       ]),
   ...captureOmissionUnknowns("source_maps", input.omittedSourceMaps),
-  ...(input.sourceMaps.status === "not_requested" ||
-  input.sourceMaps.status === "included"
-    ? []
-    : [
-        {
-          dimension: "source_maps" as const,
-          reason:
-            input.sourceMaps.limitation ??
-            "One or more requested source maps were unavailable or incomplete",
-          affected_script_keys: input.sourceMaps.items
-            .filter(({ status }) => status !== "included")
-            .map(({ script_key }) => script_key)
-            .sort(),
-        },
-      ]),
+  ...sourceMapUnknowns(input.sourceMaps),
 ];
+
+const sourceMapUnknowns = (
+  sourceMaps: WebBundleAnalysis["observations"]["source_maps"],
+): WebBundleAnalysis["unknowns"] => {
+  const excluded = (sourceMaps.excluded ?? []).filter(
+    ({ count }) => count !== 0,
+  );
+  const unretainedKeys = sourceMaps.items
+    .filter(({ status }) => status !== "included")
+    .map(({ script_key }) => script_key)
+    .sort();
+  const fetchIncomplete =
+    excluded.length === 0
+      ? sourceMaps.status === "partial" || sourceMaps.status === "unavailable"
+      : unretainedKeys.length > 0 ||
+        sourceMaps.processed < sourceMaps.requested;
+  return [
+    ...excluded.map((exclusion) => ({
+      dimension: "source_maps" as const,
+      reason: sourceMapExclusionLimitation(exclusion),
+      affected_script_keys: [],
+    })),
+    ...(fetchIncomplete
+      ? [
+          {
+            dimension: "source_maps" as const,
+            reason:
+              (excluded.length === 0 ? sourceMaps.limitation : undefined) ??
+              "One or more requested source maps were unavailable or incomplete",
+            affected_script_keys: unretainedKeys,
+          },
+        ]
+      : []),
+  ];
+};
 
 interface CaptureBudgetOmission {
   readonly count: number | null;
@@ -599,6 +621,7 @@ export const CROSS_SCRIPT_DEDUP_LIMITATION =
   "Routes and endpoints are deduplicated across scripts by value and mechanism; the retained entry keeps the first occurrence's location, and occurrences and script_keys record the scripts that contained the same finding.";
 
 const bundleLimitations = (): WebBundleAnalysis["limitations"] => [
+  "Static bundle analysis covers page scripts only; worker sources are available through inspect_web_page and script export, and are not analyzed here.",
   "Static bundle findings are observations or bounded inferences; REA does not execute captured JavaScript.",
   "Bare string arguments of unbound HTTP-method-named calls are low-confidence endpoint candidates; form, translation, storage and other APIs can use the same syntax. URL-shaped findings still do not prove network execution.",
   'Endpoint candidates are deduplicated by script, value and detector; basis retains only the first matching source coordinate. They are not a complete call-site inventory or a runtime occurrence count. completeness.status="complete" describes examination of captured source, not a call-site census.',

@@ -16,7 +16,7 @@ export function parseNumericLimitRegistry(source: string): Array<{
 }>;
 
 export function discoverNumericLimitUses(
-  files: readonly { readonly path: string; readonly source: string }[],
+  files: Iterable<{ readonly path: string; readonly source: string }>,
 ): Map<
   string,
   {

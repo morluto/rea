@@ -12,7 +12,6 @@ export interface CodeqlScopeRepository {
 }
 
 export interface CodeqlScopePlan {
-  readonly run: boolean;
   readonly languages: readonly CodeqlLanguage[];
   readonly reason: string;
 }

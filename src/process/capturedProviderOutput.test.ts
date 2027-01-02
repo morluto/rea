@@ -4,22 +4,13 @@ import {
   capturedProviderOutput,
   providerResultDiagnostics,
 } from "./capturedProviderOutput.js";
-import type { ProviderProcessSnapshot } from "./ProviderProcess.js";
-
-const snapshot = (
-  overrides: Partial<ProviderProcessSnapshot> = {},
-): ProviderProcessSnapshot => ({
-  stdout: { text: "head", bytes: 4, observedBytes: 4096 },
-  stderr: { text: "", bytes: 0, observedBytes: 0 },
-  exitCode: undefined,
-  signal: undefined,
-  ...overrides,
-});
+import { supervisedOutput } from "./ProviderProcessOutput.fixture.js";
 
 it("keeps the retained text beside the bytes the process wrote", () => {
-  expect(
-    capturedProviderOutput(snapshot({ diagnosticTruncated: true })),
-  ).toEqual({
+  const { producer, supervisor } = supervisedOutput({ maxDiagnosticBytes: 4 });
+  producer.stdout.write("head");
+  producer.stdout.write("x".repeat(4092));
+  expect(capturedProviderOutput(supervisor.snapshot())).toEqual({
     stdout: "head",
     stderr: "",
     stdout_bytes: 4096,
@@ -31,13 +22,11 @@ it("keeps the retained text beside the bytes the process wrote", () => {
 });
 
 it("narrows a complete process capture to the fields a result declares", () => {
-  const complete = capturedProviderOutput(
-    snapshot({
-      stdout: { text: "head", bytes: 4, observedBytes: 4 },
-      exitCode: 2,
-      signal: null,
-    }),
-  );
+  const { producer, supervisor } = supervisedOutput();
+  producer.stdout.write("head");
+  producer.emit("exit", 2, null);
+  producer.emit("close", 2, null);
+  const complete = capturedProviderOutput(supervisor.snapshot());
   expect(complete).toMatchObject({
     stdout_bytes: 4,
     exit_code: 2,

@@ -26,7 +26,10 @@ Unique exact names with observed symbol origin are paired first. Inventory rows
 or optional `list_names` Evidence identify dynamic/default names to exclude.
 Unknown or conflicting origin does not establish name correspondence; complete
 independent body bytes remain eligible. Exact names establish name correspondence,
-not unchanged code or original-source identity. Ghidra publishes its symbol facts;
+not unchanged code or original-source identity. Ghidra publishes its symbol facts.
+Its loaders name the entry point of an ELF, PE or Mach-O file `entry` and mark that
+symbol `imported`. When the file's own symbol and export tables hold no such name,
+the symbol also has `loader_role: "entry-point"` and does not pair functions.
 Hopper, IDA and older imported dossiers retain unknown origin when no such facts
 were observed. Display spelling alone, including `EntryPoint` or `FUN_` prefixes,
 does not establish whether a name was generated.
@@ -162,10 +165,10 @@ rea list-procedures right.exe --provider ghidra \
 #                "right": {"kind": "retained-evidence", "evidence_id": "<right parent_evidence_id>"}}
 rea match-native-functions request.json \
   --source-bundle left-bundle.json --source-bundle right-bundle.json \
-  --evidence_output matching-bundle.json --json
+  --evidence_output matching-bundle.json --json > matching-reply.json
 ```
 
-Each summary's `normalized_result.parent_evidence_id` names the complete
+Each JSON reply's `summary.normalized_result.parent_evidence_id` names the complete
 inventory in its bundle. The `list_procedures` inventory is an
 [agent-budget operation](reference/limits-and-recovery.md#agent-result-budget):
 with `detail` omitted, `list-procedures --json` prints the complete Evidence
@@ -194,9 +197,20 @@ Default summary requires `evidence_output`, retaining full matching Evidence and
 its selected source closure, including transitive Evidence links across supplied
 bundles. Missing dependencies fail with an integrity error; unrelated records
 are omitted. Publication never overwrites. Set `detail: "complete"`
-in the JSON for all groups inline. Import the bundle into MCP for views, or
-extract its matching Evidence record to a JSON file for the existing CLI
-`inspect-analysis-view` `evidence-file` source. Input bundles are unchanged.
+in the JSON for all groups inline. Input bundles are unchanged.
+
+Import the bundle into MCP for views or read the matching record directly
+from the bundle on the CLI. The bundle also contains the source inventories,
+so select the matching record using the summary's parent ID. The summary's
+own Evidence ID identifies a different record.
+
+```sh
+jq '{source: {kind: "evidence-file", path: .evidence_bundle.path,
+              evidence_id: .summary.normalized_result.parent_evidence_id},
+     view: {kind: "function-matches", collection: "functions",
+            states: ["matched"], sides: ["left"], fields: ["name"]}}' matching-reply.json |
+  rea inspect-analysis-view - --json
+```
 
 Representation admission is bounded before cloning selected observations
 and expanding matching indexes and repeated per-function source links. Each

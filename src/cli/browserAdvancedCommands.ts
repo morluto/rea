@@ -1,3 +1,4 @@
+import { CliOutcome } from "../cliLogging.js";
 import type { CliInstance } from "./types.js";
 import type { Logger } from "pino";
 
@@ -32,7 +33,7 @@ import {
 } from "../domain/browserCaptureComparison.js";
 import { isOwnedWebScreenshotInput } from "../domain/webScreenshot.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import { cliOutcomeFromResult } from "../cliLogging.js";
 
 export const registerAdvancedBrowserCommands = (
   cli: CliInstance,
@@ -122,7 +123,7 @@ const registerScreenshot = (
           provider.identity().id,
           contract.name,
           signal,
-        ).then(projectCliAnalysisResult);
+        ).then(cliOutcomeFromResult);
       }
       const provider = await createCliBrowserProvider(environment);
       return finishAnalysisCommand(
@@ -135,7 +136,7 @@ const registerScreenshot = (
         provider.identity().id,
         contract.name,
         signal,
-      ).then(projectCliAnalysisResult);
+      ).then(cliOutcomeFromResult);
     },
   );
 };
@@ -214,11 +215,13 @@ const compareCaptures = async (
     Readonly<Record<string, unknown>>,
     BrowserCaptureComparisonRequest
   >,
-): Promise<unknown> => {
+): Promise<CliOutcome> => {
   if (parsed === undefined)
     throw new Error(`${operation} admits its decoded captures`);
   const result = await compareParsedWebCaptureEvidence(parsed);
-  return result.ok ? result.value : browserCliError(result.error);
+  return result.ok
+    ? new CliOutcome(result.value)
+    : browserCliError(result.error);
 };
 
 const registerScreenshotDiff = (cli: CliInstance, logger: Logger): void => {
@@ -264,6 +267,9 @@ const registerScreenshotDiff = (cli: CliInstance, logger: Logger): void => {
           description:
             "Maximum additional pixel visits across selected regions",
         },
+        max_working_memory_bytes: {
+          description: "Maximum estimated memory for the decoded images",
+        },
         regions: {
           description:
             "Rectangles in PNG pixels as a JSON array or JSON file path",
@@ -274,7 +280,9 @@ const registerScreenshotDiff = (cli: CliInstance, logger: Logger): void => {
       const admitted = admittedContractInput(context);
       if (!admitted.ok) return browserCliError(admitted.error);
       const result = await compareWebScreenshotEvidence(admitted.value);
-      return result.ok ? result.value : browserCliError(result.error);
+      return result.ok
+        ? new CliOutcome(result.value)
+        : browserCliError(result.error);
     },
   );
 };

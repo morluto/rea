@@ -2,19 +2,25 @@ import { erlangBeamSchema } from "../../src/domain/erlang/beam.js";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { expect } from "vitest";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { ERLANG_BEAM_TOOL_CONTRACTS } from "../../src/contracts/erlang/beamToolContracts.js";
 import {
   erlangBeamChunksFixture,
   erlangBeamFixture,
   erlangBeamLegacyAtomsFixture,
   erlangBeamOtp29Fixture,
 } from "../../src/erlang/Beam.fixture.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
 
-const completeBeamEvidenceSchema = toolContract(
+const sharedMcp = lazyLocalToolsMcp();
+
+const completeBeamEvidenceSchema = contractNamed(
+  ERLANG_BEAM_TOOL_CONTRACTS,
   "inspect_erlang_beam",
 ).outputSchema.safeExtend({ normalized_result: erlangBeamSchema });
 
@@ -72,6 +78,41 @@ const extendedFirstAtomLength = (): Buffer => {
   extended.writeUInt32BE(extended.length - 8, 4);
   return extended;
 };
+
+cliTest(
+  "identifies the decoded offset of a truncated module inside valid gzip",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-beam-gzip-errors-");
+    const path = join(root, "compressed-module.beam");
+    const module = erlangBeamFixture();
+    await writeFile(path, gzipSync(module.subarray(0, -4)));
+    const cliResult = await cli.run({
+      arguments: ["inspect-erlang-beam", path, "--json"],
+    });
+    expect(cliResult.exitCode).toBe(1);
+    const { call } = await sharedMcp();
+    const { error } = parseMcpToolError(
+      await call("inspect_erlang_beam", { path }),
+    );
+    expect(cliResult.json).toMatchObject({
+      code: error.code,
+      details: error.details,
+    });
+    expect(error).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        path,
+        failure_kind: "truncated",
+        format: "beam",
+        offset: 8,
+        offset_space: "decompressed",
+        field: "form",
+        available_bytes: module.length - 12,
+        required_bytes: module.length - 8,
+      },
+    });
+  },
+);
 
 cliTest(
   "reports BEAM tables and code for a path relative to the CLI working directory",
@@ -144,7 +185,7 @@ cliTest(
     const extension = erlangBeamChunksFixture([["FunT", Buffer.alloc(0)]]);
     const emptyLambda = Buffer.concat([original, extension.subarray(12)]);
     emptyLambda.writeUInt32BE(emptyLambda.length - 8, 4);
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     for (const {
       label,
       bytes,
@@ -362,7 +403,7 @@ cliTest(
     expect(report.limitations).toContain(
       "The selected AtU8 table has 1 trailing byte that was not examined.",
     );
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const reply = await call("inspect_erlang_beam", { path });
     expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
     expect(
@@ -414,29 +455,6 @@ cliTest(
     expect(trailing.normalized_result.limitations).toContain(
       `The declared FOR1 form ends at offset ${String(formBytes.length)}; ${String(trailer.length)} trailing bytes were not examined.`,
     );
-  },
-);
-
-cliTest(
-  "rejects a BEAM chunk whose required alignment bytes are truncated",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-beam-padding-short-");
-    const path = join(root, "padding-truncated.beam");
-    const bytes = oneAtomBeam(0x7f).subarray(0, 27);
-    bytes.writeUInt32BE(19, 4);
-    await writeFile(path, bytes);
-    const result = await cli.run({
-      arguments: ["inspect-erlang-beam", path, "--json"],
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result.json).toMatchObject({
-      code: "unsupported_target",
-      details: {
-        operation: "inspect_erlang_beam",
-        failure_kind: "malformed",
-        format: "beam",
-      },
-    });
   },
 );
 

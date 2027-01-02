@@ -58,3 +58,18 @@ export const decodeJvmModifiedUtf8 = (bytes: Uint8Array): string | null => {
   const units = modifiedUtf8Units(bytes);
   return units === null ? null : decodeValidModifiedUtf8(bytes, units);
 };
+
+export type ReadUtf8Constant = (index: number) => string | null;
+
+export const matchUtf8Constant = (expected: string | undefined) => {
+  if (expected === undefined) return undefined;
+  const results = new Map<number, boolean | null>();
+  return (index: number, read: ReadUtf8Constant) => {
+    const prior = results.get(index);
+    if (prior !== undefined) return prior;
+    const text = read(index);
+    const match = text === null ? null : text === expected;
+    results.set(index, match);
+    return match;
+  };
+};

@@ -8,8 +8,9 @@ analysis. The client owns the connection lifecycle.
 
 The CLI is the default for a single command. Use MCP when dependent calls benefit from
 one open target and provider session, such as paging through an inventory and reading
-its retained Evidence. CLI commands can also preserve Evidence through
-`--evidence_output`, `--evidence-bundle`, and retained-result recovery. See
+its retained Evidence. Use `--evidence_output` on supporting CLI commands to
+save results. Use `--evidence-bundle` on a later command to resolve IDs from a
+saved bundle. See
 [limits and recovery](../reference/limits-and-recovery.md).
 
 ## Start a session without registering anything
@@ -67,7 +68,7 @@ Treat these as separate outcomes:
 
 Plain `rea uninstall` targets REA-owned user registrations and managed skills,
 even when run from the project root. It leaves the project's `.mcp.json` in
-place. Adding `--purge-data` also removes REA caches and state.
+place. See [which data `--purge-data` removes](installation.md#diagnose-update-and-remove).
 
 If you want to remove **all** REA-owned registrations from supported project
 files in that directory, use `rea uninstall --project DIR --json` with the

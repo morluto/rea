@@ -6,8 +6,6 @@ import { fileURLToPath } from "node:url";
 import { checkOnly, ensureGeneratedFile } from "./lib/generated-file.mjs";
 
 const check = checkOnly("inventory");
-// CLI source derived from this release still ships after its npm dependency
-// was removed. Keep these identities in sync with licenses/README.md.
 const retainedSourceNotices = ["incur@0.6.1"];
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const lock = JSON.parse(
@@ -88,12 +86,16 @@ if (check) {
     ].join("\n");
     if (!section.startsWith(metadata))
       throw new Error(`Runtime notice metadata differs for ${identity}`);
-    // Several lockfile paths may share a single notice. Check every path.
     unmatched.delete(identity);
   }
+  const guide = await readFile(join(root, "licenses/README.md"), "utf8");
   for (const identity of retainedSourceNotices) {
     if (!sections.has(identity))
       throw new Error(`Missing retained source notice: ${identity}`);
+    if (!guide.includes(`\`${identity}\``))
+      throw new Error(
+        `Document retained source \`${identity}\` in licenses/README.md`,
+      );
     unmatched.delete(identity);
   }
   if (unmatched.size > 0)

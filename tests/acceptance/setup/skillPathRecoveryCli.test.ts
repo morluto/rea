@@ -8,13 +8,12 @@ import {
   existingSkillDestinations,
   validateCanonicalSkillDirectories,
 } from "../../../src/application/SetupSkill.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 cliTest.for(["ancestor", "selected-root"] as const)(
   "explains a non-directory skill %s and recovers after preserving the blocker",
-  async (kind, { cli }) => {
-    const home = await createTestTempDirectory("rea-skill-path-recovery-");
+  async (kind, { cli, cliHome }) => {
+    const home = join(cliHome, kind);
     const selected = join(home, ".agents/skills/reverse-engineer-anything");
     const blocker = kind === "ancestor" ? join(home, ".agents") : selected;
     await mkdir(dirname(blocker), { recursive: true });
@@ -27,6 +26,14 @@ cliTest.for(["ancestor", "selected-root"] as const)(
         cwd: home,
         environment: { HOME: home, USERPROFILE: home },
       });
+    const preview = await run(["setup", "--skill", "--dry-run", "--json"]);
+    expect(preview.exitCode, preview.stderr).toBe(1);
+    expect(preview.json).toMatchObject({
+      status: "needs_human",
+      code: "skill_install_failed",
+      appliedActions: [],
+      remediation: expect.stringContaining("not a directory"),
+    });
     expect(
       await validateCanonicalSkillDirectories(home, [], {}, process.platform),
     ).toMatchObject({
@@ -64,9 +71,15 @@ cliTest.for(["ancestor", "selected-root"] as const)(
     expect(doctor.exitCode, doctor.stderr).toBe(1);
     expect(doctor.json).toMatchObject({
       healthy: false,
-      identity: { skill: { state: "unmanaged" } },
+      identity: {
+        skill: {
+          state: "unmanaged",
+          issues: expect.arrayContaining([
+            expect.objectContaining({ path: selected, kind: "not_directory" }),
+          ]),
+        },
+      },
     });
-    expect(doctor.stdout).toContain(selected);
 
     const saved = `${blocker}.saved`;
     await rename(blocker, saved);

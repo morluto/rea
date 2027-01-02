@@ -5,6 +5,7 @@ import type { FixedAllowance } from "./fixedAllowanceRemediation.js";
 import type {
   AmbiguousSelector,
   HostCapacityAdmission,
+  HostCapacityBudget,
 } from "./analysisRefusal.js";
 import type { ArtifactIntegrityCheck } from "./artifactOperationError.js";
 import {
@@ -132,22 +133,48 @@ export class AnalysisResourceConstraintError extends AnalysisError {
   }
 }
 
+export const measuredResourceConstraint = (
+  operation: string,
+  resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
+  reason: string,
+  reportedLimits: Readonly<Record<string, JsonValue>>,
+  options?: ExclusiveLimitOrRemediation & ResourceConstraintRecovery,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    resource,
+    reason,
+    reportedLimits,
+    options,
+  );
+
+export const measuredReaderConstraint = (
+  operation: string,
+  resource: "capacity" | "memory",
+  cause: Error,
+  reportedLimits: Readonly<Record<string, JsonValue>>,
+): AnalysisResourceConstraintError =>
+  measuredResourceConstraint(
+    operation,
+    resource,
+    cause.message,
+    reportedLimits,
+    {
+      cause,
+      measuredExhaustion: true,
+    },
+  );
+
 export const measuredHeapConstraint = (
   operation: string,
   reason: string,
   reportedLimits: Readonly<Record<string, JsonValue>>,
   remediationAction: string,
 ): AnalysisResourceConstraintError =>
-  new AnalysisResourceConstraintError(
-    operation,
-    "memory",
-    reason,
-    reportedLimits,
-    {
-      measuredExhaustion: true,
-      remediationAction,
-    },
-  );
+  measuredResourceConstraint(operation, "memory", reason, reportedLimits, {
+    measuredExhaustion: true,
+    remediationAction,
+  });
 
 export const UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION = {
   code: "unreadable_output",
@@ -223,48 +250,102 @@ export const fixedCeilingConstraint = (
   resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
   reason: string,
   ceiling: FixedAllowance,
-  options?: AnalysisErrorOptions,
+  {
+    reportedLimits = null,
+    ...options
+  }: AnalysisErrorOptions & {
+    readonly reportedLimits?: AnalysisResourceConstraintError["reportedLimits"];
+  } = {},
 ): AnalysisResourceConstraintError =>
-  new AnalysisResourceConstraintError(operation, resource, reason, null, {
-    ...options,
-    retryable: false,
-    fixedAllowance: ceiling,
-  });
+  new AnalysisResourceConstraintError(
+    operation,
+    resource,
+    reason,
+    reportedLimits,
+    {
+      ...options,
+      retryable: false,
+      fixedAllowance: ceiling,
+    },
+  );
+
+export const fileSizeObservation = (
+  bytes: bigint | undefined,
+): { readonly observed_file_bytes?: number } =>
+  bytes !== undefined && bytes >= 0n && bytes <= BigInt(Number.MAX_SAFE_INTEGER)
+    ? { observed_file_bytes: Number(bytes) }
+    : {};
+
+export const hostFileCapacityConstraint = (
+  operation: string,
+  reason: string,
+  budget: HostCapacityBudget,
+  cause: Error & { readonly path: string; readonly observedBytes: bigint },
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    "capacity",
+    reason,
+    { max_bytes: budget.effectiveBytes, path: cause.path },
+    {
+      cause,
+      hostCapacity: {
+        ...budget,
+        representation: "file",
+        requiredBytes:
+          cause.observedBytes > BigInt(Number.MAX_SAFE_INTEGER)
+            ? `${cause.observedBytes}`
+            : Number(cause.observedBytes),
+      },
+    },
+  );
+
+export const parameterFileSizeCeiling = (
+  limit: AnalysisParameterLimit,
+  observedBytes: bigint | undefined,
+): FixedAllowance | undefined =>
+  observedBytes !== undefined && observedBytes > BigInt(limit.maximum)
+    ? {
+        name: `${limit.parameter} maximum`,
+        kind: "input",
+        limit: limit.maximum,
+        unit: limit.unit,
+      }
+    : undefined;
 
 export const parameterFileSizeConstraint = (
   operation: string,
   reason: string,
   limit: AnalysisParameterLimit,
   observedBytes: bigint | undefined,
-  options?: AnalysisErrorOptions,
+  {
+    reportedLimitContext,
+    ...options
+  }: AnalysisErrorOptions & {
+    readonly reportedLimitContext?: Readonly<Record<string, JsonValue>>;
+  } = {},
 ): AnalysisResourceConstraintError => {
-  if (observedBytes !== undefined && observedBytes > BigInt(limit.maximum))
+  const observation = fileSizeObservation(observedBytes);
+  const reportedLimits = {
+    ...reportedLimitContext,
+    [limit.parameter]: limit.effective_value,
+    ...observation,
+  };
+  const fileSizeCeiling = parameterFileSizeCeiling(limit, observedBytes);
+  if (fileSizeCeiling !== undefined)
     return fixedCeilingConstraint(
       operation,
       "file-size",
       reason,
-      {
-        name: `${limit.parameter} maximum`,
-        kind: "input",
-        limit: limit.maximum,
-        unit: limit.unit,
-      },
-      options,
+      fileSizeCeiling,
+      { ...options, reportedLimits },
     );
-  const { parameter, effective_value: effective } = limit;
-  const required =
-    observedBytes === undefined ||
-    observedBytes > BigInt(Number.MAX_SAFE_INTEGER)
-      ? undefined
-      : Number(observedBytes);
+  const required = observation.observed_file_bytes;
   return new AnalysisResourceConstraintError(
     operation,
     "file-size",
     reason,
-    {
-      [parameter]: effective,
-      ...(required === undefined ? {} : { observed_file_bytes: required }),
-    },
+    reportedLimits,
     {
       ...options,
       retryable: false,
@@ -464,6 +545,7 @@ export interface AnalysisInputIssue {
     | "invalid_value"
     | "invalid_format";
   readonly message?: string;
+  readonly argumentRemediation?: string;
   readonly expected?: JsonValue;
   readonly observed?: JsonValue;
   readonly minimum?: number;

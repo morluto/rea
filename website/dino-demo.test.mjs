@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
+import { closePagesAfter, launchBrowser } from "./page-fixture.mjs";
+
+const browser = await launchBrowser();
 
 const origin = "https://rea.tools";
 const body =
@@ -18,10 +20,7 @@ const body =
   '<p data-dino-status role="status">Original rule</p></figure><button type="button" data-speed-check hidden>Run the speed check</button><table><tr><td data-speed-updates="0"></td><td>6.000</td></tr></table><p data-speed-check-status></p></body></html>';
 
 async function dinoPage(t, translations) {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage();
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
@@ -38,6 +37,28 @@ async function dinoPage(t, translations) {
   });
   return page;
 }
+
+await test("the visible speed label names the slider on both dinosaur pages", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  for (const path of ["/", "/examples/dino-lab/"]) {
+    await page.route(origin + path, (route) =>
+      route.fulfill({
+        path: fileURLToPath(
+          new URL(`public${path}index.html`, import.meta.url),
+        ),
+      }),
+    );
+    await page.goto(origin + path);
+    const slider = page.locator("[data-dino-slider]");
+    await slider.waitFor({ timeout: 5000 });
+    assert.equal(
+      await page.getByRole("slider", { name: "Speed", exact: true }).count(),
+      1,
+    );
+    await page.locator(".dino-speed-label label").click();
+    assert.ok(await slider.evaluate((el) => document.activeElement === el));
+  }
+});
 
 await test("the dinosaur demo stays playable when translations fail", async (t) => {
   const page = await dinoPage(t, (route) => route.abort());
@@ -329,3 +350,123 @@ await test("canceled keyboard and pointer input leave the demo idle", async (t) 
   await canvas.click();
   assert.equal(await start.textContent(), "Pause");
 });
+
+await test("canceled control clicks leave the dinosaur demo idle", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.addInitScript(() => {
+    window.requestAnimationFrame = () => 0;
+  });
+  await page.goto(origin + "/");
+  const start = page.locator("[data-dino-start]");
+  const jump = page.locator("[data-dino-jump]");
+  const reset = page.locator("[data-dino-reset]");
+  const cancelNextClick = () =>
+    page.evaluate(() => {
+      document.addEventListener("click", (event) => event.preventDefault(), {
+        capture: true,
+        once: true,
+      });
+    });
+  await cancelNextClick();
+  await start.click();
+  assert.equal(
+    await start.textContent(),
+    "Play",
+    "a canceled Play click does not start",
+  );
+  await cancelNextClick();
+  await jump.click();
+  assert.equal(
+    await start.textContent(),
+    "Play",
+    "a canceled Jump click does not start",
+  );
+  await start.click();
+  assert.equal(await start.textContent(), "Pause");
+  await cancelNextClick();
+  await reset.click();
+  assert.equal(
+    await start.textContent(),
+    "Pause",
+    "a canceled Reset click keeps the run",
+  );
+  await reset.click();
+  assert.equal(await start.textContent(), "Play");
+});
+
+await test("the dinosaur demo restores the selected fixed speed on history navigation", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.route(origin + "/other", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<p>Other page</p>" }),
+  );
+  await page.goto(origin + "/");
+  const slider = page.locator("[data-dino-slider]");
+  const auto = page.locator("[data-dino-auto]");
+  const speed = page.locator("[data-dino-speed]");
+  await slider.press("End");
+  assert.equal(await speed.textContent(), "18.0");
+  await page.goto(origin + "/other");
+  await page.goBack();
+  assert.equal(await auto.isChecked(), false);
+  assert.equal(await slider.inputValue(), "18");
+  assert.equal(await speed.textContent(), "18.0");
+  await page.locator("[data-dino-reset]").click();
+  assert.equal(await speed.textContent(), "18.0");
+});
+
+await test("restoring a cached page preserves a paused fixed-speed game", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.goto(origin + "/");
+  const start = page.locator("[data-dino-start]");
+  const status = page.locator("[data-dino-status]");
+  const slider = page.locator("[data-dino-slider]");
+  await slider.press("End");
+  await start.click();
+  assert.equal(await start.textContent(), "Pause");
+  await start.click();
+  assert.equal(await status.textContent(), "Paused. Press Play to continue.");
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent("pageshow", { persisted: true }),
+    );
+  });
+  assert.equal(await status.textContent(), "Paused. Press Play to continue.");
+  assert.equal(await start.textContent(), "Play");
+  assert.equal(await page.locator("[data-dino-speed]").textContent(), "18.0");
+  assert.equal(await slider.inputValue(), "18");
+  assert.equal(await page.locator("[data-dino-auto]").isChecked(), false);
+});
+
+await test("a canceled speed-check click leaves the replay unchanged", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.goto(origin + "/");
+  const check = page.locator("[data-speed-check]");
+  const cells = page.locator("[data-speed-updates]");
+  const status = page.locator("[data-speed-check-status]");
+  assert.equal(await cells.textContent(), "", "the replay cell starts empty");
+  assert.equal(await status.textContent(), "");
+  await page.evaluate(() => {
+    document.addEventListener("click", (event) => event.preventDefault(), {
+      capture: true,
+      once: true,
+    });
+  });
+  await check.click();
+  assert.equal(
+    await cells.textContent(),
+    "",
+    "a canceled click does not fill the replay cell",
+  );
+  assert.equal(
+    await status.textContent(),
+    "",
+    "a canceled click leaves the replay result empty",
+  );
+  await check.click();
+  assert.equal(await cells.textContent(), "6.000");
+  await status
+    .filter({ hasText: "Replayed the recovered rule." })
+    .waitFor({ timeout: 5000 });
+});
+
+await browser.close();

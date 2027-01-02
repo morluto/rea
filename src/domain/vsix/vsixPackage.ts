@@ -4,11 +4,16 @@ import {
 } from "../parameterBudget.js";
 import { z } from "zod";
 
-import { BinaryReader } from "../binaryContainer.js";
+import { hasMachoMagic } from "../apple/machoContainer.js";
+import { hasElfMagic, matchesMagic } from "../binaryContainer.js";
+import { hasDosMzMagic } from "../dosMz.js";
+import { hasGzipMagic } from "../tarFormat.js";
+import { isJvmClassFile } from "../java/jvmClassFile.js";
 import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { coverageStatusSchema } from "../coverage.js";
+import { hasZipSignature } from "../zipPackageFormat.js";
 import { zipLogicalPath } from "../zipLogicalPath.js";
 
 export const VSIX_PACKAGE_FORMAT = "vsix-package";
@@ -18,8 +23,6 @@ const uint = z.number().int().min(0).max(0xffffffff);
 export const MAX_INSPECT_VSIX_PACKAGE_FILE_BYTES = 536870912;
 export const MAX_INSPECT_VSIX_PACKAGE_ENTRIES = 65536;
 export const MAX_INSPECT_VSIX_PACKAGE_MANIFEST_BYTES = 16 * 1024 * 1024;
-export const MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES = 1_048_576;
-export const MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES = 1_048_576;
 export const MAX_INSPECT_VSIX_PACKAGE_MEMBER_BYTES = 16 * 1024 * 1024;
 export const VSIX_COMMANDS_CAP = 32;
 
@@ -41,6 +44,18 @@ export const VSIX_PACKAGE_BUDGETS = {
     minimum: 1,
     maximum: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_BYTES,
     default_value: 1048576,
+  },
+  max_xml_nodes: {
+    unit: "count",
+    minimum: 1,
+    maximum: 1_572_864,
+    default_value: 1_048_576,
+  },
+  max_json_values: {
+    unit: "count",
+    minimum: 1,
+    maximum: 2_097_152,
+    default_value: 1_048_576,
   },
   max_member_bytes: {
     unit: "bytes",
@@ -151,36 +166,27 @@ export const vsixPackagePathKind = (name: string): VsixMemberKind => {
   return "unknown";
 };
 
+const WASM_MAGIC = Uint8Array.of(0, 0x61, 0x73, 0x6d);
+const SEVEN_ZIP_MAGIC = Uint8Array.of(0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c);
+
 export const vsixMemberMagicKind = (
   bytes: Uint8Array,
 ): VsixMemberKind | undefined => {
   if (bytes.length >= 2 && bytes[0] === 0x23 && bytes[1] === 0x21)
     return "shell_script";
   if (bytes.length < 4) return undefined;
-  const prefix = Buffer.from(bytes.subarray(0, Math.min(bytes.length, 16)));
-  const reader = new BinaryReader(prefix, true, "vsix-member");
-  const b0 = reader.u8(0);
-  const b1 = reader.u8(1);
-  const b2 = reader.u8(2);
-  const b3 = reader.u8(3);
-  if (b0 === 0x00 && b1 === 0x61 && b2 === 0x73 && b3 === 0x6d) return "wasm";
-  if (b0 === 0x7f && b1 === 0x45 && b2 === 0x4c && b3 === 0x46)
-    return "executable";
-  if (b0 === 0x4d && b1 === 0x5a) return "executable";
-  const be = ((b0 << 24) | (b1 << 16) | (b2 << 8) | b3) >>> 0;
+  if (matchesMagic(bytes, WASM_MAGIC)) return "wasm";
   if (
-    be === 0xfeedface ||
-    be === 0xfeedfacf ||
-    be === 0xcefaedfe ||
-    be === 0xcffaedfe ||
-    be === 0xcafebabe ||
-    be === 0xbebafeca
+    hasElfMagic(bytes) ||
+    hasDosMzMagic(bytes) ||
+    (hasMachoMagic(bytes) && !isJvmClassFile(bytes))
   )
     return "executable";
-  if (b0 === 0x50 && b1 === 0x4b && (b2 === 0x03 || b2 === 0x05 || b2 === 0x07))
-    return "nested_archive";
-  if (b0 === 0x1f && b1 === 0x8b) return "nested_archive";
-  if (b0 === 0x37 && b1 === 0x7a && b2 === 0xbc && b3 === 0xaf)
+  if (
+    hasZipSignature(bytes) ||
+    hasGzipMagic(bytes) ||
+    matchesMagic(bytes, SEVEN_ZIP_MAGIC)
+  )
     return "nested_archive";
   return undefined;
 };
@@ -202,6 +208,16 @@ export const inspectVsixPackageInputSchema = z.strictObject({
     VSIX_PACKAGE_BUDGETS.max_manifest_bytes,
   ).describe(
     "Maximum expanded bytes to decode for extension.vsixmanifest and extension/package.json; exceeding the budget fails without partial success",
+  ),
+  max_xml_nodes: parameterBudgetSchema(
+    VSIX_PACKAGE_BUDGETS.max_xml_nodes,
+  ).describe(
+    "XML node limit for extension.vsixmanifest, including attributes and text",
+  ),
+  max_json_values: parameterBudgetSchema(
+    VSIX_PACKAGE_BUDGETS.max_json_values,
+  ).describe(
+    "JSON value limit per manifest or title catalog, including keys and containers",
   ),
   max_member_bytes: parameterBudgetSchema(
     VSIX_PACKAGE_BUDGETS.max_member_bytes,

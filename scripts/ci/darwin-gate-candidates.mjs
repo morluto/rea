@@ -7,7 +7,7 @@ const mayGateTest = (source, platformLiteral) =>
   (GATE_METHOD.test(source) ||
     (source.includes("?") &&
       CASE_METHOD.test(source) &&
-      /\bprocess\b/u.test(source) &&
+      /\b(?:process|os)\b/u.test(source) &&
       /\bplatform\b/u.test(source)));
 
 export const mayGateTestToDarwin = (source) =>

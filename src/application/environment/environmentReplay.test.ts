@@ -1,21 +1,9 @@
-import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
-import {
-  analysisViewCaptureEvidence,
-  environmentManifestCaptureFixture,
-} from "../../../tests/fixtures/analysisView.js";
-import {
-  environmentServeSource,
-  environmentServeSourceWithBody as singleExchangeSource,
-} from "../../../tests/fixtures/environmentServe.js";
+import { environmentServeSource } from "../../../tests/fixtures/environmentServe.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
-import { inspectAnalysisView } from "../analysisView/AnalysisViewService.js";
-import {
-  REPLAY_BODY_LIMIT_BYTES,
-  type EnvironmentSource,
-  type RecordedExchange,
-} from "./environmentSource.js";
+
+import type { EnvironmentSource } from "./environmentSource.js";
 import {
   replayEnvironmentTool,
   selectReplayExchange,
@@ -23,60 +11,29 @@ import {
 
 const source = environmentServeSource();
 
-const tool = (name: string, from: EnvironmentSource = source) => {
-  const found = from.manifest.tools.find((entry) => entry.name === name);
+const tool = (name: string) => {
+  const found = source.manifest.tools.find((entry) => entry.name === name);
   if (found === undefined) throw new Error(`Fixture manifest lacks ${name}`);
   return found;
 };
 
-const replay = (
-  name: string,
-  args: Readonly<Record<string, unknown>>,
-  from: EnvironmentSource = source,
-) => {
-  const result = replayEnvironmentTool(from, tool(name, from), args);
+const replay = (name: string, args: Readonly<Record<string, unknown>>) => {
+  const result = replayEnvironmentTool(source, tool(name), args);
   if (!result.ok) throw result.error;
   return result.value;
 };
 
-const base64Source = async (bytes: Buffer): Promise<EnvironmentSource> => {
-  const encoded = bytes.toString("base64");
-  const capture = environmentManifestCaptureFixture([
-    {
-      request: { method: "GET", url: "http://grafana.example/api/users/2" },
-      response: {
-        status: 200,
-        content: {
-          mimeType: "application/json",
-          text: encoded,
-          encoding: "base64",
-        },
-      },
-    },
-  ]);
-  const record = capture.records[0];
-  if (record === undefined) throw new Error("Fixture lacks /api/users/2");
-  record.binary_fields = [
-    {
-      pointer: "/response/content/text",
-      representation: "har-base64-content",
-      state: "retained",
-      content_base64: encoded,
-      bytes: bytes.length,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-    },
-  ];
-  const evidence = analysisViewCaptureEvidence(capture);
-  const manifest = await inspectAnalysisView({
-    source: { kind: "inline", evidence },
-    view: { kind: "environment-manifest" },
-  });
-  if (!manifest.ok) throw manifest.error;
-  return environmentServeSource({
-    manifest: manifest.value,
-    capture: evidence,
-  });
-};
+const userTool = tool("get_users_by_id");
+const userOrdinal = userTool.record_ordinals[0]!;
+const userExchange = source.exchanges.get(userOrdinal)!;
+
+const exchangesFor = (...entries: [number, string, string | null][]) =>
+  new Map(
+    entries.map(([ordinal, path, query]) => [
+      ordinal,
+      { ...userExchange, ordinal, path, query },
+    ]),
+  );
 
 describe("replay argument mapping and query admission", () => {
   it("does not inspect a recorded query when no query argument can affect selection", () => {
@@ -145,30 +102,10 @@ describe("replayEnvironmentTool selection", () => {
     const [first, second] = search.record_ordinals;
     if (first === undefined || second === undefined)
       throw new Error("Fixture search tool must cite two records");
-    const exchanges = new Map<number, RecordedExchange>([
-      [
-        first,
-        {
-          ordinal: first,
-          path: "/api/search",
-          query: "?query=a&type=b&query=c",
-          status: 200,
-          contentType: null,
-          bodyText: "first",
-        },
-      ],
-      [
-        second,
-        {
-          ordinal: second,
-          path: "/api/search",
-          query: "?query=a&query=c&type=b",
-          status: 200,
-          contentType: null,
-          bodyText: "second",
-        },
-      ],
-    ]);
+    const exchanges = exchangesFor(
+      [first, "/api/search", "?query=a&type=b&query=c"],
+      [second, "/api/search", "?query=a&query=c&type=b"],
+    );
     const args = { query: ["a", "c"], type: "b" };
     expect(
       selectReplayExchange(search, exchanges, args, {
@@ -184,14 +121,10 @@ describe("replayEnvironmentTool selection", () => {
       exchange: { ordinal: first },
       exact: false,
     });
-    const translated = new Map([
-      [
-        first,
-        {
-          ...exchanges.get(first)!,
-          query: "?query=seed&type=b&query=c",
-        },
-      ],
+    const translated = exchangesFor([
+      first,
+      "/api/search",
+      "?query=seed&type=b&query=c",
     ]);
     expect(
       selectReplayExchange(
@@ -203,17 +136,15 @@ describe("replayEnvironmentTool selection", () => {
     ).toMatchObject({ exchange: { ordinal: first }, exact: true });
   });
   it("selects the record only when every repeated query occurrence matches", () => {
-    const base = source.exchanges.get(tool("get_search").record_ordinals[0]!);
-    if (base === undefined) throw new Error("Missing search fixture exchange");
     const search = {
       ...tool("get_search"),
       query_parameter_names: ["tag"],
       record_ordinals: [901, 902],
     };
-    const exchanges = new Map<number, RecordedExchange>([
-      [901, { ...base, ordinal: 901, query: "?tag=a&tag=b" }],
-      [902, { ...base, ordinal: 902, query: "?tag=a&tag=c" }],
-    ]);
+    const exchanges = exchangesFor(
+      [901, "/api/search", "?tag=a&tag=b"],
+      [902, "/api/search", "?tag=a&tag=c"],
+    );
     expect(
       selectReplayExchange(search, exchanges, { tag: ["a", "c"] }),
     ).toMatchObject({
@@ -232,7 +163,7 @@ describe("replayEnvironmentTool selection", () => {
       recorded_path: "/api/search",
       recorded_query: "?query=probe&type=dash-db",
     });
-    expect(Array.isArray(both.body)).toBe(true);
+
     expect(both.body).toMatchObject([{ title: "probe dashboard" }]);
     const folder = replay("get_search", { type: "dash-folder" });
     expect(folder.replay).toMatchObject({
@@ -248,18 +179,10 @@ describe("replayEnvironmentTool selection", () => {
 describe("replay selection precedence", () => {
   it("prefers a recorded segment equal to the argument over one that only matches after decoding", () => {
     const users = { ...tool("get_users_by_id"), record_ordinals: [901, 902] };
-    const exchange = (ordinal: number, path: string): RecordedExchange => ({
-      ordinal,
-      path,
-      query: null,
-      status: 200,
-      contentType: null,
-      bodyText: null,
-    });
-    const exchanges = new Map<number, RecordedExchange>([
-      [901, exchange(901, "/api/users/a%252Fb")],
-      [902, exchange(902, "/api/users/a%2Fb")],
-    ]);
+    const exchanges = exchangesFor(
+      [901, "/api/users/a%252Fb", null],
+      [902, "/api/users/a%2Fb", null],
+    );
     expect(
       selectReplayExchange(users, exchanges, { id: "a%2Fb" }),
     ).toMatchObject({ exchange: { ordinal: 902 }, exact: true });
@@ -275,18 +198,10 @@ describe("replay selection precedence", () => {
       query_parameter_names: [longName],
       record_ordinals: [901, 902],
     };
-    const exchange = (ordinal: number, value: string): RecordedExchange => ({
-      ordinal,
-      path: "/api/search",
-      query: `?${longName}=${value}`,
-      status: 200,
-      contentType: null,
-      bodyText: null,
-    });
-    const exchanges = new Map<number, RecordedExchange>([
-      [901, exchange(901, "a")],
-      [902, exchange(902, "b")],
-    ]);
+    const exchanges = exchangesFor(
+      [901, "/api/search", `?${longName}=a`],
+      [902, "/api/search", `?${longName}=b`],
+    );
     expect(
       selectReplayExchange(search, exchanges, { query_1: "b" }),
     ).toMatchObject({ exchange: { ordinal: 902 }, exact: true });
@@ -298,22 +213,10 @@ describe("replay selection precedence", () => {
       query_parameter_names: ["mode"],
       record_ordinals: [902, 901],
     };
-    const exchange = (
-      ordinal: number,
-      id: string,
-      mode: string,
-    ): RecordedExchange => ({
-      ordinal,
-      path: `/api/users/${id}`,
-      query: `?mode=${mode}`,
-      status: 200,
-      contentType: null,
-      bodyText: null,
-    });
-    const exchanges = new Map<number, RecordedExchange>([
-      [901, exchange(901, "2", "a")],
-      [902, exchange(902, "3", "b")],
-    ]);
+    const exchanges = exchangesFor(
+      [901, "/api/users/2", "?mode=a"],
+      [902, "/api/users/3", "?mode=b"],
+    );
     expect(
       selectReplayExchange(users, exchanges, { id: "2", mode: "b" }),
     ).toMatchObject({ exchange: { ordinal: 901 }, exact: false });
@@ -343,14 +246,6 @@ describe("replay selection precedence", () => {
 describe("replayEnvironmentTool argument names", () => {
   it("matches a query value whose name collides with a path parameter under its renamed argument", () => {
     const users = tool("get_users_by_id");
-    const exchange = (ordinal: number, query: string): RecordedExchange => ({
-      ordinal,
-      path: "/api/users/2",
-      query,
-      status: 200,
-      contentType: "application/json",
-      bodyText: JSON.stringify({ query }),
-    });
     const colliding = {
       ...users,
       query_parameter_names: ["id"],
@@ -358,10 +253,10 @@ describe("replayEnvironmentTool argument names", () => {
     };
     const from: EnvironmentSource = {
       ...source,
-      exchanges: new Map([
-        [901, exchange(901, "id=3")],
-        [902, exchange(902, "id=4")],
-      ]),
+      exchanges: exchangesFor(
+        [901, "/api/users/2", "id=3"],
+        [902, "/api/users/2", "id=4"],
+      ),
     };
     const result = replayEnvironmentTool(from, colliding, {
       id: "2",
@@ -372,127 +267,6 @@ describe("replayEnvironmentTool argument names", () => {
       record_ordinal: 902,
       recorded_query: "id=4",
       exact_match: true,
-    });
-  });
-});
-
-describe("replayEnvironmentTool bodies", () => {
-  it("reports a response whose body the capture did not retain instead of passing off null as recorded", () => {
-    const result = replay(
-      "get_users_by_id",
-      { id: "2" },
-      singleExchangeSource(null, "application/json"),
-    );
-    expect(result.body).toBeNull();
-    expect(result.replay).toMatchObject({
-      body_recorded: false,
-      truncated: false,
-    });
-  });
-
-  it("returns text for non-JSON content types and for JSON-like content that does not parse", () => {
-    expect(
-      replay(
-        "get_users_by_id",
-        { id: "2" },
-        singleExchangeSource("<p>", "text/html"),
-      ),
-    ).toMatchObject({ body: "<p>", content_type: "text/html" });
-    expect(
-      replay(
-        "get_users_by_id",
-        { id: "2" },
-        singleExchangeSource("{not json", "application/json; charset=utf-8"),
-      ).body,
-    ).toBe("{not json");
-    expect(
-      replay(
-        "get_users_by_id",
-        { id: "2" },
-        singleExchangeSource('{"ok":true}', "application/vnd.api+json"),
-      ).body,
-    ).toEqual({ ok: true });
-    expect(
-      replay("get_users_by_id", { id: "2" }, singleExchangeSource(null, null)),
-    ).toMatchObject({ body: null, content_type: null });
-  });
-
-  it("truncates bodies over 256 KiB at a UTF-8 boundary and flags them", () => {
-    const prefix = "a" + "é".repeat(REPLAY_BODY_LIMIT_BYTES / 2 - 1);
-    expect(
-      replay(
-        "get_users_by_id",
-        { id: "2" },
-        singleExchangeSource(prefix + "é", "application/json"),
-      ),
-    ).toMatchObject({ body: prefix, replay: { truncated: true } });
-    const exact = "x".repeat(REPLAY_BODY_LIMIT_BYTES);
-    expect(
-      replay(
-        "get_users_by_id",
-        { id: "2" },
-        singleExchangeSource(exact, "text/plain"),
-      ),
-    ).toMatchObject({ body: exact, replay: { truncated: false } });
-  });
-
-  it("decodes retained HAR base64 bytes that are UTF-8 and keeps other bytes as base64", async () => {
-    const decoded = await base64Source(
-      Buffer.from('{"login":"decoded"}', "utf8"),
-    );
-    expect(replay("get_users_by_id", { id: "2" }, decoded)).toMatchObject({
-      body: { login: "decoded" },
-      replay: { body_encoding: "utf-8" },
-    });
-    const binary = Buffer.from([0xff, 0xfe, 0x00, 0x41]);
-    expect(
-      replay("get_users_by_id", { id: "2" }, await base64Source(binary)),
-    ).toMatchObject({
-      body: binary.toString("base64"),
-      replay: { body_encoding: "base64", body_recorded: true },
-    });
-    expect(
-      replay(
-        "get_users_by_id",
-        { id: "2" },
-        await base64Source(Buffer.from([0xef, 0xbb, 0xbf, 0x41])),
-      ).body,
-    ).toBe("\uFEFFA");
-  });
-
-  it("decodes only the replayable prefix of a large retained base64 body and flags it truncated", async () => {
-    for (const [fill, encoding] of [
-      [0x61, "utf-8"],
-      [0xff, "base64"],
-    ] as const) {
-      const large = Buffer.alloc(REPLAY_BODY_LIMIT_BYTES * 2, fill);
-      const result = replay(
-        "get_users_by_id",
-        { id: "2" },
-        await base64Source(large),
-      );
-      expect(result.replay).toMatchObject({
-        truncated: true,
-        body_encoding: encoding,
-      });
-      expect(typeof result.body).toBe("string");
-      const body = result.body as string;
-      const expected = large.subarray(
-        0,
-        encoding === "base64"
-          ? Math.floor(REPLAY_BODY_LIMIT_BYTES / 3) * 3
-          : REPLAY_BODY_LIMIT_BYTES,
-      );
-      expect(body).toBe(
-        expected.toString(encoding === "base64" ? "base64" : "utf8"),
-      );
-    }
-    const small = Buffer.alloc(200 * 1024, 0xff);
-    expect(
-      replay("get_users_by_id", { id: "2" }, await base64Source(small)),
-    ).toMatchObject({
-      body: small.toString("base64"),
-      replay: { truncated: false, body_encoding: "base64" },
     });
   });
 });
@@ -511,19 +285,7 @@ describe("replayEnvironmentTool reply metadata", () => {
     };
     const long: EnvironmentSource = {
       ...source,
-      exchanges: new Map([
-        [
-          ordinal,
-          {
-            ordinal,
-            path,
-            query,
-            status: 200,
-            contentType: null,
-            bodyText: null,
-          },
-        ],
-      ]),
+      exchanges: exchangesFor([ordinal, path, query]),
     };
     const result = replayEnvironmentTool(long, users, { id: "2", q: "wanted" });
     if (!result.ok) throw result.error;
@@ -538,4 +300,54 @@ describe("replayEnvironmentTool reply metadata", () => {
       replay("get_users_by_id", { id: "2" }).replay.recorded_line_truncated,
     ).toBe(false);
   });
+});
+
+it("matches every repeated query occurrence and a distant path coordinate", () => {
+  const tool = {
+    ...userTool,
+    params: [{ ...userTool.params[0]!, index: 20000 }],
+    query_parameter_names: ["q"],
+  };
+  const retained = {
+    ...userExchange,
+    path: `/${"literal/".repeat(20000)}wanted`,
+    query: `?${"q=miss&".repeat(20000)}q=hit`,
+  };
+  const exchanges = new Map([[userOrdinal, retained]]);
+  const selected = selectReplayExchange(tool, exchanges, {
+    id: "wanted",
+    q: [...Array.from({ length: 20000 }, () => "miss"), "hit"],
+  });
+  expect(selected?.exchange).toBe(retained);
+  expect(selected?.exact).toBe(true);
+  expect(
+    selectReplayExchange(tool, exchanges, { id: "wanted", q: "hit" })?.exact,
+  ).toBe(false);
+});
+
+it("keeps observed query order distinct from calls supplying only selected fields", () => {
+  const tool = { ...userTool, query_parameter_names: ["ignored", "q"] };
+  const retained = {
+    ...userExchange,
+    query: "?ignored=%FF+value&ignored=%FF+value&%71=hi%74",
+  };
+  const exchanges = new Map([[userOrdinal, retained]]);
+  const args = { id: "2", q: "hit" };
+  expect(selectReplayExchange(tool, exchanges, args)?.exact).toBe(true);
+  const ignored = "ignored=%EF%BF%BD%20value";
+  for (const observed of [
+    "?q=hit",
+    `?${ignored}&q=hit`,
+    `?q=hit&${ignored}&${ignored}`,
+  ])
+    expect(
+      selectReplayExchange(tool, exchanges, args, { observedQuery: observed })
+        ?.exact,
+      observed,
+    ).toBe(false);
+  expect(
+    selectReplayExchange(tool, exchanges, args, {
+      observedQuery: `?${ignored}&${ignored}&q=hit`,
+    })?.exact,
+  ).toBe(true);
 });

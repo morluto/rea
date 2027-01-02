@@ -14,6 +14,7 @@ import {
 
 import {
   browserObservationEndpointSchema,
+  browserTargetIdSchema,
   browserOriginSchema,
   browserPageUrlSchema,
   browserResponseStatusSchema,
@@ -230,7 +231,7 @@ export const browserScenarioBrowserSchema = z.discriminatedUnion("mode", [
   z.strictObject({
     mode: z.literal("connect"),
     cdp_endpoint: browserObservationEndpointSchema,
-    target_id: z.string().min(1),
+    target_id: browserTargetIdSchema,
   }),
 ]);
 

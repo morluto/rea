@@ -42,6 +42,28 @@ describe("artifactNameSelection", () => {
     );
   });
 
+  it("uses the selected .nes name when the whole file matches a cut signature", () => {
+    const prefix = Buffer.from("NES");
+    expect(
+      artifactNameForClassification("alias.NES", "payload", {
+        prefix,
+        fileSize: prefix.length,
+      }),
+    ).toBe("alias.NES");
+    expect(
+      artifactNameForClassification("alias.NES", "payload.apk", {
+        prefix,
+        fileSize: 16,
+      }),
+    ).toBe("payload.apk");
+    expect(
+      artifactNameForClassification("alias.NES", "payload.apk", {
+        prefix: Buffer.from("PK"),
+        fileSize: 2,
+      }),
+    ).toBe("payload.apk");
+  });
+
   it("falls back to canonicalPath when selectedPath has no recognized format suffix", () => {
     expect(artifactNameForClassification("alias.tmp", "payload.asar")).toBe(
       "payload.asar",

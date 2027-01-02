@@ -120,6 +120,23 @@ class FixtureTracer implements NativeCallTracer {
   }
 }
 
+const traceOf = (
+  overrides: Partial<NativeCallTrace["run"]>,
+  streams: Partial<Pick<NativeCallTrace, "stdout" | "stderr">> = {},
+): Result<NativeCallTrace, AnalysisError> =>
+  ok({
+    debugger: {
+      path: "/usr/bin/lldb",
+      sha256: "a".repeat(64),
+      version: null,
+    },
+    run: run(overrides),
+    stdout: { text: "", bytes: 0, truncated: false, complete: true },
+    stderr: { text: "", bytes: 0, truncated: false, complete: true },
+    terminated: true,
+    ...streams,
+  });
+
 const BREAKPOINTS = [
   { kind: "objc-method", class_name: "Greeter", selector: "greet:times:" },
   { kind: "function", name: "rea_add" },
@@ -148,6 +165,12 @@ const observe = async (
       JSON.parse(JSON.stringify(parameters)),
       signal === undefined ? undefined : { signal },
     );
+
+const project = async (...args: Parameters<typeof observe>) => {
+  const observed = await observe(...args);
+  if (!observed.ok) throw observed.error;
+  return nativeCallObservationResultSchema.parse(observed.value.result);
+};
 
 describe("observe_native_calls projection: projects completed observations", () => {
   it("launches the active Mach-O through the tracer and projects its run", async () => {
@@ -232,30 +255,16 @@ describe("observe_native_calls projection: keeps locations within the metadata b
       load_address: `0x${(0x100000928 + index * 4).toString(16)}`,
       file_address: `0x${(0x100000928 + index * 4).toString(16)}`,
     }));
-    const observed = await observe(
+    const result = await project(
       new FixtureTracer(
-        ok({
-          debugger: {
-            path: "/usr/bin/lldb",
-            sha256: "a".repeat(64),
-            version: null,
-          },
-          run: run({
-            breakpoints: [
-              { index: 0, location_count: locations.length, locations },
-              { index: 1, location_count: 1, locations: [LOCATION] },
-            ],
-          }),
-          stdout: { text: "", bytes: 0, truncated: false, complete: true },
-          stderr: { text: "", bytes: 0, truncated: false, complete: true },
-          terminated: true,
+        traceOf({
+          breakpoints: [
+            { index: 0, location_count: locations.length, locations },
+            { index: 1, location_count: 1, locations: [LOCATION] },
+          ],
         }),
       ),
       { breakpoints: BREAKPOINTS },
-    );
-    if (!observed.ok) throw observed.error;
-    const result = nativeCallObservationResultSchema.parse(
-      observed.value.result,
     );
     expect(result.breakpoints[0]?.location_count).toBe(65);
     expect(result.breakpoints[0]?.locations).toHaveLength(65);
@@ -268,30 +277,16 @@ describe("observe_native_calls projection: keeps locations within the metadata b
   });
 
   it("uses a generic warning when locations are missing without a budget signal", async () => {
-    const observed = await observe(
+    const result = await project(
       new FixtureTracer(
-        ok({
-          debugger: {
-            path: "/usr/bin/lldb",
-            sha256: "a".repeat(64),
-            version: null,
-          },
-          run: run({
-            breakpoints: [
-              { index: 0, location_count: 2, locations: [LOCATION] },
-              { index: 1, location_count: 1, locations: [LOCATION] },
-            ],
-          }),
-          stdout: { text: "", bytes: 0, truncated: false, complete: true },
-          stderr: { text: "", bytes: 0, truncated: false, complete: true },
-          terminated: true,
+        traceOf({
+          breakpoints: [
+            { index: 0, location_count: 2, locations: [LOCATION] },
+            { index: 1, location_count: 1, locations: [LOCATION] },
+          ],
         }),
       ),
       { breakpoints: BREAKPOINTS },
-    );
-    if (!observed.ok) throw observed.error;
-    const result = nativeCallObservationResultSchema.parse(
-      observed.value.result,
     );
     expect(result.limitations).toEqual(
       expect.arrayContaining([
@@ -305,34 +300,20 @@ describe("observe_native_calls projection: keeps locations within the metadata b
 
 describe("observe_native_calls projection: bounded breakpoint metadata", () => {
   it("retains normal exit and location counts when breakpoint metadata is bounded", async () => {
-    const observed = await observe(
+    const result = await project(
       new FixtureTracer(
-        ok({
-          debugger: {
-            path: "/usr/bin/lldb",
-            sha256: "a".repeat(64),
-            version: null,
-          },
-          run: run({
-            breakpoint_locations_truncated: true,
-            breakpoints: [
-              { index: 0, location_count: 64, locations: [LOCATION] },
-              { index: 1, location_count: 64, locations: [] },
-            ],
-          }),
-          stdout: { text: "", bytes: 0, truncated: false, complete: true },
-          stderr: { text: "", bytes: 0, truncated: false, complete: true },
-          terminated: true,
+        traceOf({
+          breakpoint_locations_truncated: true,
+          breakpoints: [
+            { index: 0, location_count: 64, locations: [LOCATION] },
+            { index: 1, location_count: 64, locations: [] },
+          ],
         }),
       ),
       {
         breakpoints: BREAKPOINTS,
         capture_limits: { breakpoint_location_bytes: 1024 },
       },
-    );
-    if (!observed.ok) throw observed.error;
-    const result = nativeCallObservationResultSchema.parse(
-      observed.value.result,
     );
     expect(result.capture_limits?.breakpoint_location_bytes).toBe(1024);
     expect(result.process).toMatchObject({
@@ -368,13 +349,8 @@ describe("observe_native_calls projection: bounded breakpoint metadata", () => {
 describe("observe_native_calls projection: reports partial observation coverage", () => {
   it("marks event limits, unresolved breakpoints and unconfirmed exits", async () => {
     const tracer = new FixtureTracer(
-      ok({
-        debugger: {
-          path: "/usr/bin/lldb",
-          sha256: "a".repeat(64),
-          version: null,
-        },
-        run: run({
+      traceOf(
+        {
           outcome: "event-limit",
           exit_status: null,
           killed: true,
@@ -383,25 +359,22 @@ describe("observe_native_calls projection: reports partial observation coverage"
             { index: 0, location_count: 1, locations: [LOCATION] },
             { index: 1, location_count: 0, locations: [] },
           ],
-        }),
-        stdout: { text: "", bytes: 0, truncated: false, complete: false },
-        stderr: {
-          text: "x".repeat(16),
-          bytes: 2_000_000,
-          truncated: true,
-          complete: true,
         },
-        terminated: true,
-      }),
+        {
+          stdout: { text: "", bytes: 0, truncated: false, complete: false },
+          stderr: {
+            text: "x".repeat(16),
+            bytes: 2_000_000,
+            truncated: true,
+            complete: true,
+          },
+        },
+      ),
     );
-    const observed = await observe(tracer, {
+    const result = await project(tracer, {
       breakpoints: BREAKPOINTS,
       max_events: 1,
     });
-    if (!observed.ok) throw observed.error;
-    const result = nativeCallObservationResultSchema.parse(
-      observed.value.result,
-    );
     expect(result.coverage).toEqual({
       status: "partial",
       event_limit_reached: true,
@@ -436,26 +409,12 @@ describe("observe_native_calls projection: reports partial observation coverage"
   it("marks duration and aggregate resource limits as partial coverage", async () => {
     for (const outcome of ["duration-elapsed", "resource-limit"] as const) {
       const tracer = new FixtureTracer(
-        ok({
-          debugger: {
-            path: "/usr/bin/lldb",
-            sha256: "a".repeat(64),
-            version: null,
-          },
-          run: run({
-            outcome,
-            resource_limit_reached: outcome === "resource-limit",
-          }),
-          stdout: { text: "", bytes: 0, truncated: false, complete: true },
-          stderr: { text: "", bytes: 0, truncated: false, complete: true },
-          terminated: true,
+        traceOf({
+          outcome,
+          resource_limit_reached: outcome === "resource-limit",
         }),
       );
-      const observed = await observe(tracer, { breakpoints: BREAKPOINTS });
-      if (!observed.ok) throw observed.error;
-      const result = nativeCallObservationResultSchema.parse(
-        observed.value.result,
-      );
+      const result = await project(tracer, { breakpoints: BREAKPOINTS });
       expect(result.coverage).toMatchObject({
         status: "partial",
         resource_limit_reached: outcome === "resource-limit",
@@ -466,23 +425,9 @@ describe("observe_native_calls projection: reports partial observation coverage"
   it("does not report complete coverage when a breakpoint trap was not attributed", async () => {
     const stop = "EXC_BREAKPOINT (code=1, subcode=0x100000928)";
     const tracer = new FixtureTracer(
-      ok({
-        debugger: {
-          path: "/usr/bin/lldb",
-          sha256: "a".repeat(64),
-          version: null,
-        },
-        run: run({ other_stops: [stop], unattributed_breakpoint_stops: 1 }),
-        stdout: { text: "", bytes: 0, truncated: false, complete: true },
-        stderr: { text: "", bytes: 0, truncated: false, complete: true },
-        terminated: true,
-      }),
+      traceOf({ other_stops: [stop], unattributed_breakpoint_stops: 1 }),
     );
-    const observed = await observe(tracer, { breakpoints: BREAKPOINTS });
-    if (!observed.ok) throw observed.error;
-    const result = nativeCallObservationResultSchema.parse(
-      observed.value.result,
-    );
+    const result = await project(tracer, { breakpoints: BREAKPOINTS });
     expect(result.process.other_stops).toEqual([stop]);
     expect(result.coverage).toEqual({
       status: "partial",
@@ -500,33 +445,19 @@ describe("observe_native_calls projection: reports partial observation coverage"
 describe("observe_native_calls projection: preserves unknown launch identity", () => {
   it("preserves unknown launch identity without claiming digest binding", async () => {
     const tracer = new FixtureTracer(
-      ok({
-        debugger: {
-          path: "/usr/bin/lldb",
-          sha256: "a".repeat(64),
-          version: null,
+      traceOf({
+        target_identity: {
+          loaded_image_sha256: null,
+          selected_file_sha256: null,
+          file_device: null,
+          file_inode: null,
+          module_path: null,
+          module_uuid: null,
+          stable: false,
         },
-        run: run({
-          target_identity: {
-            loaded_image_sha256: null,
-            selected_file_sha256: null,
-            file_device: null,
-            file_inode: null,
-            module_path: null,
-            module_uuid: null,
-            stable: false,
-          },
-        }),
-        stdout: { text: "", bytes: 0, truncated: false, complete: true },
-        stderr: { text: "", bytes: 0, truncated: false, complete: true },
-        terminated: true,
       }),
     );
-    const observed = await observe(tracer, { breakpoints: BREAKPOINTS });
-    if (!observed.ok) throw observed.error;
-    const result = nativeCallObservationResultSchema.parse(
-      observed.value.result,
-    );
+    const result = await project(tracer, { breakpoints: BREAKPOINTS });
     expect(result.target.launch_identity).toEqual({
       file_device: null,
       file_inode: null,

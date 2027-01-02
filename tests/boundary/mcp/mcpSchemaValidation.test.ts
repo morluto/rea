@@ -1,9 +1,41 @@
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv";
+import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it, vi } from "vitest";
 import {
   createMcpSchemaValidation,
   SHARED_COMPILED_VALIDATORS,
 } from "../../fixtures/mcpSchemaValidation.js";
+
+it("loads meta-schemas only for schema checks and preserves their diagnostics", () => {
+  const load = vi.spyOn(Ajv2020.prototype, "addMetaSchema");
+  const validation = createMcpSchemaValidation();
+  try {
+    validation.getValidator({ type: "string" });
+    validation.clear();
+    expect(load).not.toHaveBeenCalled();
+
+    const { assertions } = validation;
+    expect(assertions.validateSchema({ type: "string", minLength: -1 })).toBe(
+      false,
+    );
+    expect(assertions.errors).toContainEqual(
+      expect.objectContaining({
+        instancePath: "/minLength",
+        keyword: "minimum",
+      }),
+    );
+    expect(load).toHaveBeenCalled();
+    load.mockClear();
+    expect(assertions.validateSchema({ type: "string", minLength: 0 })).toBe(
+      true,
+    );
+    expect(assertions.errors).toBeNull();
+    expect(load).not.toHaveBeenCalled();
+  } finally {
+    load.mockRestore();
+    validation.clear();
+  }
+});
 
 it("compiles a listed tool's validator only when it first validates", () => {
   const compile = vi.spyOn(AjvJsonSchemaValidator.prototype, "getValidator");

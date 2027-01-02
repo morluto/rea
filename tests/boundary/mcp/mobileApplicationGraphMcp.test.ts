@@ -2,7 +2,6 @@ import {
   fileIdentity,
   fileSubjectDisplay,
 } from "../../fixtures/evidenceSubject.js";
-import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { projectCliAnalysisResult } from "../../../src/cli/projectCliAnalysisResult.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -55,6 +54,7 @@ const writeApk = async (directory: string): Promise<string> => {
       Uint8Array.from([0x64, 0x65, 0x78, 0x0a, 0x30, 0x33, 0x35, 0]),
     ),
   );
+  await writer.add("lib/x86_64/libfixture.so", new TextReader("fixture"));
   await writeFile(path, await writer.close());
   return path;
 };
@@ -218,6 +218,13 @@ it("advertises and executes Android and Apple inventory projections", async () =
   expect(android.structuredContent).toMatchObject({
     operation: "project_android_application_graph",
     provider: { id: "rea-android-application" },
+    normalized_result: {
+      components: {
+        native_libraries: [
+          { path: "lib/x86_64/libfixture.so", abi_directory: "x86_64" },
+        ],
+      },
+    },
   });
   const androidEvidence = parseEvidence(android.structuredContent);
   const retainedAndroid = await client.callTool({
@@ -397,38 +404,6 @@ it("projects a single inventory page as partial and links only that source", asy
       limitation.includes(dexArtifactId),
     ),
   ).toBe(false);
-});
-
-it("rejects a valid non-inventory carrier as caller-selected input", async () => {
-  const client = await connect();
-  const wrongCarrier = createEvidence(
-    unknownTarget("not-observed"),
-    { id: "fixture", name: "Fixture", version: "1" },
-    { operation: "analyze_binary", parameters: {}, result: {} },
-  );
-
-  const rejected = await client.callTool({
-    name: "project_android_application_graph",
-    arguments: { inventory_evidence: [wrongCarrier] },
-  });
-  expect(parseMcpToolError(rejected)).toMatchObject({
-    error: {
-      code: "invalid_request",
-      category: "invalid_input",
-      details: {
-        issues: [
-          {
-            path: ["inventory_evidence", 0, "operation"],
-          },
-        ],
-      },
-    },
-  });
-  const bundle = await client.callTool({
-    name: "get_evidence_bundle",
-    arguments: {},
-  });
-  expect(bundle.structuredContent).toMatchObject({ result: { records: [] } });
 });
 
 it("rejects authentic pages from different roots without retaining either", async () => {

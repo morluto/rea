@@ -1,11 +1,10 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { directAnalysisDependencies } from "../../fixtures/directAnalysisDependencies.js";
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
+import { describe, expect, it } from "vitest";
 import { runDirectAnalysis } from "../../../src/application/DirectAnalysis.js";
-import type { DirectAnalysisDependencies } from "../../../src/application/DirectAnalysisDependencies.js";
 import { CLI_COMMAND_REGISTRATIONS } from "../../../src/cli/cliCommandRegistrations.js";
 import { createCliShell } from "../../../src/cli/cliShell.js";
 import * as coreAnalysisModule from "../../../src/cli/coreAnalysisCommands.js";
-import { parseConfig } from "../../../src/config/parseConfig.js";
 import { ok } from "../../../src/domain/result.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
@@ -14,7 +13,7 @@ import {
   createBinarySessionTargets,
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { fixtureClient } from "../../support/mcp/mcpFixture.js";
 
 describe("inspect_procedure_hardware_instructions CLI and MCP parity", () => {
   it("executes over advertised MCP session and public CLI with Evidence linkage", async () => {
@@ -53,19 +52,7 @@ describe("inspect_procedure_hardware_instructions CLI and MCP parity", () => {
       { kind: "session", session },
       { environment: {}, logger: silentLogger },
     );
-    const client = new Client(
-      { name: "hw-insn-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    onTestFinished(async () => {
-      await client.close();
-      await server.close();
-      await session.close();
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    const client = await fixtureClient(server, session);
 
     const mcpRes = await client.callTool({
       name: "inspect_procedure_hardware_instructions",
@@ -95,17 +82,14 @@ describe("inspect_procedure_hardware_instructions CLI and MCP parity", () => {
     ]);
     expect(mcpStructured.evidence_links.length).toBeGreaterThanOrEqual(1);
 
-    const deps: DirectAnalysisDependencies = {
-      readConfiguration: () => parseConfig({}),
-      createBinarySession: () => createTestBinarySession(clientFactory),
-      createNativeDispatchBinarySession: () =>
-        createTestBinarySession(clientFactory),
-      createArtifactBinarySession: () => createTestBinarySession(clientFactory),
-      createNativeBinarySession: () => createTestBinarySession(clientFactory),
-      createManagedBinarySession: () => {
-        throw new Error("Unexpected managed session");
+    const deps = directAnalysisDependencies(
+      () => createTestBinarySession(clientFactory),
+      {
+        createManagedBinarySession: () => {
+          throw new Error("Unexpected managed session");
+        },
       },
-    };
+    );
 
     const cli = createCliShell({
       selectedEnvironment: {},
@@ -130,10 +114,8 @@ describe("inspect_procedure_hardware_instructions CLI and MCP parity", () => {
       }),
     });
 
-    let cliStdout = "";
-    let cliExitCode = 0;
-    await cli.serve(
-      [
+    const { stdout: cliStdout, exitCode: cliExitCode } =
+      await serveInProcessCli(cli, [
         "inspect-procedure-hardware-instructions",
         targetPath,
         "SystemInit",
@@ -141,17 +123,7 @@ describe("inspect_procedure_hardware_instructions CLI and MCP parity", () => {
         "arm",
         "--format",
         "json",
-      ],
-      {
-        env: {},
-        exit: (code) => {
-          cliExitCode = code;
-        },
-        stdout: (chunk) => {
-          cliStdout += chunk;
-        },
-      },
-    );
+      ]);
     expect(cliExitCode).toBe(0);
     const cliParsed = JSON.parse(cliStdout) as {
       normalized_result: typeof mcpStructured.normalized_result;

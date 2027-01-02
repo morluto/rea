@@ -7,103 +7,133 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
 
 cliTest(
-  "persists the WABT directory and reports configuration origins",
+  "bare help checks the saved configuration while explicit help remains available",
   async ({ cli }) => {
-    const home = await createTestTempDirectory("rea-wabt-config-");
+    const home = await createTestTempDirectory("rea-config-root-help-");
     const xdg = join(home, ".config");
-    const saved = join(home, "wabt", "bin");
-    const override = join(home, "override", "bin");
-    const run = (args: readonly string[], wabt?: string) =>
+    const file = join(xdg, "rea", "rea.json");
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, "{ broken");
+    const run = (args: readonly string[]) =>
       cli.run({
-        arguments: [...args, "--json"],
-        cwd: home,
-        environment: {
-          HOME: home,
-          USERPROFILE: home,
-          XDG_CONFIG_HOME: xdg,
-          REA_WABT_BIN_DIRECTORY: wabt,
-        },
-        freshProcess: true,
+        arguments: args,
+        environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg },
       });
+    const bare = await run([]);
+    expect(bare.exitCode).toBe(1);
+    expect(bare.stderr).toContain(file);
+    expect(bare.stdout).toBe("");
+    const help = await run(["--help"]);
+    expect(help.exitCode, help.stderr).toBe(0);
+    expect(help.stdout).toContain("Usage: rea <command>");
+  },
+);
 
+cliTest("rejects JSON Lines before creating a config file", async ({ cli }) => {
+  const home = await createTestTempDirectory("rea-config-jsonl-");
+  const xdg = join(home, ".config");
+  const result = await cli.run({
+    arguments: [
+      "config",
+      "--set",
+      `REA_WABT_BIN_DIRECTORY=${join(home, "bin")}`,
+      "--format=jsonl",
+    ],
+    cwd: home,
+    environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg },
+  });
+  expect(result.exitCode).toBe(1);
+  await expect(lstat(join(xdg, "rea", "rea.json"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    type: "error",
+    result: { error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" } },
+  });
+});
+
+cliTest(
+  "rejects table output before removing a saved config setting",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-config-table-");
+    const xdg = join(home, ".config");
+    const file = join(xdg, "rea", "rea.json");
     const setting = "REA_WABT_BIN_DIRECTORY";
-    const set = await run(["config", "--set", `${setting}=${saved}`]);
-    expect(set.exitCode, set.stdout + set.stderr).toBe(0);
-    const config = join(xdg, "rea", "rea.json");
-    expect(JSON.parse(await readFile(config, "utf8"))).toMatchObject({
-      [setting]: saved,
-    });
-
-    const invalid = await run(["config", "--set", `${setting}=relative/bin`]);
-    expect(invalid.exitCode).toBe(1);
-    expect(invalid.json).toMatchObject({
-      code: "configuration_invalid",
-      details: {
-        settings: [
-          { setting, constraint: expect.stringContaining("absolute") },
+    const original = JSON.stringify({ [setting]: join(home, "bin") });
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, original);
+    const run = (format: string, ...flags: string[]) =>
+      cli.run({
+        arguments: [
+          "config",
+          "--unset",
+          setting,
+          `--format=${format}`,
+          ...flags,
         ],
-      },
-    });
-    for (const [wabt, value, source] of [
-      [undefined, saved, "config"],
-      [override, override, "env"],
-    ] as const) {
-      expect(
-        (await run(["config", "--get", setting], wabt)).json,
-      ).toMatchObject({
-        setting,
-        value,
-        source,
+        cwd: home,
+        environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg },
       });
-      expect((await run(["doctor"], wabt)).json).toMatchObject({
-        staticProviderSettings: { [setting]: { value, source } },
+    for (const format of ["csv", "tsv"]) {
+      const result = await run(
+        format,
+        "--filter-output",
+        "removed",
+        "--columns",
+        "name",
+      );
+      expect(result.exitCode).toBe(1);
+      expect(await readFile(file, "utf8")).toBe(original);
+      expect(result.json).toMatchObject({
+        error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" },
+        remediation: { action: expect.stringContaining("--format json") },
       });
     }
+    const retry = await run("json");
+    expect(retry.exitCode).toBe(0);
+    expect(retry.json).toMatchObject({ removed: [setting] });
   },
 );
 
 cliTest(
-  "persists the Kuna command and reports its origin to the Kuna probe",
+  "doctor reports whether the WABT and Kuna paths are saved or overridden",
   async ({ cli }) => {
-    const home = await createTestTempDirectory("rea-kuna-config-");
+    const home = await createTestTempDirectory("rea-static-config-");
     const xdg = join(home, ".config");
-    const saved = join(home, "saved", "kuna");
-    const override = join(home, "override", "kuna");
-    const setting = "REA_KUNA_COMMAND";
-    const run = (args: readonly string[], kuna?: string) =>
-      cli.run({
-        arguments: [...args, "--json"],
+    const file = join(xdg, "rea", "rea.json");
+    const paths = (name: string) => ({
+      REA_WABT_BIN_DIRECTORY: join(home, name, "bin"),
+      REA_KUNA_COMMAND: join(home, name, "kuna"),
+    });
+    const saved = paths("saved");
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify(saved));
+    for (const [overrides, selected, source] of [
+      [{}, saved, "config"],
+      [paths("override"), paths("override"), "env"],
+    ] as const) {
+      const report = await cli.run({
+        arguments: ["doctor", "--provider", "kuna", "--json"],
         cwd: home,
         environment: {
           HOME: home,
           USERPROFILE: home,
           XDG_CONFIG_HOME: xdg,
-          [setting]: kuna,
+          REA_WABT_BIN_DIRECTORY: undefined,
+          REA_KUNA_COMMAND: undefined,
+          ...overrides,
         },
-        freshProcess: true,
       });
-
-    const set = await run(["config", "--set", `${setting}=${saved}`]);
-    expect(set.exitCode, set.stdout + set.stderr).toBe(0);
-    expect(
-      JSON.parse(await readFile(join(xdg, "rea", "rea.json"), "utf8")),
-    ).toMatchObject({ [setting]: saved });
-
-    for (const [kuna, value, source] of [
-      [undefined, saved, "config"],
-      [override, override, "env"],
-    ] as const) {
-      expect(
-        (await run(["config", "--get", setting], kuna)).json,
-      ).toMatchObject({ setting, value, source });
-      expect(
-        (await run(["doctor", "--provider", "kuna"], kuna)).json,
-      ).toMatchObject({
+      const { REA_WABT_BIN_DIRECTORY: wabt, REA_KUNA_COMMAND: kuna } = selected;
+      expect(report.json, report.stderr).toMatchObject({
+        staticProviderSettings: {
+          REA_WABT_BIN_DIRECTORY: { value: wabt, source },
+        },
         providerInspections: expect.arrayContaining([
           expect.objectContaining({
             id: "kuna",
             configured: true,
-            providerSettings: { [setting]: { value, source } },
+            providerSettings: { REA_KUNA_COMMAND: { value: kuna, source } },
           }),
         ]),
       });
@@ -135,7 +165,6 @@ cliTest(
         arguments: arguments_,
         cwd: home,
         environment: env,
-        freshProcess: true,
       });
 
     const set = await run(["config", "--set", `JAVA_HOME=${saved}`, "--json"]);
@@ -171,7 +200,7 @@ cliTest(
       .soft((await run(["config", "--json"], emptyOverride)).json)
       .toMatchObject({ settings: { JAVA_HOME: effective } });
     const invalidJava = await run(["mcp"], emptyOverride);
-    expect(invalidJava.exitCode).toBe(1);
+    expect(invalidJava.exitCode).toBe(0);
     expect(invalidJava.stderr).toContain("JAVA_HOME");
 
     if (process.platform === "darwin" || process.platform === "linux") {
@@ -242,7 +271,6 @@ for (const purgeData of [false, true]) {
         ],
         cwd: home,
         environment,
-        freshProcess: true,
       });
       expect(result.exitCode, result.stdout).toBe(0);
       expect(result.json).toMatchObject({
@@ -282,7 +310,6 @@ cliTest(
         arguments: arguments_,
         cwd: home,
         environment: env,
-        freshProcess: true,
       });
     const save = async (path: string) => {
       const result = await run([
@@ -386,7 +413,6 @@ cliTest(
         ],
         cwd: home,
         environment,
-        freshProcess: true,
       });
     const expectInspection = async (
       setting: string,
@@ -430,7 +456,6 @@ cliTest(
       ],
       cwd: home,
       environment: { ...environment, XDG_CONFIG_HOME: undefined },
-      freshProcess: true,
     });
     expect(setup.json, setup.stderr).toMatchObject({ status: "ready" });
     const configured = await readFile(codexConfig, "utf8");
@@ -485,7 +510,6 @@ cliTest.skipIf(process.platform === "win32")(
         arguments: arguments_,
         cwd: home,
         environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg },
-        freshProcess: true,
         timeoutMs: 5_000,
       });
       expect(result.exitCode, JSON.stringify(arguments_)).toBe(1);
@@ -552,7 +576,6 @@ cliTest.runIf(process.platform === "darwin")(
           HOPPER_LAUNCHER_PATH: undefined,
           REA_ILSPY_CMD_PATH: undefined,
         },
-        freshProcess: true,
       });
     const report = await run("doctor");
     expect(report.json).toMatchObject({
@@ -603,6 +626,49 @@ describe("rea config request recovery", () => {
     remediation: { action: expect.stringContaining("rea config --help") },
   };
 
+  cliTest(
+    "refuses conflicting assignments before writing the config or a backup",
+    async ({ cli }) => {
+      const home = await createTestTempDirectory("rea-config-assignments-");
+      const file = join(home, "rea", "rea.json");
+      const backup = `${file}.rea.backup`;
+      const original = JSON.stringify({ JAVA_HOME: join(home, "original") });
+      await mkdir(dirname(file));
+      await writeFile(file, original);
+      const values = {
+        JAVA_HOME: join(home, "java=current"),
+        GHIDRA_INSTALL_DIR: join(home, "ghidra"),
+      };
+      const java = `JAVA_HOME=${values.JAVA_HOME}`;
+      const ghidra = `GHIDRA_INSTALL_DIR=${values.GHIDRA_INSTALL_DIR}`;
+      const run = (...pairs: string[]) =>
+        cli.run({
+          arguments: [
+            "config",
+            ...pairs.flatMap((pair) => ["--set", pair]),
+            "--json",
+          ],
+          cwd: home,
+          environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home },
+        });
+      const other = `JAVA_HOME=${join(home, "other")}`;
+      const conflict = await run(other, ghidra, java);
+      expect(conflict.exitCode).toBe(1);
+      expect(conflict.json).toMatchObject({
+        ...refusal,
+        details: { settings: [{ setting: "JAVA_HOME" }] },
+      });
+      expect(await readFile(file, "utf8")).toBe(original);
+      await expect(lstat(backup)).rejects.toMatchObject({ code: "ENOENT" });
+
+      const retry = await run(java, ghidra, java);
+      expect(retry.exitCode, retry.stderr).toBe(0);
+      expect(retry.json).toMatchObject({ saved: Object.keys(values) });
+      expect(JSON.parse(await readFile(file, "utf8"))).toEqual(values);
+      expect(await readFile(backup, "utf8")).toBe(original);
+    },
+  );
+
   cliTest("points conflicting options back to the request", async ({ cli }) => {
     const home = await createTestTempDirectory("rea-config-options-");
     const run = (...args: string[]) =>
@@ -610,7 +676,6 @@ describe("rea config request recovery", () => {
         arguments: ["config", ...args, "--unset", "JAVA_HOME", "--json"],
         cwd: home,
         environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home },
-        freshProcess: true,
       });
     const get = await run("--get", "JAVA_HOME");
     expect(get.exitCode).toBe(1);
@@ -630,7 +695,11 @@ describe("rea config request recovery", () => {
     "distinguishes an invalid edit from environment and file errors",
     async ({ cli }) => {
       const home = await createTestTempDirectory("rea-config-origin-");
-      const run = (args: string[], java?: string) =>
+      const run = (
+        args: string[],
+        java?: string,
+        extra: NodeJS.ProcessEnv = {},
+      ) =>
         cli.run({
           arguments: [...args, "--json"],
           cwd: home,
@@ -639,8 +708,8 @@ describe("rea config request recovery", () => {
             USERPROFILE: home,
             XDG_CONFIG_HOME: home,
             JAVA_HOME: java,
+            ...extra,
           },
-          freshProcess: true,
         });
       const invalid = await run(
         ["config", "--set", "JAVA_HOME=relative"],
@@ -666,13 +735,29 @@ describe("rea config request recovery", () => {
         source: "config",
       });
 
-      const environment = await run(["providers"], "relative");
+      const refused = await run(["providers"], "relative");
+      expect(refused.exitCode, refused.stderr).toBe(0);
+      expect(refused.json).toMatchObject({
+        analysis_provider_candidates: expect.arrayContaining([
+          expect.objectContaining({
+            provider: expect.objectContaining({ id: "ghidra" }),
+            availability: expect.objectContaining({
+              code: "open_options_invalid",
+              remediation: expect.stringContaining("JAVA_HOME"),
+            }),
+          }),
+        ]),
+      });
+
+      const environment = await run(["providers"], undefined, {
+        HOPPER_LOADER_ARGS_JSON: "{",
+      });
       expect(environment.exitCode).toBe(1);
       expect(environment.json).toMatchObject({
         error: {
           code: "configuration_invalid",
           remediation: { action: expect.stringContaining("environment") },
-          details: { settings: [{ setting: "JAVA_HOME" }] },
+          details: { settings: [{ setting: "HOPPER_LOADER_ARGS_JSON" }] },
         },
       });
       const path = join(home, "rea", "rea.json");

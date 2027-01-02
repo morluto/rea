@@ -35,6 +35,8 @@ import {
   readRequiredMetadataName,
   readMetadataString,
   metadataBlobOffset,
+  metadataRowCursor,
+  readMetadataBlob,
 } from "./managedMetadataHeaps.js";
 import { memberListTable } from "./managedMemberPointers.js";
 import type {
@@ -949,6 +951,30 @@ export const specSignatureFacts = (
       throw managedFailure(issue.code, owner.scope, issue.detail, owner.offset);
     }
   });
+};
+
+export const typeSpecSignatureFacts = (
+  bytes: Buffer,
+  layout: ManagedMetadataLayout,
+  row: number,
+  typeName?: SignatureTypeName,
+): ReturnType<typeof specSignatureFacts> => {
+  const cursor = metadataRowCursor(bytes, layout, 27, row);
+  const spec = readMetadataBlob(
+    bytes,
+    layout,
+    cursor.readIndex(layout.blobIndexSize),
+  );
+  return specSignatureFacts(
+    layout,
+    spec,
+    {
+      form: "type",
+      scope: `metadata.TypeSpec:${metadataToken(27, row)}`,
+      offset: cursor.start,
+    },
+    typeName,
+  );
 };
 
 type DecodedSignature = Omit<

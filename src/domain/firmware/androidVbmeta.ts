@@ -173,6 +173,7 @@ export type AndroidVbmetaChild = {
 export interface AndroidVbmetaImage {
   readonly metadata: Omit<AndroidVbmetaMetadata, "kind">;
   readonly layoutSupported: boolean;
+  readonly authenticationAccounted: boolean;
   readonly auxiliaryAccounted: boolean;
   readonly children: readonly AndroidVbmetaChild[];
   readonly limitations: readonly string[];
@@ -531,6 +532,12 @@ const requireBody = (
     );
 };
 
+interface ParsedDescriptor {
+  readonly descriptor: AndroidVbmetaDescriptor;
+  readonly reservedNonZero: boolean;
+  readonly paddingNonZero: boolean;
+}
+
 interface DeclaredLength {
   readonly length: number;
   readonly field: string;
@@ -543,7 +550,7 @@ const tailParts = (
   lengths: readonly DeclaredLength[],
   descriptor: string,
   at: number,
-): Buffer[] => {
+): { readonly parts: readonly Buffer[]; readonly paddingNonZero: boolean } => {
   let cursor = fixed;
   const parts: Buffer[] = [];
   for (const { length, field, bodyOffset } of lengths) {
@@ -562,7 +569,7 @@ const tailParts = (
       "num_bytes_following",
       at + 8,
     );
-  return parts;
+  return { parts, paddingNonZero: nonzero(body.subarray(cursor)) };
 };
 
 const partitionName = (
@@ -571,7 +578,7 @@ const partitionName = (
 ): { readonly text: string | null; readonly hex: string } =>
   textField(bytes, "partition name", at);
 
-const parseProperty = (body: Buffer, at: number): AndroidVbmetaDescriptor => {
+const parseProperty = (body: Buffer, at: number): ParsedDescriptor => {
   requireBody(body, 16, "property", at);
   const keyLength = u64Safe(body, 0, "property key length", at + 16);
   const valueLength = u64Safe(body, 8, "property value length", at + 16);
@@ -599,7 +606,8 @@ const parseProperty = (body: Buffer, at: number): AndroidVbmetaDescriptor => {
       "property",
       at + 16 + valueNul,
     );
-  if (body.length - (valueNul + 1) >= AVB_DESCRIPTOR_ALIGNMENT)
+  const padding = body.subarray(valueNul + 1);
+  if (padding.length >= AVB_DESCRIPTOR_ALIGNMENT)
     malformed(
       "property descriptor padding is not smaller than 8 bytes",
       "property",
@@ -612,14 +620,18 @@ const parseProperty = (body: Buffer, at: number): AndroidVbmetaDescriptor => {
     at,
   );
   return {
-    tag: AVB_DESCRIPTOR_TAG.PROPERTY,
-    tag_name: "PROPERTY",
-    offset: at,
-    num_bytes_following: body.length,
-    key: key.text,
-    key_bytes_hex: key.hex,
-    value: value.text,
-    value_bytes_hex: value.hex,
+    reservedNonZero: false,
+    paddingNonZero: nonzero(padding),
+    descriptor: {
+      tag: AVB_DESCRIPTOR_TAG.PROPERTY,
+      tag_name: "PROPERTY",
+      offset: at,
+      num_bytes_following: body.length,
+      key: key.text,
+      key_bytes_hex: key.hex,
+      value: value.text,
+      value_bytes_hex: value.hex,
+    },
   };
 };
 
@@ -627,10 +639,7 @@ const parseHashDescriptor = (
   body: Buffer,
   at: number,
   kind: "hash" | "hashtree",
-): {
-  readonly descriptor: AndroidVbmetaDescriptor;
-  readonly reservedNonZero: boolean;
-} => {
+): ParsedDescriptor => {
   const algorithmOffset = kind === "hash" ? 8 : 56;
   const lengthsOffset = algorithmOffset + 32;
   const flagsOffset = lengthsOffset + 12;
@@ -642,7 +651,10 @@ const parseHashDescriptor = (
     "salt length",
     kind === "hash" ? "digest length" : "root digest length",
   ];
-  const [name, salt, digest] = tailParts(
+  const {
+    parts: [name, salt, digest],
+    paddingNonZero,
+  } = tailParts(
     body,
     tailOffset,
     lengthFields.map((field, index) => {
@@ -705,15 +717,19 @@ const parseHashDescriptor = (
         };
   return {
     descriptor,
+    paddingNonZero,
     reservedNonZero: nonzero(body.subarray(reservedOffset, tailOffset)),
   };
 };
 
-const parseCmdline = (body: Buffer, at: number): AndroidVbmetaDescriptor => {
+const parseCmdline = (body: Buffer, at: number): ParsedDescriptor => {
   requireBody(body, 8, "kernel cmdline", at);
   const flags = u32(body, 0);
   const length = u32(body, 4);
-  const [cmdline] = tailParts(
+  const {
+    parts: [cmdline],
+    paddingNonZero,
+  } = tailParts(
     body,
     8,
     [{ length, field: "kernel cmdline length", bodyOffset: 4 }],
@@ -722,24 +738,22 @@ const parseCmdline = (body: Buffer, at: number): AndroidVbmetaDescriptor => {
   );
   const text = textField(cmdline!, "kernel cmdline", at);
   return {
-    tag: AVB_DESCRIPTOR_TAG.KERNEL_CMDLINE,
-    tag_name: "KERNEL_CMDLINE",
-    offset: at,
-    num_bytes_following: body.length,
-    flags,
-    flag_names: flagNames(flags, CMDLINE_FLAGS),
-    cmdline: text.text,
-    cmdline_bytes_hex: text.hex,
+    reservedNonZero: false,
+    paddingNonZero,
+    descriptor: {
+      tag: AVB_DESCRIPTOR_TAG.KERNEL_CMDLINE,
+      tag_name: "KERNEL_CMDLINE",
+      offset: at,
+      num_bytes_following: body.length,
+      flags,
+      flag_names: flagNames(flags, CMDLINE_FLAGS),
+      cmdline: text.text,
+      cmdline_bytes_hex: text.hex,
+    },
   };
 };
 
-const parseChain = (
-  body: Buffer,
-  at: number,
-): {
-  readonly descriptor: AndroidVbmetaDescriptor;
-  readonly reserved: Buffer;
-} => {
+const parseChain = (body: Buffer, at: number): ParsedDescriptor => {
   requireBody(body, 76, "chain partition", at);
   const rollbackIndexLocation = u32(body, 0);
   if (rollbackIndexLocation < 1)
@@ -750,7 +764,10 @@ const parseChain = (
     );
   const nameLength = u32(body, 4);
   const keyLength = u32(body, 8);
-  const [name, key] = tailParts(
+  const {
+    parts: [name, key],
+    paddingNonZero,
+  } = tailParts(
     body,
     76,
     [
@@ -763,7 +780,8 @@ const parseChain = (
   const partition = partitionName(name!, at);
   const flags = u32(body, 12);
   return {
-    reserved: body.subarray(16, 76),
+    reservedNonZero: nonzero(body.subarray(16, 76)),
+    paddingNonZero,
     descriptor: {
       tag: AVB_DESCRIPTOR_TAG.CHAIN_PARTITION,
       tag_name: "CHAIN_PARTITION",
@@ -784,25 +802,17 @@ const parseDescriptor = (
   tag: bigint,
   body: Buffer,
   at: number,
-): {
-  readonly descriptor: AndroidVbmetaDescriptor;
-  readonly reservedNonZero: boolean;
-} => {
+): ParsedDescriptor => {
   if (tag === BigInt(AVB_DESCRIPTOR_TAG.PROPERTY))
-    return { descriptor: parseProperty(body, at), reservedNonZero: false };
+    return parseProperty(body, at);
   if (tag === BigInt(AVB_DESCRIPTOR_TAG.HASHTREE))
     return parseHashDescriptor(body, at, "hashtree");
   if (tag === BigInt(AVB_DESCRIPTOR_TAG.HASH))
     return parseHashDescriptor(body, at, "hash");
   if (tag === BigInt(AVB_DESCRIPTOR_TAG.KERNEL_CMDLINE))
-    return { descriptor: parseCmdline(body, at), reservedNonZero: false };
-  if (tag === BigInt(AVB_DESCRIPTOR_TAG.CHAIN_PARTITION)) {
-    const parsed = parseChain(body, at);
-    return {
-      descriptor: parsed.descriptor,
-      reservedNonZero: nonzero(parsed.reserved),
-    };
-  }
+    return parseCmdline(body, at);
+  if (tag === BigInt(AVB_DESCRIPTOR_TAG.CHAIN_PARTITION))
+    return parseChain(body, at);
   return {
     descriptor: {
       tag: tag.toString(),
@@ -811,6 +821,7 @@ const parseDescriptor = (
       num_bytes_following: body.length,
     },
     reservedNonZero: false,
+    paddingNonZero: false,
   };
 };
 
@@ -866,11 +877,7 @@ const readDescriptor = (
   fileOffset: number,
   descriptorCount: number,
   maxDescriptors: number,
-): {
-  readonly descriptor: AndroidVbmetaDescriptor;
-  readonly reservedNonZero: boolean;
-  readonly next: number;
-} => {
+): ParsedDescriptor & { readonly next: number } => {
   if (table.length - cursor < 16)
     malformed(
       "descriptor header does not fit in the descriptors block",
@@ -926,6 +933,7 @@ const walkDescriptors = (
   let unknownCount = 0;
   let cursor = 0;
   let reservedNonZero = false;
+  let paddingNonZero = false;
   let failure: AndroidVbmetaDescriptorFailure | null = null;
   while (cursor < table.length) {
     const read = caught(() =>
@@ -967,6 +975,7 @@ const walkDescriptors = (
       unknownTags.add(parsed.descriptor.tag);
     }
     reservedNonZero ||= parsed.reservedNonZero;
+    paddingNonZero ||= parsed.paddingNonZero;
     descriptors.push(parsed.descriptor);
     cursor = parsed.next;
   }
@@ -976,22 +985,25 @@ const walkDescriptors = (
     limitations.push(unknownTagsLimitation(unknownCount, unknownTags));
   if (reservedNonZero)
     limitations.push("A descriptor reserved field contains non-zero bytes.");
+  if (paddingNonZero)
+    limitations.push("Descriptor padding contains non-zero bytes.");
   return { descriptors, children, limitations, failure };
 };
 
-const auxiliaryAccounting = (
+const blockAccounting = (
   bytes: Buffer,
-  auxiliaryOffset: number,
-  header: HeaderFields,
+  blockOffset: number,
+  blockSize: number,
+  declaredExtents: readonly {
+    readonly offset: number;
+    readonly size: number;
+  }[],
+  block: {
+    readonly name: "authentication" | "auxiliary";
+    readonly gapDetail: string;
+  },
 ): { readonly accounted: boolean; readonly limitations: string[] } => {
-  const extents = [
-    { offset: header.publicKeyOffset, size: header.publicKeySize },
-    {
-      offset: header.publicKeyMetadataOffset,
-      size: header.publicKeyMetadataSize,
-    },
-    { offset: header.descriptorsOffset, size: header.descriptorsSize },
-  ]
+  const extents = declaredExtents
     .filter((extent) => extent.size > 0)
     .sort((left, right) => left.offset - right.offset);
   const padding: { offset: number; size: number }[] = [];
@@ -1000,9 +1012,7 @@ const auxiliaryAccounting = (
   let firstOverlap: number | null = null;
   const accountGap = (end: number): void => {
     if (end <= reach) return;
-    if (
-      !nonzero(bytes.subarray(auxiliaryOffset + reach, auxiliaryOffset + end))
-    )
+    if (!nonzero(bytes.subarray(blockOffset + reach, blockOffset + end)))
       padding.push({ offset: reach, size: end - reach });
   };
   for (const extent of extents) {
@@ -1012,23 +1022,20 @@ const auxiliaryAccounting = (
     } else accountGap(extent.offset);
     reach = Math.max(reach, extent.offset + extent.size);
   }
-  accountGap(header.auxiliarySize);
-  const gap = unaccountedBytes(0, header.auxiliarySize, [
-    ...extents,
-    ...padding,
-  ]);
+  accountGap(blockSize);
+  const gap = unaccountedBytes(0, blockSize, [...extents, ...padding]);
   return {
     accounted: gap.firstOffset === null && firstOverlap === null,
     limitations: [
       ...(gap.firstOffset === null
         ? []
         : [
-            `${String(gap.bytes)} byte(s) in ${String(gap.ranges)} range(s), the first at file offset ${String(auxiliaryOffset + gap.firstOffset)}, inside the vbmeta auxiliary block belong to no listed child and contain non-NUL data. They were not exposed as entries.`,
+            `${String(gap.bytes)} byte(s) in ${String(gap.ranges)} range(s), the first at file offset ${String(blockOffset + gap.firstOffset)}, inside the vbmeta ${block.name} block ${block.gapDetail}`,
           ]),
       ...(firstOverlap === null
         ? []
         : [
-            `${String(overlaps)} declared vbmeta auxiliary range(s), the first at file offset ${String(auxiliaryOffset + firstOverlap)}, overlap bytes already claimed by another declared auxiliary range.`,
+            `${String(overlaps)} declared vbmeta ${block.name} range(s), the first at file offset ${String(blockOffset + firstOverlap)}, overlap bytes already claimed by another declared ${block.name} range.`,
           ]),
     ],
   };
@@ -1070,11 +1077,43 @@ export const parseAndroidVbmeta = (
           );
     const algorithmName =
       ALGORITHM_NAMES[header.algorithmType] ?? ("UNKNOWN" as const);
-    const auxiliary = auxiliaryAccounting(bytes, auxiliaryOffset, header);
+    const authentication = blockAccounting(
+      bytes,
+      AVB_HEADER_SIZE,
+      header.authenticationSize,
+      [
+        { offset: header.hashOffset, size: header.hashSize },
+        { offset: header.signatureOffset, size: header.signatureSize },
+      ],
+      {
+        name: "authentication",
+        gapDetail:
+          "belong to neither the declared hash nor signature range and contain non-NUL data.",
+      },
+    );
+    const auxiliary = blockAccounting(
+      bytes,
+      auxiliaryOffset,
+      header.auxiliarySize,
+      [
+        { offset: header.publicKeyOffset, size: header.publicKeySize },
+        {
+          offset: header.publicKeyMetadataOffset,
+          size: header.publicKeyMetadataSize,
+        },
+        { offset: header.descriptorsOffset, size: header.descriptorsSize },
+      ],
+      {
+        name: "auxiliary",
+        gapDetail:
+          "belong to no listed child and contain non-NUL data. They were not exposed as entries.",
+      },
+    );
     const limitations = [
       ANDROID_VBMETA_LIMITATIONS.unverified,
       ANDROID_VBMETA_LIMITATIONS.untrusted,
       ...walked.limitations,
+      ...authentication.limitations,
       ...auxiliary.limitations,
     ];
     const layoutSupported = header.major === AVB_SUPPORTED_MAJOR;
@@ -1114,6 +1153,7 @@ export const parseAndroidVbmeta = (
     return {
       imageSize: header.imageSize,
       layoutSupported,
+      authenticationAccounted: authentication.accounted,
       auxiliaryAccounted: auxiliary.accounted,
       children,
       limitations,

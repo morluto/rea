@@ -2,13 +2,10 @@ import { displayedEvidenceSubject } from "../../fixtures/evidenceSubject.js";
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 // distinct-adapter: CLI checks process working directory, positional inputs and pair flags. MCP checks import paths, server scope and retained sources.
 
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { expect, onTestFinished } from "vitest";
+import { expect } from "vitest";
 
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { bundleComparisonResultSchema } from "../../../src/domain/bundleComparison.js";
@@ -16,6 +13,7 @@ import {
   createEvidenceBundle,
   serializeEvidenceBundle,
 } from "../../../src/domain/evidenceBundle.js";
+import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
@@ -340,37 +338,7 @@ cliTest(
     ]);
 
     const schemas = createMcpSchemaValidation();
-    const client = new Client(
-      {
-        name: "bundle-path-contract-test",
-        version: "1",
-      },
-      { jsonSchemaValidator: schemas },
-    );
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [
-        fileURLToPath(new URL("../../../scripts/rea.mjs", import.meta.url)),
-        "mcp",
-      ],
-      cwd: root,
-      env: {
-        PATH: process.env.PATH ?? "",
-        HOME: root,
-        REA_LOG_LEVEL: "silent",
-      },
-      stderr: "pipe",
-    });
-    transport.stderr?.on("data", () => undefined);
-    onTestFinished(async () => {
-      try {
-        await client.close();
-      } finally {
-        await transport.close();
-      }
-    });
-
-    await client.connect(transport);
+    const { client } = await connectLocalToolsMcp();
     for (const [left, right, rejectedField] of [
       ["left.json", "right.json", "left_bundle_path"],
       ["left.json", rightPath, "left_bundle_path"],

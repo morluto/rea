@@ -2,6 +2,7 @@ import { Budget } from "./budget.js";
 import {
   jsonControlEscapeLength,
   jsonEscapeOrSurrogateIndex,
+  jsonStringByteLength,
   jsonStringChunkEnd,
   JSON_STRING_CHUNK_CODE_UNITS,
 } from "./jsonStringByteLength.js";
@@ -46,20 +47,78 @@ export const jsonByteLength = (
 ): number => {
   const text = scalarText(value);
   if (text !== undefined) return Buffer.byteLength(text, "utf8");
-  let bytes = 0;
-  for (const part of jsonParts(value)) {
-    bytes += Buffer.byteLength(part, "utf8");
-    if (bytes > maximum) break;
-  }
-  return bytes;
+  if (typeof value === "string") return measureString(value, "bytes", maximum);
+  return measureJson(value, "bytes", maximum);
 };
 
 export const jsonTextCodeUnits = (value: unknown): number => {
   const text = scalarText(value);
   if (text !== undefined) return text.length;
-  let length = 0;
-  for (const part of jsonParts(value)) length += part.length;
-  return length;
+  return measureJson(value, "units", Number.POSITIVE_INFINITY);
+};
+
+const measureString = (
+  value: string,
+  unit: "bytes" | "units",
+  maximum: number,
+): number => {
+  if (value.length <= JSON_STRING_CHUNK_CODE_UNITS)
+    return unit === "bytes"
+      ? jsonStringByteLength(value, maximum)
+      : jsonStringCodeUnits(value);
+  let size = 0;
+  for (const part of encodeLongString(value)) {
+    size += unit === "bytes" ? Buffer.byteLength(part, "utf8") : part.length;
+    if (size > maximum) break;
+  }
+  return size;
+};
+
+const measureMemberString = (
+  value: string,
+  unit: "bytes" | "units",
+  remaining: number,
+): number => {
+  if (unit !== "bytes" || remaining === Number.POSITIVE_INFINITY)
+    return measureString(value, unit, remaining);
+  return value.length + 2 > remaining
+    ? value.length + 2
+    : jsonStringByteLength(value, remaining);
+};
+
+const measureJson = (
+  root: unknown,
+  unit: "bytes" | "units",
+  maximum: number,
+): number => {
+  const ancestors = new Set<object>();
+  const frames: ContainerFrame[] = [];
+  let size = 0;
+  let pending = root;
+  while (true) {
+    if (typeof pending === "string")
+      size += measureMemberString(pending, unit, maximum - size);
+    else if (isValidJsonScalar(pending)) size += String(pending).length;
+    else {
+      frames.push(openContainer(pending, frames.length, ancestors, false));
+      size += 2;
+    }
+    while (true) {
+      const frame = frames.at(-1);
+      if (frame === undefined || size > maximum) return size;
+      if (advanceMember(frame)) {
+        if (frame.written++ > 0) size++;
+        if (frame.memberKey !== undefined)
+          size +=
+            measureMemberString(frame.memberKey, unit, maximum - size) + 1;
+        if (size > maximum) return size;
+        pending = frame.memberItem;
+        break;
+      }
+      ancestors.delete(frame.value);
+      frames.pop();
+    }
+  }
 };
 
 export function* canonicalJsonParts(value: unknown): Generator<string> {

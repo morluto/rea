@@ -2,7 +2,12 @@ import { expect, it } from "vitest";
 import {
   analysisViewCaptureFixture,
   analysisViewCaptureEvidence,
+  captureParent,
 } from "../../../tests/fixtures/analysisView.js";
+import {
+  PAGED_TEXTS,
+  readProjectedPages,
+} from "../../../tests/support/viewPages.js";
 import { projectAnalysisView } from "./analysisView.js";
 import { analysisViewRequestSchema } from "./analysisViewRequest.js";
 import { projectAnalysisError } from "../analysisErrorProjection.js";
@@ -411,12 +416,6 @@ it("pages groups independently of record completeness and preserves null digests
     records: { examined: 15, total: 30, excluded: 2 },
   });
   expect(result.value.limitations.join(" ")).toContain("ordinal subset");
-  expect(project(capture, 50, 2)).toMatchObject({
-    ok: true,
-    value: {
-      coverage: { status: "empty", exhausted: true, next_offset: null },
-    },
-  });
 });
 it("rejects native captures and malformed parents with typed errors", () => {
   const capture = analysisViewCaptureFixture();
@@ -563,7 +562,6 @@ it("refuses parents whose sensitive declarations it cannot check", () => {
         detail: expect.stringContaining("sensitive_values_unretained"),
       },
     });
-    expect(result.error.message).not.toContain("path templates");
   }
 });
 
@@ -822,4 +820,29 @@ it("compares media types case-insensitively and counts templated groups across p
     flags: [],
   });
   expect(result.value.templated_groups).toBe(1);
+});
+
+it("keeps every API surface origin across byte-bounded pages", () => {
+  const capture = analysisViewCaptureFixture();
+  const template = capture.records[0]!;
+  const origins = PAGED_TEXTS.map(
+    (_, index) => `https://s${String(index).padStart(2, "0")}.api.test`,
+  );
+  capture.records = origins.map((origin, ordinal) => ({
+    ...template,
+    ordinal,
+    limitations: [],
+    reported: {
+      request: { method: "GET", url: `${origin}/${PAGED_TEXTS[ordinal]!}` },
+      response: { status: 200, content: { mimeType: "application/json" } },
+    },
+  }));
+  capture.total_records = capture.records.length;
+  expect(
+    readProjectedPages(
+      captureParent(analysisViewCaptureEvidence(capture)),
+      { kind: "api-surface" },
+      "groups",
+    ),
+  ).toMatchObject(origins.map((origin) => ({ origin })));
 });

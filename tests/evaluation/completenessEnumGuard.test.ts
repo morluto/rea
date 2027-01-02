@@ -102,6 +102,21 @@ it("resolves named literal tuples and applies the existing vocabulary exclusions
   ).toEqual([]);
 });
 
+it("checks escaped tuple values and enum names", () => {
+  expect(
+    namedCompletenessEnumLines(
+      String.raw`const STATUS = ["co\x6dplete", "partial"] as const;
+z.enum(STATUS);`,
+    ),
+  ).toEqual([2]);
+  expect(
+    namedCompletenessEnumLines(
+      String.raw`const STATUS = ["co\u006dplete"] as const;
+z.en\u0075m(STATUS);`,
+    ),
+  ).toEqual([2]);
+});
+
 it("resolves both directions of lexical shadowing", () => {
   expect(
     namedCompletenessEnumLines(

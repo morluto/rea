@@ -15,23 +15,6 @@
       "reason": "Bounds the reply to `adb version`, a short fixed-format banner; no analysis input passes through it."
     }
   },
-  "src/android/AndroidMappingFile.ts": {
-    "\"The Android mapping file byte allowance\"": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "The 64 MiB caller-selected mapping snapshot is a resource policy without a per-call control."
-    },
-    "\"The Android mapping index allowance\"": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "The retained ProGuard mapping index allowance is a resource policy without a per-call control."
-    },
-    "\"The Android mapping projection allowance\"": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "The retained per-class ProGuard mapping projection allowance is a resource policy without a per-call control."
-    }
-  },
   "src/android/JadxAnalysis.ts": {
     "\"The Android JNI relationship report allowance\"": {
       "class": "pending",
@@ -43,38 +26,6 @@
     "`The external DEX ${failure.stage} representation allowance`": {
       "class": "protocol",
       "reason": "One eighth of the JADX bridge's 8 MiB local MCP frame less its envelope, so the prototype and reference replies and their retained, Evidence and MCP copies fit together; raising it needs a paged bridge reply, not a larger allowance."
-    }
-  },
-  "src/apkSignature/apkSignatureFailures.ts": {
-    "\"The decoded APK signing report allowance\"": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "APK signing-block pair, signer, entry and report counts are REA resource policies, not APK Signature Scheme maxima."
-    },
-    "`The APK Signature Scheme ${scheme} allowance of ${String(maximum)} ${name} (this release has no runtime override)`": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "APK signing-block pair, signer, entry and report counts are REA resource policies, not APK Signature Scheme maxima."
-    },
-    "`The APK Signing Block allowance of ${String(maximum)} pairs (this release has no runtime override)`": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "APK signing-block pair, signer, entry and report counts are REA resource policies, not APK Signature Scheme maxima."
-    },
-    "`The APK v1 allowance of ${String(limit)} signers (this release has no runtime override)`": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "APK signing-block pair, signer, entry and report counts are REA resource policies, not APK Signature Scheme maxima."
-    },
-    "`The APK v1 allowance of ${String(maximum)} META-INF signing entries (this release has no runtime override)`": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "APK signing-block pair, signer, entry and report counts are REA resource policies, not APK Signature Scheme maxima."
-    },
-    "\"The APK signature input allowance\"": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "The 512 MiB whole-APK read is a resource policy; the content digest needs the whole file."
     }
   },
   "src/apktool/ApktoolConfiguration.ts": {
@@ -120,26 +71,6 @@
     "ceiling.name": {
       "class": "forwarding",
       "reason": "Forwards each Android boot or sparse parser's own named ceiling and reported maximum."
-    }
-  },
-  "src/artifacts/AuditLogArtifactReader.ts": {
-    "{ ...this.#decoding.fixedAllowance }": {
-      "class": "forwarding",
-      "reason": "Forwards the audit reader's independently registered file-size allowance."
-    }
-  },
-  "src/artifacts/AuditdLogArtifactReader.ts": {
-    "\"The auditd log file-size ceiling\"": {
-      "class": "pending",
-      "issue": 11345,
-      "reason": "The 4 GiB auditd log admission is a resource policy; issue #11345 tracks giving it a control as the reader grows past step 1."
-    }
-  },
-  "src/artifacts/KubernetesAuditLogArtifactReader.ts": {
-    "\"The Kubernetes audit log file-size ceiling\"": {
-      "class": "pending",
-      "issue": 11352,
-      "reason": "The 4 GiB Kubernetes audit log admission is a resource policy; issue #11352 tracks giving it a control as the reader grows past step 1."
     }
   },
   "src/artifacts/Image4ArtifactReader.ts": {
@@ -192,6 +123,20 @@
       "reason": "Bounds aggregate UTF-8 bytes of expanded FNT member paths (16 MiB) before allocation so 61,440 files under deep prefixes cannot expand an 8 MiB FNT into gigabytes of retained path strings."
     }
   },
+  "src/artifacts/RenpyArchiveArtifactReader.ts": {
+    "\"The Ren'Py archive index byte allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the stored and decompressed pickle index (64 MiB) so a small archive cannot expand into an unbounded index."
+    },
+    "\"The Ren'Py archive index memory allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the estimated memory of parsed pickle objects (256 MiB) so an index of a few kilobytes cannot expand into gigabytes of discarded lists, calls or memo entries."
+    },
+    "\"The Ren'Py archive index step allowance\"": {
+      "class": "representation",
+      "reason": "Bounds pickle instructions and memo entries (4,194,304) so a compact index cannot build an unbounded object tree."
+    }
+  },
   "src/artifacts/PositionalArtifactReader.ts": {
     "allowance.fixedAllowance.name": {
       "class": "forwarding",
@@ -221,10 +166,9 @@
     }
   },
   "src/artifacts/UbiImageArtifactReader.ts": {
-    "`The ${parserLimit.name} allowance`": {
-      "class": "pending",
-      "issue": 14236,
-      "reason": "UBI eraseblock size and count allowances are resource policies; the static payload CRC budget is derived from the admitted image length."
+    "\"The UBI static payload CRC bytes allowance\"": {
+      "class": "derived",
+      "reason": "Twice the admitted image length across all candidate geometries; each distinct static payload range is hashed at most once."
     }
   },
   "src/artifacts/WxapkgArtifactReader.ts": {
@@ -255,6 +199,16 @@
     "\"Node SEA duplicate-blob verification allowance\"": {
       "class": "derived",
       "reason": "Duplicate-blob verification work is bounded by the carrier's own file size, so the bound grows with the admitted input."
+    }
+  },
+  "src/binaryNinja/BinaryNinjaOperationRunner.ts": {
+    "\"The Node.js buffer length limit\"": {
+      "class": "representation",
+      "reason": "A declared Binary Ninja string is read into one Node.js Buffer, which cannot represent more than buffer.constants.MAX_LENGTH bytes."
+    },
+    "\"The Node.js string length limit\"": {
+      "class": "representation",
+      "reason": "Each decoded string and each joined rendering must fit in one JavaScript string, whose length is bounded by the running Node.js buffer.constants.MAX_STRING_LENGTH."
     }
   },
   "src/browser/WebBundleAnalysisWorker.ts": {
@@ -324,13 +278,6 @@
       "reason": "Copies a declared fixed allowance while redacting its text; declares no ceiling."
     }
   },
-  "src/domain/analysisView/WebNetworkProjectionAccumulator.ts": {
-    "\"The analysis-view projection allowance\"": {
-      "class": "pending",
-      "issue": 14236,
-      "reason": "The analysis-view projection allowance is a resource policy."
-    }
-  },
   "src/domain/analysisView/analysisViewErrors.ts": {
     "ANALYSIS_VIEW_PAGE_ALLOWANCE": {
       "class": "protocol",
@@ -353,13 +300,6 @@
       "reason": "Reuses ANALYSIS_VIEW_PAGE_ALLOWANCE declared by analysisViewErrors.ts for recorded-array view pages."
     }
   },
-  "src/domain/apiContract/contractFactAllowance.ts": {
-    "\"The API contract retained-facts allowance\"": {
-      "class": "pending",
-      "issue": 14237,
-      "reason": "The 32 MiB retained-facts budget is a producer resource policy for OpenAPI and GraphQL. It has no caller control yet; reply paging happens after the facts are materialized."
-    }
-  },
   "src/domain/apiContract/GraphqlDocuments.ts": {
     "`The GraphQL AST nesting allowance of ${String(GRAPHQL_CONTRACT_LIMITS.astDepth)} levels`": {
       "class": "representation",
@@ -372,17 +312,17 @@
       "reason": "The fixed-ceiling helpers themselves; each caller names its own allowance."
     }
   },
+  "src/domain/native/nativeAotPe.ts": {
+    "\"The NativeAOT summary\"": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "The NativeAOT parser caps serialized summary JSON at 4 MiB. Callers have no per-request control for this report allowance."
+    }
+  },
   "src/domain/native/nativeDeadlines.ts": {
     "allowance": {
       "class": "forwarding",
       "reason": "`fixedNativeAllowance` relays the allowance its caller names."
-    }
-  },
-  "src/domain/pngVisualDiff.ts": {
-    "\"The screenshot comparison working-memory allowance\"": {
-      "class": "pending",
-      "issue": 14234,
-      "reason": "The 256 MiB PNG comparison memory estimate is an REA policy without a per-call control; this refusal previously had only prose recovery."
     }
   },
   "src/domain/xmlDocument.ts": {
@@ -391,11 +331,11 @@
       "reason": "saxes walks the open-element stack for every start tag. 1024 is above the desktop XML view cap of 494 and the plist nesting cap of 128, so those later guards still see a document they accept. This release has no runtime override."
     }
   },
-  "src/electron/ElectronFuseFailures.ts": {
-    "fileSize ? \"the Electron fuse input allowance\" : \"The Electron fuse sentinel inventory\"": {
+  "src/evm/EvmoleFailures.ts": {
+    "`Compiler JSON limits of ${SOLC_JSON_LIMITS.inputBytes} input bytes, ${SOLC_JSON_LIMITS.depth} nesting levels and ${SOLC_JSON_LIMITS.nodes} AST nodes (no runtime override)`": {
       "class": "pending",
       "issue": 14235,
-      "reason": "Electron fuse input bytes and sentinel inventory are resource policies."
+      "reason": "Compiler-output JSON input, nesting and node counts are resource policies without a per-call control."
     }
   },
   "src/flutter/FlutterBuildProvider.ts": {
@@ -408,6 +348,13 @@
     "\"The header parser's exactly representable executable extent\"": {
       "class": "representation",
       "reason": "An executable extent above Number.MAX_SAFE_INTEGER cannot be represented exactly."
+    }
+  },
+  "src/ghidra/GhidraFileArtifacts.ts": {
+    "\"the Ghidra profile file size limit\"": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "Profile reads apply fixed byte limits to individual inputs, including seed files and extension archives. These limits have no per-call control."
     }
   },
   "src/ghidra/GhidraInstallationProperties.ts": {
@@ -436,6 +383,10 @@
     "\"The GPU parser syntax allowance\"": {
       "class": "representation",
       "reason": "Fallback fixed parser syntax ceiling (such as 128 tokens per PTX parameter declaration) so unmapped parser BinaryResourceFailure values stay inside the Result error contract."
+    },
+    "`${parameter} maximum`": {
+      "class": "forwarding",
+      "reason": "Reports the existing GPU parameter maximum and unit from gpuCodeObjectsBudgetLimit when a measured requirement exceeds the accepted range. The provider sets no new budget."
     }
   },
   "src/hopper/HopperCallerReconciliation.ts": {
@@ -491,10 +442,9 @@
     }
   },
   "src/jvm/VineflowerFailure.ts": {
-    "\"The Vineflower diagnostic capture\"": {
-      "class": "pending",
-      "issue": 14237,
-      "reason": "The 4 MiB Vineflower command diagnostic capture is a producer budget without a per-call control. Java source files are published separately."
+    "\"The Vineflower version-output capture allowance\"": {
+      "class": "protocol",
+      "reason": "Bounds the reply to `--help`, a short fixed-format banner that identifies the Vineflower version; no analysis input passes through it, and decompilation reports producer_limits.diagnostic_bytes instead."
     }
   },
   "src/jvm/VineflowerFiles.ts": {
@@ -545,7 +495,13 @@
     "allowance(maximum)": {
       "class": "pending",
       "issue": 14235,
-      "reason": "Model header, report, representation, exact-offset and nesting allowances are REA resource policies without a per-call control."
+      "reason": "Model header, exact-offset and nesting allowances are REA resource policies without a per-call control."
+    }
+  },
+  "src/model/PytorchArtifactReader.ts": {
+    "\"The PyTorch ZIP expansion allowance (derived from the archive size)\"": {
+      "class": "derived",
+      "reason": "The PyTorch reader derives the ZIP expansion allowance from the admitted archive size."
     }
   },
   "src/native/LldbCallTracer.ts": {
@@ -567,18 +523,22 @@
       "reason": "A file size above Number.MAX_SAFE_INTEGER cannot be represented exactly."
     }
   },
-  "src/native/WindowsProcessSampling.ts": {
-    "\"The Windows process sampling output allowance\"": {
-      "class": "pending",
-      "issue": 14237,
-      "reason": "Windows process sampling output capture shares the fixed 64 MiB native capture budget without a per-call byte override; callers reduce max_samples, max_threads, or max_modules."
-    }
-  },
   "src/native/apple/AppleIpsProvider.ts": {
     "`The IPS ${name.replaceAll(\"_\", \" \")} allowance`": {
       "class": "pending",
       "issue": 14235,
       "reason": "Native reader structural, text and inventory allowances are resource policies without a per-call control."
+    }
+  },
+  "src/native/apple/ProvisioningProfileProvider.ts": {
+    "`${name} maximum`": {
+      "class": "forwarding",
+      "reason": "Reports the existing provisioningProfileBudgetLimit maximum and unit when the known profile size or IPA entry count exceeds the accepted parameter range."
+    },
+    "`The ${name.replaceAll(\"-\", \" \")} allowance`": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "Provisioning profile structural, text and inventory allowances are resource policies without a per-call control."
     }
   },
   "src/native/dwarf/DwarfUnitsProvider.ts": {
@@ -588,10 +548,9 @@
     }
   },
   "src/native/elf/ElfDependenciesProvider.ts": {
-    "text ? \"The ELF dependency text budget fixed by the admitted image length\" : `The ELF dependency ${limit.name} allowance`": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "ELF dependency entry allowances are resource policies; the text budget is derived from the admitted image length."
+    "\"The ELF dependency text budget fixed by the admitted image length\"": {
+      "class": "derived",
+      "reason": "The ELF dependency text scan and retained-text budget equals the admitted image length, so it scales with max_file_bytes and needs no control of its own."
     }
   },
   "src/native/elf/elfNoteLimitConstraint.ts": {
@@ -629,6 +588,12 @@
       "reason": "PE structural and retained-text allowances are resource policies (the PE file-size admission is #14167)."
     }
   },
+  "src/native/pe/PeResourcesProvider.ts": {
+    "\"max_entries maximum\"": {
+      "class": "forwarding",
+      "reason": "Reports the maximum and unit from the existing PE resource entry parameter when the next directory cannot fit the accepted range."
+    }
+  },
   "src/pcap/PcapCommand.ts": {
     "\"The packet-tool output capture allowance\"": {
       "class": "protocol",
@@ -663,7 +628,7 @@
   "src/providers/Utf8McpResponse.ts": {
     "`The ${label} message allowance of ${String(limit)} bytes`": {
       "class": "protocol",
-      "reason": "REA bounds each MCP message an upstream HTTP server (IDA, JEB, agentenv driver) sends, the whole JSON body or one SSE event, at the consumer's fixed message size before the SDK buffers or parses it, matching the stdio frame bound; the transport, not the analysis, sets it."
+      "reason": "REA bounds each MCP message an upstream HTTP server (IDA, JEB, Binary Ninja, agentenv driver) sends, the whole JSON body or one SSE event, at the consumer's fixed message size before the SDK buffers or parses it, matching the stdio frame bound; the transport, not the analysis, sets it."
     }
   },
   "src/resources/artifactReadBudget.ts": {
@@ -693,32 +658,6 @@
     "\"SQLite's result-column limit for this connection\"": {
       "class": "format",
       "reason": "SQLite's own result-column limit (SQLITE_LIMIT_COLUMN) for the private connection, reported by the engine with the reply; REA does not set it."
-    }
-  },
-  "src/application/cargoManifest/CargoManifestService.ts": {
-    "\"The Cargo manifest input allowance\"": {
-      "class": "pending",
-      "issue": 14236,
-      "reason": "The Cargo manifest input allowance bounds bytes read, a resource policy; max_file_bytes below the 32 MiB release maximum is the caller's control."
-    }
-  },
-  "src/domain/cargoManifest/parseCargoManifest.ts": {
-    "\"The Cargo manifest retained-facts allowance\"": {
-      "class": "pending",
-      "issue": 14236,
-      "reason": "The Cargo manifest retained-facts allowance bounds bytes retained by the offline parser, a resource policy without a per-call control."
-    }
-  },
-  "src/vsix/VsixPackageProvider.ts": {
-    "`The ${String(cause.failure.limit.maximum)}-node allowance for an extension.vsixmanifest document tree`": {
-      "class": "pending",
-      "issue": 14236,
-      "reason": "VSIX manifest XML node and JSON value allowances are resource policies."
-    },
-    "`The ${String(cause.failure.limit.maximum)}-value allowance for a parsed extension/package.json`": {
-      "class": "pending",
-      "issue": 14236,
-      "reason": "VSIX manifest XML node and JSON value allowances are resource policies."
     }
   },
   "src/artifacts/LuaBytecodeArtifactReader.ts": {
@@ -769,6 +708,12 @@
     "\"The PEF loader section read allowance\"": {
       "class": "representation",
       "reason": "Bounds the contiguous loader section buffer read into memory for CFM table decoding (8 MiB) while inline library and symbol arrays are capped separately with explicit omission counts."
+    }
+  },
+  "src/evm/SoliditySourceMapProvider.ts": {
+    "\"The single-string JSON limit\"": {
+      "class": "representation",
+      "reason": "JSON.parse needs the complete compiler output as one JavaScript string, bounded by node:buffer constants.MAX_STRING_LENGTH."
     }
   }
 }

@@ -242,6 +242,10 @@ const passiveBrowserParameters = (
           input.before.inspection.capture_window.ended_at,
         after_target_id: input.after.inspection.target.target_id,
         after_capture_ended_at: input.after.inspection.capture_window.ended_at,
+        ...("max_response_match_work" in input &&
+        input.max_response_match_work !== undefined
+          ? { max_response_match_work: input.max_response_match_work }
+          : {}),
       };
     if (isScreenshotComparison(input))
       return {
@@ -255,6 +259,9 @@ const passiveBrowserParameters = (
         ...(input.max_region_pixel_visits === undefined
           ? {}
           : { max_region_pixel_visits: input.max_region_pixel_visits }),
+        ...(input.max_working_memory_bytes === undefined
+          ? {}
+          : { max_working_memory_bytes: input.max_working_memory_bytes }),
       };
     throw new Error("Browser comparison input did not match a comparison type");
   }
@@ -284,6 +291,9 @@ const passiveBrowserParameters = (
   return {
     ...scope,
     target_id: input.target_id,
+    ...("worker_target_ids" in input && input.worker_target_ids !== undefined
+      ? { worker_target_ids: input.worker_target_ids }
+      : {}),
     ...("observation_ms" in input
       ? { observation_ms: input.observation_ms }
       : {}),

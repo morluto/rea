@@ -7,12 +7,16 @@ import { jvmMemberResultSchema } from "../../../src/domain/java/jvmMembers.js";
 import {
   javaClassFile,
   javaClassFileWithDeclarations,
+  javaClassFileWithReferences,
+  javaClassFileWithCode,
 } from "../../fixtures/javaClassFile.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { callOk } from "../../support/mcp/toolResult.js";
+
+const sharedMcp = lazyLocalToolsMcp();
 
 cliTest(
   "reads JVM declarations and original byte ranges through both adapters",
@@ -21,7 +25,7 @@ cliTest(
     const path = join(root, "Hello.class");
     const bytes = javaClassFileWithDeclarations();
     await writeFile(path, bytes);
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     await callOk(call, "open_binary", { path });
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     for (const [table, offset, total, facts] of [
@@ -83,6 +87,7 @@ cliTest(
         return jvmMemberResultSchema.parse(evidence.normalized_result);
       };
       const page = from(result.json);
+      if (page.table !== table) throw new Error("Missing declaration table");
       expect(from(mcp.structuredContent)).toEqual(page);
       expect(page).toMatchObject({
         internal_name: "Hello",
@@ -116,46 +121,115 @@ cliTest(
 );
 
 cliTest(
-  "preserves undecodable JVM names and independent declarations",
+  "applies every member selection option through both adapters",
   async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-jvm-member-text-");
+    const root = await createTestTempDirectory("rea-jvm-selection-");
     const path = join(root, "Hello.class");
-    const bytes = javaClassFileWithDeclarations();
-    const first = bytes.indexOf("first");
-    expect(first).toBeGreaterThan(0);
-    bytes[first] = 0;
-    await writeFile(path, bytes);
-    const result = await cli.run({
-      arguments: ["inspect-jvm-members", path, "--table", "methods", "--json"],
-    });
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0);
-    const page = jvmMemberResultSchema.parse(
-      parseEvidence(result.json).normalized_result,
-    );
-    expect(
-      page.items.map(({ name, descriptor }) => [name, descriptor]),
-    ).toEqual([
-      [null, "()V"],
-      ["second", "()V"],
-      ["Hello", "()V"],
-    ]);
-    expect(page.limitations).toHaveLength(1);
-    expect(page.coverage).toMatchObject({
-      total: 3,
-      exhausted: true,
-      next_offset: null,
-    });
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
+    for (const { bytes, input, flags, expected } of [
+      {
+        bytes: javaClassFileWithReferences(),
+        input: {
+          table: "references",
+          owner: "sample/Targets",
+          name: "read",
+          descriptor: "()I",
+        },
+        flags: [
+          "--owner",
+          "sample/Targets",
+          "--name",
+          "read",
+          "--descriptor",
+          "()I",
+        ],
+        expected: {
+          items: [
+            { constant_pool_index: 7, owner: "sample/Targets", name: "read" },
+            { constant_pool_index: 11, owner: "sample/Targets", name: "read" },
+          ],
+        },
+      },
+      {
+        bytes: javaClassFileWithCode(),
+        input: { table: "methods", name: "value", include_bytecode: true },
+        flags: ["--name", "value", "--include-bytecode"],
+        expected: {
+          items: [
+            {
+              name: "value",
+              bytecode: { status: "present", bytes_hex: "08ac" },
+            },
+          ],
+        },
+      },
+    ]) {
+      await writeFile(path, bytes);
+      await callOk(call, "open_binary", { path });
+      const reply = await callOk(call, "inspect_jvm_members", input);
+      const selected = parseEvidence(reply.structuredContent).normalized_result;
+      expect(selected).toMatchObject(expected);
+      const output = await cli.run({
+        arguments: [
+          "inspect-jvm-members",
+          path,
+          "--table",
+          input.table,
+          ...flags,
+          "--json",
+        ],
+      });
+      expect(output.exitCode, output.stdout + output.stderr).toBe(0);
+      expect(parseEvidence(output.json).normalized_result).toEqual(selected);
+      expect((await readFile(path)).equals(bytes)).toBe(true);
+    }
+  },
+);
+
+cliTest(
+  "names the option that does not fit the selected table in each adapter's spelling",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-jvm-rejected-option-");
+    const path = join(root, "Hello.class");
+    await writeFile(path, javaClassFileWithCode());
+    const { call } = await sharedMcp();
     await callOk(call, "open_binary", { path });
-    const empty = await callOk(call, "inspect_jvm_members", {
-      table: "methods",
-      offset: 3,
+    const invalidSelection = (field: string) => ({
+      code: "invalid_request",
+      retry_class: "change_first",
+      recovery: {
+        kind: "inspect_input_contract",
+        operation: "inspect_jvm_members",
+      },
+      details: {
+        operation: "inspect_jvm_members",
+        issues: [
+          {
+            path: [field],
+            reason: "invalid_value",
+            message: 'Select table "methods" to include original JVM bytecode.',
+          },
+        ],
+      },
     });
-    expect(
-      parseEvidence(empty.structuredContent).normalized_result,
-    ).toMatchObject({
-      items: [],
-      coverage: { total: 3, examined: 0, exhausted: true, next_offset: null },
+    const reply = await call("inspect_jvm_members", {
+      table: "fields",
+      include_bytecode: true,
     });
+    expect(parseMcpToolError(reply).error).toMatchObject(
+      invalidSelection("include_bytecode"),
+    );
+    const output = await cli.run({
+      arguments: [
+        "inspect-jvm-members",
+        path,
+        "--table",
+        "fields",
+        "--include-bytecode",
+        "--json",
+      ],
+    });
+    expect(output.exitCode).toBe(1);
+    expect(output.json).toMatchObject(invalidSelection("includeBytecode"));
   },
 );

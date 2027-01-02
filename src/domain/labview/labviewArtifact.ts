@@ -71,6 +71,7 @@ export type InspectLabviewArtifactInput = z.infer<
 export type LabviewArtifact = z.infer<typeof labviewArtifactSchema>;
 
 export const LABVIEW_RSRC_MAGIC = "RSRC\r\n";
+export const LABVIEW_RSRC_HEADER_BYTES = 32;
 
 export const startsWithLabviewRsrcMagic = (bytes: Uint8Array): boolean =>
   bytes.length > 0 &&
@@ -81,3 +82,10 @@ export const startsWithLabviewRsrcMagic = (bytes: Uint8Array): boolean =>
       Math.min(bytes.length, LABVIEW_RSRC_MAGIC.length),
     ).toString("latin1"),
   );
+
+export const hasLabviewRsrcHeader = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  prefix.length >= Math.min(fileSize, LABVIEW_RSRC_MAGIC.length) &&
+  startsWithLabviewRsrcMagic(prefix);

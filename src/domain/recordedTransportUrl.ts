@@ -106,9 +106,13 @@ export const parseRecordedTransportUrl = (
 
 export const stripRecordedTransportUrlUserInfo = (
   value: string,
+  credentialBaseUrl?: string,
 ): string | null => {
   if (!value.includes("@")) return value;
-  const { credentials } = parseRecordedTransportUrl(value);
+  const { credentials } = parseRecordedTransportUrl(
+    value,
+    credentialBaseUrl === undefined ? undefined : { credentialBaseUrl },
+  );
   if (credentials === "ambiguous") return null;
   if (credentials === null) return value;
   return value.slice(0, credentials.start) + value.slice(credentials.end);

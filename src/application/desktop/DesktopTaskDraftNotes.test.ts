@@ -234,20 +234,27 @@ describe("draftDesktopApplicationTask notes", () => {
     );
   });
 
-  it("does not call an empty change list unchanged when a checkpoint was cut short", async () => {
+  it.each([
+    { truncated: true },
+    { unreadable_directories: 1 },
+    { unchecked_paths: 1 },
+    "missing unchecked_paths",
+  ])("reports an incomplete capture for %j", async (gap) => {
     const base = withEnd(seedEndCapture(), { changes: [], kept: [] });
-    const cut: DesktopApplicationCapture = {
+    const checkpoints = base.state.checkpoints.map((point) => {
+      if (typeof gap === "string") {
+        const { unchecked_paths: _dropped, ...legacy } = point;
+        return legacy;
+      }
+      return point.name === "end" ? { ...point, ...gap } : point;
+    });
+    const draft = await notesOf({
       ...base,
-      state: {
-        ...base.state,
-        checkpoints: base.state.checkpoints.map((point) =>
-          point.name === "end" ? { ...point, truncated: true } : point,
-        ),
-      },
-    };
-    const draft = await notesOf(cut);
-    expect(draft.notes.map(({ code }) => code)).toContain("incomplete_capture");
-    expect(draft.notes.map(({ code }) => code)).not.toContain("no_change");
+      state: { ...base.state, checkpoints },
+    });
+    const codes = draft.notes.map(({ code }) => code);
+    expect(codes).toContain("incomplete_capture");
+    expect(codes).not.toContain("no_change");
   });
 
   it("does not call the ends unchanged when a checkpoint between them left a deletion unconfirmed", async () => {
@@ -433,24 +440,5 @@ describe("draftDesktopApplicationTask notes on a dconf database the capture kept
     expect(desktop.notes.map(({ code }) => code)).toEqual([
       "unreadable_changes",
     ]);
-  });
-});
-
-describe("draftDesktopApplicationTask notes for an incomplete checkpoint", () => {
-  it("does not call an empty change list unchanged when a checkpoint omits how many paths it left unchecked", async () => {
-    const base = withEnd(seedEndCapture(), { changes: [], kept: [] });
-    const omitted: DesktopApplicationCapture = {
-      ...base,
-      state: {
-        ...base.state,
-        checkpoints: base.state.checkpoints.map((point) => {
-          const { unchecked_paths: _dropped, ...rest } = point;
-          return rest;
-        }),
-      },
-    };
-    const draft = await notesOf(omitted);
-    expect(draft.notes.map(({ code }) => code)).toContain("incomplete_capture");
-    expect(draft.notes.map(({ code }) => code)).not.toContain("no_change");
   });
 });

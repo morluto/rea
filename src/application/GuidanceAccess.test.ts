@@ -46,6 +46,57 @@ it("returns an honest no-match result and rejects empty queries and invalid boun
   ).toMatchObject({ ok: false });
 });
 
+it.each([
+  ["catalog", `${"x ".repeat(300)}İCatalog`],
+  [
+    "catalog",
+    `${"İ ".repeat(300)}${"x".repeat(501)}İCatalog ${"z ".repeat(300)}`,
+  ],
+  [`${"x".repeat(501)} catalog`, `${"x".repeat(501)}\n\n\nCatalog`],
+  [
+    "catalog",
+    `${"x ".repeat(300)}😀${"x".repeat(244)} Catalog ${"y".repeat(245)}😀${"z ".repeat(300)}`,
+  ],
+])(
+  "shows a complete match in a well-formed excerpt (case %#)",
+  async (query, line) => {
+    const result = await valueOf(
+      searchGuidanceWithReader(
+        { query },
+        async (path) =>
+          path === "SKILL.md" ? `# Overview\n${line}` : guideFixture(path),
+        new ArtifactResourceScope(),
+      ),
+    );
+    if (result.status !== "matches") throw new Error("Expected guide matches");
+    const context = result.matches[0]!.context;
+    expect(context).toContain("Catalog");
+    expect(context.length).toBeLessThanOrEqual(500);
+    expect(Buffer.from(context).toString("utf8")).toBe(context);
+  },
+);
+
+it.each(["\n", " "])(
+  "keeps the matched word after a long prefix ending in %j",
+  async (separator) => {
+    const result = await valueOf(
+      searchGuidanceWithReader(
+        { query: "catalog" },
+        async (path) =>
+          path === "SKILL.md"
+            ? `# Overview\n${"catalogue ".repeat(60)}${separator}Read the Catalog before continuing.`
+            : guideFixture(path),
+        new ArtifactResourceScope(),
+      ),
+    );
+    if (result.status !== "matches") throw new Error("Expected guide matches");
+    const [match] = result.matches;
+    expect(match?.matched_terms).toEqual(["catalog"]);
+    expect(match?.context.length).toBeLessThanOrEqual(500);
+    expect(match?.context).toContain("Read the Catalog before continuing.");
+  },
+);
+
 it("does not treat Markdown headings inside fenced code as section boundaries", async () => {
   const result = await valueOf(
     searchGuidanceWithReader(
@@ -107,6 +158,35 @@ it("walks the exact ordered guidance results with finite continuation", async ()
     cursor = page.next_cursor;
   }
 });
+
+it.each(["!", "=copied"])(
+  "rejects extra text on a guidance cursor and locator (%s)",
+  async (suffix) => {
+    const resources = new ArtifactResourceScope();
+    const query = "module";
+    try {
+      const page = await valueOf(
+        searchFixtureGuides({ query, limit: 1 }, resources),
+      );
+      if (page.status !== "matches" || !page.next_cursor || !page.matches[0])
+        throw new Error("Expected a section and continuation token");
+      const cursor = page.next_cursor + suffix;
+      const locator = page.matches[0].locator + suffix;
+      const next = await searchFixtureGuides({ query, cursor }, resources);
+      const section = await readGuidanceSectionWithReader(
+        { locator },
+        guideFixture,
+        resources,
+      );
+      for (const result of [next, section])
+        expect
+          .soft(result)
+          .toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
+    } finally {
+      await resources.close();
+    }
+  },
+);
 
 it("rejects malformed locators and reports changed or missing installed guides", async () => {
   const resources = new ArtifactResourceScope();

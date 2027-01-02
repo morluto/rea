@@ -38,7 +38,11 @@ import {
 } from "./managedReaderFailure.js";
 import type { ManagedTypeReferenceLookup } from "./managedTypeReferences.js";
 import type { ManagedResourceDirectory } from "./managedMetadataInventory.js";
-import type { ManagedType, parseTypes } from "./managedMemberInspectorCore.js";
+import {
+  typeSpecSignatureFacts,
+  type ManagedType,
+  type parseTypes,
+} from "./managedMemberInspectorCore.js";
 
 import type { ManagedModuleRow } from "./managedModuleIdentity.js";
 type AssemblyIdentity = NonNullable<ManagedArtifactInspection["assembly"]>;
@@ -343,29 +347,51 @@ const declaringTypeForMethod = (
   return typeName(2, owner);
 };
 
-const attributeTypeName = (
+type AttributeTypeNameLookup = (
+  constructor: Extract<ManagedCodedIndex, { readonly kind: "valid" }>,
+) => string | null;
+
+export const managedAttributeTypeNames = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
-  constructor: Extract<ManagedCodedIndex, { readonly kind: "valid" }>,
+  issues: ManagedParseIssue[],
   memberLists: TypeMemberListFacts,
   typeName: ManagedMetadataTypeNameLookup,
-): string | null => {
-  const { table, row } = constructor;
-  if (table === 6)
-    return declaringTypeForMethod(bytes, layout, row, memberLists, typeName);
-  const { parent } = readMemberReferenceRowFacts(bytes, layout, row);
-  if (parent.kind === "null") return null;
-  if (parent.table === 2 || parent.table === 1)
-    return typeName(parent.table, parent.row);
-  if (parent.table === 6)
-    return declaringTypeForMethod(
-      bytes,
-      layout,
-      parent.row,
-      memberLists,
-      typeName,
-    );
-  return null;
+): AttributeTypeNameLookup => {
+  const typeSpecNames = new Map<number, string | null>();
+  return ({ table, row }) => {
+    if (table === 6)
+      return declaringTypeForMethod(bytes, layout, row, memberLists, typeName);
+    const { parent } = readMemberReferenceRowFacts(bytes, layout, row);
+    if (parent.kind === "null") return null;
+    if (parent.table === 2 || parent.table === 1)
+      return typeName(parent.table, parent.row);
+    if (parent.table === 6)
+      return declaringTypeForMethod(
+        bytes,
+        layout,
+        parent.row,
+        memberLists,
+        typeName,
+      );
+    if (parent.table !== 27) return null;
+    const cached = typeSpecNames.get(parent.row);
+    if (cached !== undefined) return cached;
+    managedDecodeBudget(layout).reserve(128, null);
+    const name =
+      readManagedValue(() => {
+        const { nominalGenericType } = typeSpecSignatureFacts(
+          bytes,
+          layout,
+          parent.row,
+        );
+        return nominalGenericType === null
+          ? null
+          : typeName(nominalGenericType.table, nominalGenericType.row);
+      }, issues) ?? null;
+    typeSpecNames.set(parent.row, name);
+    return name;
+  };
 };
 
 const decodeFixedString = (
@@ -392,8 +418,7 @@ export const readCustomAttribute = (
   layout: ManagedMetadataLayout,
   row: number,
   issues: ManagedParseIssue[],
-  memberLists: TypeMemberListFacts,
-  typeNames: ManagedMetadataTypeNameLookup,
+  attributeTypeName: AttributeTypeNameLookup,
 ): CustomAttribute => {
   const cursor = metadataRowCursor(bytes, layout, 12, row);
   const parentRaw = cursor.readIndex(
@@ -442,11 +467,7 @@ export const readCustomAttribute = (
   let typeName: string | null = null;
   if (constructor.kind === "valid")
     typeName =
-      readManagedValue(
-        () =>
-          attributeTypeName(bytes, layout, constructor, memberLists, typeNames),
-        issues,
-      ) ?? null;
+      readManagedValue(() => attributeTypeName(constructor), issues) ?? null;
   return {
     parent_token: parent.token,
     constructor_token: constructor.kind === "valid" ? constructor.token : null,

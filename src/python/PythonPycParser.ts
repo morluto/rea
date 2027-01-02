@@ -208,8 +208,7 @@ export const parsePythonPyc = (
     work,
   );
   const root = reader.readObject(0);
-  if (reader.offset !== marshal.length)
-    malformed("Marshal stream has trailing bytes after the top-level object.");
+  const trailingBytes = marshal.length - reader.offset;
   if (root.kind !== "code")
     return malformed("Top-level marshal object is not a code object.");
   reader.finishCodes();
@@ -223,13 +222,19 @@ export const parsePythonPyc = (
     header: headerFields,
     code_objects: codeObjects,
     coverage: {
-      status: "complete",
+      status: trailingBytes === 0 ? "complete" : "partial",
       objects: reader.objects,
       code_objects: codeObjects.length,
       marshal_bytes: marshal.length,
+      trailing_bytes: trailingBytes,
       marshal_depth: reader.depthReached,
     },
     limitations: [
+      ...(trailingBytes === 0
+        ? []
+        : [
+            `${String(trailingBytes)} bytes from file offset ${String(PYTHON_PYC_HEADER_BYTES + reader.offset)} follow the top-level code object and were not decoded. CPython's import loader ignores them.`,
+          ]),
       "Bytecode is retained as length and SHA-256 only; this workflow does not decompile, disassemble, or recover source.",
       "The selected file is not executed and CPython is not invoked.",
       hashBased

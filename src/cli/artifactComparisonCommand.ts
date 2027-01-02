@@ -1,3 +1,4 @@
+import { cliFailureOutcome, cliOutcomeFromResult } from "../cliLogging.js";
 import type { Logger } from "pino";
 
 import {
@@ -6,20 +7,16 @@ import {
   resolveArtifactComparisonSources,
 } from "../application/artifacts/ArtifactComparisonEvidence.js";
 import { ArtifactResourceScope } from "../resources/index.js";
-import {
-  inventoryArtifactPath,
-  retainedInArtifactScope,
-} from "../application/artifacts/ArtifactPathInspection.js";
+import { inventoryArtifactPath } from "../application/artifacts/ArtifactPathInspection.js";
 import { SESSION_TOOL_CONTRACTS } from "../contracts/sessionToolContracts.js";
 import { ARTIFACT_COMPARISON_PROVIDER } from "../domain/comparisonEvidenceIdentity.js";
 import type { Evidence } from "../domain/evidence.js";
 import { artifactComparisonInputSchema } from "../contracts/artifactComparisonContracts.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   analysisEvidenceDeliveryOptions,
   cliEvidenceDeliveryInputError,
 } from "./analysisEvidenceDeliveryOptions.js";
-import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
+import { publishCliEvidenceOutcome } from "./analysisEvidenceDelivery.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
@@ -35,6 +32,7 @@ export const registerArtifactComparisonCommand = (
     logger,
     contractNamed(SESSION_TOOL_CONTRACTS, "compare_artifacts"),
     {
+      result: "contract",
       description:
         'Compare two artifact inventories, including FIT and legacy uImage firmware components, named as {left, right}: complete Evidence, {kind:"evidence-file",path,evidence_id?}, or {kind:"path",path} to inventory a file or directory in place. Complete delivery is the default. Use --detail summary --evidence_output PATH for counts and a complete Evidence bundle. A one-shot command retains no session Evidence for retained-evidence references.',
       document: "Inline workflow JSON or JSON file path",
@@ -57,7 +55,7 @@ export const registerArtifactComparisonCommand = (
         operation,
       });
       if (invalidDelivery !== undefined)
-        return projectAnalysisError(invalidDelivery);
+        return cliFailureOutcome(invalidDelivery);
       const resources = new ArtifactResourceScope();
       let sourceEvidence: readonly Evidence[] = [];
       const result = await finishAnalysisCommand(
@@ -75,7 +73,7 @@ export const registerArtifactComparisonCommand = (
                   createArtifactPathInspection(environment),
                   source,
                   sourceSignal,
-                  retainedInArtifactScope(resources),
+                  resources.forCloseOwners(),
                 );
               },
             },
@@ -92,7 +90,7 @@ export const registerArtifactComparisonCommand = (
         operation,
         signal,
       );
-      return publishCliAnalysisEvidence(result, {
+      return publishCliEvidenceOutcome(cliOutcomeFromResult(result), {
         operation,
         signal,
         detail,

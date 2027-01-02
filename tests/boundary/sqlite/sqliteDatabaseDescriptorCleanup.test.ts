@@ -1,9 +1,10 @@
+import { expectCancellationDuringRetry } from "../../fixtures/descriptorCloseFailure.js";
+import { phaseGate, type PhaseGate } from "../../support/lifecycleHarness.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { access, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, it, onTestFinished, vi } from "vitest";
 
 import { SqliteDatabaseService } from "../../../src/application/sqlite/SqliteDatabaseService.js";
@@ -23,6 +24,7 @@ import {
   createSqliteDatabaseFixture,
   SQLITE_NATIVE_LIMITS_AVAILABLE,
 } from "../../fixtures/sqlite/database.js";
+import { launchSqliteWorker } from "../../fixtures/sqlite/worker.js";
 import {
   createTestWorkspace,
   removeTestWorkspace,
@@ -36,6 +38,7 @@ const descriptorCleanup = vi.hoisted(() => ({
   invalidate: false,
   attempts: 0,
   handles: [] as FileHandle[],
+  retryGate: undefined as PhaseGate | undefined,
   readFailure: undefined as Error | undefined,
   onOpen: undefined as (() => void) | undefined,
   onClose: undefined as (() => void) | undefined,
@@ -66,6 +69,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
             descriptorCleanup.onClose?.();
             throw new Error("injected SQLite descriptor close failure");
           }
+          await descriptorCleanup.retryGate?.hold();
           await close();
           descriptorCleanup.onClose?.();
         };
@@ -110,19 +114,7 @@ const fixture = async (
             spawn.arguments[2] ?? "",
           ],
         });
-      return spawnOwnedProviderProcess({
-        ...spawn,
-        arguments: spawn.arguments.map((argument, index) =>
-          index === 1
-            ? fileURLToPath(
-                new URL(
-                  "../../../dist/sqlite/SqliteDatabaseWorker.js",
-                  import.meta.url,
-                ),
-              )
-            : argument,
-        ),
-      });
+      return launchSqliteWorker(spawn);
     },
     async () => {
       const root = await PrivateRuntimeRoot.create({ parent: workspace.root });
@@ -143,6 +135,7 @@ const fixture = async (
   descriptorCleanup.reply = undefined;
   onTestFinished(async () => {
     descriptorCleanup.denied = false;
+    descriptorCleanup.retryGate = undefined;
     try {
       await provider.close();
     } catch (cause) {
@@ -621,6 +614,19 @@ it("retries source cleanup before admitting another snapshot", async () => {
   const first = descriptorCleanup.handles[0];
   if (first === undefined) throw new Error("Expected source descriptor");
   descriptorCleanup.denied = false;
+  const retry = phaseGate();
+  descriptorCleanup.retryGate = retry;
+  await expectCancellationDuringRetry(
+    retry,
+    (signal) =>
+      selected.provider.inspect({ path: selected.database.path }, { signal }),
+    () => {
+      expect(selected.roots).toHaveLength(1);
+      expect(descriptorCleanup.handles).toEqual([first]);
+      expect(first.fd).toBeGreaterThanOrEqual(0);
+    },
+  );
+  descriptorCleanup.retryGate = undefined;
   const resumed = await selected.provider.inspect({
     path: selected.database.path,
   });

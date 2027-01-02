@@ -1,6 +1,6 @@
 import {
   BinaryFormatFailure,
-  hasElfMagic,
+  claimsElfImage,
   type BinaryContainer,
 } from "../binaryContainer.js";
 import {
@@ -29,7 +29,7 @@ export const readBinaryContainer = (
   operation: string,
   structureBytes?: number,
 ): BinaryContainer =>
-  hasElfMagic(bytes)
+  claimsElfImage(bytes, bytes.length)
     ? readElfImage(
         bytes,
         operation,
@@ -43,7 +43,7 @@ export const readBinaryContainerCooperative = async (
   pause: ZstandardFramePause,
   structureBytes?: number,
 ): Promise<BinaryContainer> =>
-  hasElfMagic(bytes)
+  claimsElfImage(bytes, bytes.length)
     ? readElfImageCooperative(
         bytes,
         operation,
@@ -65,7 +65,7 @@ export const readBinaryContainerFromReader = async (
       : probeLength === 0
         ? Buffer.alloc(0)
         : await source.readRange(0, probeLength);
-  if (hasElfMagic(prefix))
+  if (claimsElfImage(prefix, source.size))
     return readElfImageFromReader(source, operation, pause, { structureBytes });
   if (prefix.subarray(0, 2).equals(Buffer.from("MZ")))
     return readPeImageFromReader(

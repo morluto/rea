@@ -2,10 +2,8 @@ import { err, ok } from "../domain/result.js";
 import type { GhidraJavaObservation } from "./GhidraJavaProbe.js";
 import { describe, expect, it } from "vitest";
 
-import {
-  createDeferred,
-  createTestBinarySession,
-} from "../../tests/fixtures/binarySession.js";
+import { createTestBinarySession } from "../../tests/fixtures/binarySession.js";
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import { parseConfig } from "../config/parseConfig.js";
 import type { AnalysisOperation } from "../ports/AnalysisProvider.js";
@@ -90,11 +88,11 @@ const fixture = (version = "12.2", coverage?: RelationshipCoverage) => {
             });
           }
           name = "original";
-          return err(new GhidraSessionError("cancelled", "Cancelled"));
+          return err(GhidraSessionError.create("cancelled", "Cancelled"));
         }
         if (operation === "define_native_data_types")
           return err(
-            new GhidraSessionError(
+            GhidraSessionError.create(
               "remote",
               "The database already holds types with these names: session",
               {},
@@ -106,7 +104,7 @@ const fixture = (version = "12.2", coverage?: RelationshipCoverage) => {
           parameters.signature !== undefined
         )
           return err(
-            new GhidraSessionError(
+            GhidraSessionError.create(
               "remote",
               "signature repeats parameter name a",
               {},

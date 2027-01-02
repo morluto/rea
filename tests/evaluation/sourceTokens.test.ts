@@ -133,11 +133,73 @@ it("reads a regular expression after a for-await statement head", () => {
   }
 });
 
+it("keeps punctuation separate from decimals and compound operators", () => {
+  const source = "@wrap({x:[.5,...xs]}) class C{n=~1;}";
+  const { tokens } = tokenize(source);
+  expect(tokens.map(({ text }) => text)).toEqual(
+    "@ wrap ( { x : [ .5 , ... xs ] } ) class C { n = ~ 1 ; }".split(" "),
+  );
+  for (const { text, start } of tokens)
+    expect(source.slice(start, start + text.length)).toBe(text);
+});
+
+it("distinguishes numeric starts from digits inside identifiers", () => {
+  const { tokens } = tokenize("this.#x9?.π0 ?? .5e+2 + 0xFFn");
+  expect(tokens.map(({ kind, text }) => [kind, text])).toEqual([
+    ["id", "this"],
+    ["punct", "."],
+    ["id", "#x9"],
+    ["punct", "?."],
+    ["id", "π0"],
+    ["punct", "??"],
+    ["number", ".5e+2"],
+    ["punct", "+"],
+    ["number", "0xFFn"],
+  ]);
+});
+
+it("keeps token offsets across control and Unicode whitespace", () => {
+  const source = "\uFEFFπ\v!\f~\u00A0名\u2028=>\r\nx \t  y\u3000";
+  const { tokens } = tokenize(source);
+  expect(tokens.map(({ text, start }) => [text, start])).toEqual([
+    ["π", 1],
+    ["!", 3],
+    ["~", 5],
+    ["名", 7],
+    ["=>", 9],
+    ["x", 13],
+    ["y", 18],
+  ]);
+});
+
 it("keeps division after an await expression", () => {
   const { tokens } = tokenize("const q = await (load()) / 2;");
   expect(
     tokens.some((token) => token.kind === "punct" && token.text === "/"),
   ).toBe(true);
+});
+
+it.each([
+  ["const value = a / b;", "const value = a / b;"],
+  ['const url = "https://example.org";', 'const url = "https://example.org";'],
+  ["a // b", "a     "],
+  ["a /* b */ c", "a         c"],
+])("blanks only comment spans in %s", (source, expected) => {
+  expect(blankComments(source)).toBe(expected);
+  expect(blankComments(source, tokenize(source).comments)).toBe(expected);
+});
+
+it("keeps tokens after the last comment and blanks its entire span", () => {
+  const suffix = "\nconst result = 42";
+  for (const prefix of ["// note", "/* note */", "/* outer // inner */"]) {
+    const source = prefix + suffix;
+    expect(blankComments(source)).toBe(" ".repeat(prefix.length) + suffix);
+    expect(tokenize(source).tokens.at(-1)).toEqual({
+      kind: "number",
+      text: "42",
+      start: source.length - 2,
+    });
+  }
 });
 
 it("blanks line and block comments in place", () => {

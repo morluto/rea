@@ -7,7 +7,7 @@ import {
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
-  ArtifactReaderFailure,
+  assertArtifactReadLength,
   artifactParseFailure,
   yieldArtifactRead,
   type ArtifactEntry,
@@ -40,12 +40,12 @@ export class WindowsPrefetchArtifactReader extends RootObservationArtifactReader
     const length = Math.min(initial.size, PREFETCH_HEADER_READ_BYTES);
     const bytes = await readFileHandleRange(handle, 0, length, assertActive);
     await this.source.read(signal);
-    if (bytes.length !== length)
-      throw new ArtifactReaderFailure(
-        "integrity",
-        `Windows Prefetch header read ended at ${String(bytes.length)} of ${String(length)} bytes`,
-        { integrityCheck: "read-coverage" },
-      );
+    assertArtifactReadLength(
+      "Windows Prefetch header",
+      0,
+      length,
+      bytes.length,
+    );
     const parsed = parsePrefetchHeader(bytes, initial.size);
     if (!parsed.ok) throw artifactParseFailure(parsed.error, signal);
     const metadata = parsed.value;

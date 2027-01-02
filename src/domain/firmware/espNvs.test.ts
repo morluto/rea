@@ -99,6 +99,58 @@ const writeVarSlot = (options: {
 };
 
 describe("parseEspNvsPartition", () => {
+  it("skips entries with non-erased reserved header bytes and retains healthy pages", async () => {
+    const first = initActivePage(1);
+    const second = initActivePage(2);
+    const third = initActivePage(3);
+    first.writeUInt32LE(0xffff_fffc, 0);
+    second.writeUInt32LE(0xffff_fffc, 0);
+    writeNamespaceSlot(first, 0, "first", 1);
+    writeNamespaceSlot(second, 0, "middle", 2);
+    writeNamespaceSlot(third, 0, "last", 3);
+    const inspect = async () => {
+      const sliceBytes = Buffer.concat([first, second, third]);
+      const result = await parseEspNvsPartition({
+        artifact: {
+          path: "/tmp/nvs-reserved-header.bin",
+          sha256: "a".repeat(64),
+          bytes: sliceBytes.length,
+        },
+        partitionOffset: 0,
+        sliceBytes,
+      });
+      if (!result.ok) throw result.error;
+      return result.value;
+    };
+
+    const clean = await inspect();
+    expect(clean.namespaces.map(({ name }) => name)).toEqual([
+      "first",
+      "middle",
+      "last",
+    ]);
+    expect(clean.coverage.status).toBe("complete");
+
+    second[12] = 0;
+    second.writeUInt32LE(espIdfCrc32(second.subarray(4, 28)), 28);
+    const changed = await inspect();
+    expect(changed.namespaces.map(({ name }) => name)).toEqual([
+      "first",
+      "last",
+    ]);
+    expect(changed.pages[1]).toMatchObject({
+      seq_no: 2,
+      header_crc_valid: true,
+      written_slot_count: 1,
+      entries_decoded: false,
+    });
+    expect(changed.undecoded_page_count).toBe(1);
+    expect(changed.coverage.status).toBe("partial");
+    expect(changed.anomalies.join("\n")).toContain(
+      "reserved header byte at offset 12 is 0x00 instead of 0xff",
+    );
+  });
+
   it("decodes namespaces, primitives, UTF-8 strings, and multi-chunk v2 blobs across pages", async () => {
     const p0 = initActivePage(1, 0xfe);
     writeNamespaceSlot(p0, 0, "wifi", 1);
@@ -574,6 +626,86 @@ describe("parseEspNvsPartition", () => {
     ]);
   });
 
+  const FULL = 0xffff_fffc;
+  const FREEING = 0xffff_fff8;
+  const namespacePage = (
+    sequence: number,
+    names: Readonly<Record<number, string>>,
+    state?: number,
+  ) => {
+    const page = initActivePage(sequence);
+    if (state !== undefined) page.writeUInt32LE(state, 0);
+    for (const [slot, name] of Object.entries(names))
+      writeNamespaceSlot(page, Number(slot), name, 1);
+    writeU32Slot({ page, slotIdx: 8, nsId: 1, key: "item", val: 1 });
+    return page;
+  };
+
+  it.each([
+    {
+      name: "a newer page stored first",
+      pages: [
+        namespacePage(2, { 0: "newer" }, FULL),
+        namespacePage(1, { 0: "older" }, FREEING),
+      ],
+      expected: { name: "newer", page_index: 0, entry_index: 0 },
+    },
+    {
+      name: "a newer page stored last",
+      pages: [
+        namespacePage(0, { 0: "zero" }, FULL),
+        namespacePage(1, { 0: "one" }),
+      ],
+      expected: { name: "one", page_index: 1, entry_index: 0 },
+    },
+    {
+      name: "sequence number zero stored last",
+      pages: [
+        namespacePage(1, { 0: "one" }),
+        namespacePage(0, { 0: "zero" }, FULL),
+      ],
+      expected: { name: "one", page_index: 0, entry_index: 0 },
+    },
+    {
+      name: "the later entry of one page",
+      pages: [namespacePage(5, { 0: "first", 1: "second" })],
+      expected: { name: "second", page_index: 0, entry_index: 1 },
+    },
+    {
+      name: "the later entry of pages with one sequence number",
+      pages: [
+        namespacePage(5, { 1: "p0_s1" }, FULL),
+        namespacePage(5, { 0: "p1_s0" }),
+      ],
+      expected: { name: "p0_s1", page_index: 0, entry_index: 1 },
+    },
+    {
+      name: "the first page when sequence and entry tie",
+      pages: [
+        namespacePage(5, { 0: "p0_tie" }, FULL),
+        namespacePage(5, { 0: "p1_tie" }),
+      ],
+      expected: { name: "p0_tie", page_index: 0, entry_index: 0 },
+    },
+  ])("names a namespace from $name", async ({ pages, expected }) => {
+    const report = await parse(Buffer.concat(pages));
+    expect(report.namespaces).toEqual([{ namespace_id: 1, ...expected }]);
+    expect(
+      report.entries.map(({ page_index, namespace }) => [
+        page_index,
+        namespace,
+      ]),
+    ).toEqual(pages.map((_, index) => [index, expected.name]));
+  });
+
+  it("lists namespaces by ID", async () => {
+    const page = initActivePage(1);
+    writeNamespaceSlot(page, 0, "ns_two", 2);
+    writeNamespaceSlot(page, 1, "ns_one", 1);
+    const { namespaces } = await parse(page);
+    expect(namespaces.map(({ namespace_id }) => namespace_id)).toEqual([1, 2]);
+  });
+
   it.each([
     ["sz", 0x21, Buffer.from([0xc3, 0x28, 0x00])],
     ["blob_v1", 0x41, Buffer.from([0x41, 0x00, 0x42])],
@@ -810,6 +942,89 @@ describe("parseEspNvsPartition", () => {
     const illegalReport = await parse(illegalSlotPage);
     expect(illegalReport.pages[0]?.illegal_slot_count).toBe(1);
     expect(illegalReport.coverage.status).toBe("partial");
+  });
+
+  it("reports an uninitialized page that still holds data", async () => {
+    const page = initActivePage(1);
+    writeNamespaceSlot(page, 0, "wifi", 1);
+    const erased = Buffer.alloc(4096, 0xff);
+    const clean = await parse(Buffer.concat([page, erased]));
+    expect(clean.anomalies).toEqual([]);
+    expect(clean.coverage.status).toBe("complete");
+
+    const residue = Buffer.from(erased);
+    residue.write("ssid", 64 + 32 + 8);
+    const stale = await parse(Buffer.concat([page, residue]));
+    expect(stale.pages[1]).toMatchObject({
+      state: "empty",
+      empty_slot_count: 126,
+    });
+    expect(stale.anomalies).toEqual([
+      "Page 1 at offset 0x1000 is uninitialized but not erased: the first byte other than 0xff is at offset 0x1068, and its entry-state bitmap marks 0 slot(s) used.",
+    ]);
+    expect(stale.coverage.status).toBe("partial");
+
+    const header = Buffer.from(erased);
+    header[8] = 0xfe;
+    expect((await parse(Buffer.concat([page, header]))).anomalies).toEqual([
+      "Page 1 at offset 0x1000 is uninitialized but not erased: the first byte other than 0xff is at offset 0x1008, and its entry-state bitmap marks 0 slot(s) used.",
+    ]);
+
+    const marked = Buffer.from(erased);
+    setBitmapWritten(marked, 0, 2);
+    const dirty = await parse(Buffer.concat([page, marked]));
+    expect(dirty.anomalies).toEqual([
+      "Page 1 at offset 0x1000 is uninitialized but not erased: the first byte other than 0xff is at offset 0x1020, and its entry-state bitmap marks 2 slot(s) used.",
+    ]);
+    expect(dirty.coverage.status).toBe("partial");
+  });
+
+  it("reports data in slots marked empty but not in slots marked erased", async () => {
+    const page = initActivePage(1);
+    writeNamespaceSlot(page, 0, "wifi", 1);
+    writeU32Slot({ page, slotIdx: 1, nsId: 1, key: "old", val: 7 });
+    page[32] = page[32]! & ~(3 << 2);
+    const erasedSlot = await parse(page);
+    expect(erasedSlot.pages[0]?.erased_slot_count).toBe(1);
+    expect(erasedSlot.anomalies).toEqual([]);
+    expect(erasedSlot.coverage.status).toBe("complete");
+
+    page[64 + 5 * 32 + 31] = 0;
+    page.fill(0, 64 + 125 * 32);
+    const interrupted = await parse(
+      Buffer.concat([Buffer.alloc(4096, 0xff), page]),
+    );
+    expect(interrupted.anomalies).toEqual([
+      "Page 1 at offset 0x1000 holds data in 2 slot(s) that its entry-state bitmap marks empty, the first at offset 0x10ff; those slots were not decoded.",
+    ]);
+    expect(interrupted.entries).toEqual([]);
+    expect(interrupted.coverage.status).toBe("partial");
+  });
+
+  it("counts every unmarked data slot of a string whose write was interrupted", async () => {
+    const page = initActivePage(1);
+    writeNamespaceSlot(page, 0, "wifi", 1);
+    const span = writeVarSlot({
+      page,
+      slotIdx: 1,
+      nsId: 1,
+      typeCode: 0x21,
+      chunkIndex: 0xff,
+      key: "note",
+      payload: Buffer.from("A".repeat(80)),
+    });
+    expect(span).toBe(4);
+    page[32] = page[32]! | 0xf0;
+    page[33] = 0xff;
+
+    const report = await parse(page);
+    expect(report.pages[0]).toMatchObject({ empty_slot_count: 124 });
+    expect(report.anomalies).toHaveLength(2);
+    expect(report.anomalies[0]).toContain("continuation slot 2");
+    expect(report.anomalies[1]).toBe(
+      "Page 0 at offset 0x0 holds data in 3 slot(s) that its entry-state bitmap marks empty, the first at offset 0x80; those slots were not decoded.",
+    );
+    expect(report.coverage.status).toBe("partial");
   });
 
   it("yields cooperatively between page batches so scheduled cancellation aborts mid-decode", async () => {
@@ -1098,5 +1313,65 @@ describe("parseEspNvsPartition", () => {
         maximum: 4096,
       });
     }
+  });
+});
+
+it("charges the retained longer namespace name against max_decoded_bytes", async () => {
+  const page = initActivePage(1);
+  writeNamespaceSlot(page, 0, "a", 1);
+  writeNamespaceSlot(page, 1, "newer_namespace", 1);
+  const input = {
+    artifact: {
+      path: "/test/nvs.bin",
+      sha256: "e".repeat(64),
+      bytes: page.length,
+    },
+    partitionOffset: 0,
+    sliceBytes: page,
+  };
+  const shortLimit = await parseEspNvsPartition({
+    ...input,
+    maxDecodedBytes: 386,
+  });
+  expect(shortLimit).toMatchObject({
+    ok: false,
+    error: {
+      failure: {
+        kind: "limit",
+        limit: { name: "max_decoded_bytes", maximum: 386 },
+      },
+    },
+  });
+  const enough = await parseEspNvsPartition({ ...input, maxDecodedBytes: 414 });
+  expect(enough).toMatchObject({
+    ok: true,
+    value: { namespaces: [{ namespace_id: 1, name: "newer_namespace" }] },
+  });
+});
+
+it("reclaims the previous namespace name's charge when its replacement is shorter", async () => {
+  const page = initActivePage(1);
+  writeNamespaceSlot(page, 0, "older_namespace", 1);
+  writeNamespaceSlot(page, 1, "a", 1);
+  writeNamespaceSlot(page, 2, "b", 2);
+  await expect(
+    parseEspNvsPartition({
+      artifact: {
+        path: "/test/nvs.bin",
+        sha256: "e".repeat(64),
+        bytes: page.length,
+      },
+      partitionOffset: 0,
+      sliceBytes: page,
+      maxDecodedBytes: 516,
+    }),
+  ).resolves.toMatchObject({
+    ok: true,
+    value: {
+      namespaces: [
+        { namespace_id: 1, name: "a" },
+        { namespace_id: 2, name: "b" },
+      ],
+    },
   });
 });

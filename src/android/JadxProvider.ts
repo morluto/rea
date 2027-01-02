@@ -32,7 +32,10 @@ import {
   analysisErrorWithCleanupFailure,
 } from "../domain/analysisErrorCleanup.js";
 import type { AndroidRequest } from "../domain/android/androidAnalysis.js";
-import type { AndroidMappingSource } from "../domain/android/androidMapping.js";
+import {
+  resolveAndroidMappingLimits,
+  type AndroidMappingSource,
+} from "../domain/android/androidMapping.js";
 import {
   readAndroidMapping,
   type AndroidMappingReadDeadline,
@@ -362,7 +365,10 @@ export class JadxProvider implements AndroidAnalysisPort {
         this.#pendingCleanup === undefined
           ? ok(undefined)
           : await this.#retire();
-      const cleanup = await this.#retryPrerequisiteCleanup(request.operation);
+      const cleanup = await this.#retryPrerequisiteCleanup(
+        request.operation,
+        signal,
+      );
       const outcome: Outcome =
         !retired.ok && !cleanup.ok
           ? err(
@@ -460,8 +466,11 @@ export class JadxProvider implements AndroidAnalysisPort {
       request.operation,
       this.#prerequisites,
       signal,
-      this.#mappingCache,
-      deadline,
+      {
+        limits: resolveAndroidMappingLimits(request.input.mapping_limits),
+        cached: this.#mappingCache,
+        deadline,
+      },
     );
     if (read.ok) this.#mappingCache = read.value;
     return read;
@@ -469,10 +478,15 @@ export class JadxProvider implements AndroidAnalysisPort {
 
   async #retryPrerequisiteCleanup(
     operation: string,
+    signal?: AbortSignal,
   ): Promise<Result<void, AnalysisError>> {
     if (!this.#prerequisites.hasPending) return ok(undefined);
     try {
-      await this.#prerequisites.retryCleanup();
+      await waitForCommandTurn(
+        this.#prerequisites.retryCleanup(),
+        signal,
+        operation,
+      );
       return ok(undefined);
     } catch (cause: unknown) {
       return err(analysisClientFailureForOperation(cause, "jadx", operation));

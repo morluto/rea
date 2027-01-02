@@ -106,5 +106,5 @@ export const commandEvidenceDetailSchema = z
   .enum(["complete", "summary"])
   .optional()
   .describe(
-    "Omitted: the original Evidence when it fits the agent result budget, otherwise the retained summary. complete returns the original Evidence; summary retains that complete parent and returns command output once with completion and source context.",
+    "Omit detail to let REA choose inline Evidence or a retained summary under the agent result budget. If the summary is withheld, follow details.reported_limits.agent_budget.next. complete requests full inline Evidence within the transport limit. summary returns completion facts and available_counts. For captured stream text, use inspect_analysis_view with normalized_result.parent_evidence_id and view.kind evidence-json.",
   );

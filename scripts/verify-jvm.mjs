@@ -23,13 +23,18 @@ import addFormats from "ajv-formats";
 import { expandToolAvailability } from "../dist/contracts/toolOutputSchemaPrimitives.js";
 import { toolContract } from "../dist/contracts/toolContracts.js";
 import { evidenceBundleSchema } from "../dist/domain/evidenceBundle.js";
+import { selectIntactClass } from "./verify/jvm/selection.mjs";
 import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
 import {
   buildJvmFixture,
   digest,
   jvmScenarios,
 } from "./verify/jvm/fixtures.mjs";
-import { semanticResult, verifyOutput } from "./verify/jvm/outputs.mjs";
+import {
+  semanticResult,
+  verifyOutput,
+  verifyExportSummary,
+} from "./verify/jvm/outputs.mjs";
 import {
   mcpTextValue,
   requireMcpToolError,
@@ -100,28 +105,30 @@ const report = await withVerifierFixture(root, async () => {
     inspected.normalized_result.client.version,
     "Vineflower did not report its version",
   );
-  const fixture = await buildJvmFixture(directory, environment, commands);
+  const originals = await buildJvmFixture(directory, environment, commands);
   await client.connect(transport);
   const call = await createToolCaller(client, validator);
+  const fixture = await recoverJava8Input(client, call, originals);
   const mcpInspection = await verifyInspection(call, inspected);
   const retained = [mcpInspection];
   const outputs = [];
   const scenarios = jvmScenarios(fixture);
-  await verifyScenarios({ scenarios, call, inspected, outputs, retained });
+  const summaries = scenarios
+    .filter(({ summary }) => summary)
+    .map(({ name }) => name);
+  assert.ok(summaries.length > 0);
+  const pairs = await exportScenarios(scenarios, call);
   await verifyCaseCollision(client, fixture);
   await verifyConflict(client, fixture);
   await verifyMissingDependency(client, fixture);
   await verifyTruncatedArchive(client, fixture);
-  await verifyRetention(call, retained);
+  const bundle = (await call("get_evidence_bundle", {})).result;
+  for (const pair of pairs)
+    await verifyPair(pair, { bundle, inspected, outputs, retained });
+  await verifyRetention(call, retained, bundle);
   await closeVerifierResources([closeClient, closeTransport]);
-  for (let index = 0; index < outputs.length; index += 1) {
-    const scenario = scenarios[Math.floor(index / 2)];
-    await verifyOutput(
-      outputs[index],
-      scenario,
-      join(directory, `${scenario.name}-${index % 2 === 0 ? "cli" : "mcp"}`),
-    );
-  }
+  for (const { report, scenario, output } of outputs)
+    await verifyOutput(report, scenario, output);
   for (const input of fixture.inputs)
     assert.equal(
       await digest(input.path),
@@ -138,9 +145,9 @@ const report = await withVerifierFixture(root, async () => {
     javac_version: fixture.javacVersion,
     class_majors: fixture.classVersions,
     workflows: scenarios.map(({ name }) => `${name}:cli+stdio-mcp`),
-    source_counts: scenarios.map((scenario, index) => ({
+    source_counts: pairs.map(({ scenario, cliEvidence }) => ({
       scenario: scenario.name,
-      count: outputs[index * 2].sources.length,
+      count: cliEvidence.normalized_result.sources.length,
     })),
     advertised_schemas_valid: true,
     session_availability_verified: true,
@@ -154,7 +161,9 @@ const report = await withVerifierFixture(root, async () => {
     explicit_dependency_effect_verified: true,
     missing_dependency_refused: true,
     truncated_archive_details_verified: true,
+    damaged_member_recovery_verified: true,
     retained_and_exported_evidence_verified: true,
+    summary_scenarios: summaries,
     compilation_status: "not_attempted",
     runtime_equivalence: "unknown",
   };
@@ -233,13 +242,8 @@ async function verifyInspection(call, inspected) {
   return mcpInspection;
 }
 
-async function verifyScenarios({
-  scenarios,
-  call,
-  inspected,
-  outputs,
-  retained,
-}) {
+async function exportScenarios(scenarios, call) {
+  const pairs = [];
   for (const scenario of scenarios) {
     const cliOutput = join(directory, `${scenario.name}-cli`);
     const mcpOutput = join(directory, `${scenario.name}-mcp`);
@@ -247,8 +251,16 @@ async function verifyScenarios({
     for (const path of scenario.classpath) arguments_.push("--classpath", path);
     if (scenario.class_prefix !== undefined)
       arguments_.push("--class-prefix", scenario.class_prefix);
-    const cliEvidence = await runCli("decompile_jvm_artifact", arguments_);
-    const mcpEvidence = await call("decompile_jvm_artifact", {
+    const bundlePath = scenario.summary
+      ? join(directory, `${scenario.name}-evidence.json`)
+      : undefined;
+    const cliEvidence = await runCli(
+      "decompile_jvm_artifact",
+      arguments_,
+      bundlePath,
+    );
+    const mcpResult = await call("decompile_jvm_artifact", {
+      ...(scenario.summary ? { detail: "summary" } : {}),
       path: scenario.path,
       output_directory: mcpOutput,
       classpath: scenario.classpath,
@@ -256,31 +268,43 @@ async function verifyScenarios({
         ? {}
         : { class_prefix: scenario.class_prefix }),
     });
-    for (const [evidence, output] of [
-      [cliEvidence, cliOutput],
-      [mcpEvidence, mcpOutput],
-    ]) {
-      await verifyOutput(evidence.normalized_result, scenario, output);
-      assert.equal(evidence.provider.id, "vineflower");
-      assert.equal(
-        evidence.provider.version,
-        inspected.normalized_result.client.version,
-      );
-      assert.equal(evidence.confidence, "derived");
-      assert.equal(evidence.subject.identity.kind, "file");
-      assert.equal(evidence.subject.local_path, scenario.path);
-      assert.equal(
-        evidence.subject.identity.sha256,
-        evidence.normalized_result.target.sha256,
-      );
-      outputs.push(evidence.normalized_result);
-    }
-    assert.deepEqual(
-      semanticResult(cliEvidence.normalized_result),
-      semanticResult(mcpEvidence.normalized_result),
-    );
-    retained.push(mcpEvidence);
+    pairs.push({ scenario, cliOutput, mcpOutput, cliEvidence, mcpResult });
   }
+  return pairs;
+}
+
+async function verifyPair(
+  { scenario, cliOutput, mcpOutput, cliEvidence, mcpResult },
+  { bundle, inspected, outputs, retained },
+) {
+  const mcpEvidence = scenario.summary
+    ? verifyExportSummary(mcpResult, bundle)
+    : mcpResult;
+  if (scenario.summary) retained.push(mcpResult);
+  for (const [evidence, output] of [
+    [cliEvidence, cliOutput],
+    [mcpEvidence, mcpOutput],
+  ]) {
+    await verifyOutput(evidence.normalized_result, scenario, output);
+    assert.equal(evidence.provider.id, "vineflower");
+    assert.equal(
+      evidence.provider.version,
+      inspected.normalized_result.client.version,
+    );
+    assert.equal(evidence.confidence, "derived");
+    assert.equal(evidence.subject.identity.kind, "file");
+    assert.equal(evidence.subject.local_path, scenario.path);
+    assert.equal(
+      evidence.subject.identity.sha256,
+      evidence.normalized_result.target.sha256,
+    );
+    outputs.push({ report: evidence.normalized_result, scenario, output });
+  }
+  assert.deepEqual(
+    semanticResult(cliEvidence.normalized_result),
+    semanticResult(mcpEvidence.normalized_result),
+  );
+  retained.push(mcpEvidence);
 }
 
 async function verifyCaseCollision(client, fixture) {
@@ -326,18 +350,34 @@ async function verifyMissingDependency(client, fixture) {
     classpath,
     output_directory: output,
   };
-  const response = await client.callTool({
-    name: "decompile_jvm_artifact",
-    arguments: input,
-  });
-  const mcpError = requireMcpToolError(response);
-  const cliError = await failedExport(input);
-  for (const error of [mcpError, cliError]) {
+  for (const error of await refusedExports(client, input)) {
     assert.equal(error.code, "invalid_request");
     assert.deepEqual(error.details.issues[0].path, ["classpath", 1]);
     assert.ok(error.details.issues[0].message.includes(missing));
   }
   assert.ok(!(await readdir(directory)).includes("missing-dependency"));
+}
+
+async function recoverJava8Input(client, call, fixture) {
+  const name = "failed-archive";
+  const input = {
+    path: fixture.damagedPath,
+    output_directory: join(directory, name),
+  };
+  for (const error of await refusedExports(client, input)) {
+    assert.equal(error.code, "unreadable_output");
+    assert.equal(error.category, "execution_failure");
+    const output = error.details.captured_output;
+    assert.ok(output.exit_code > 0);
+    assert.equal(output.truncated, false);
+    assert.ok(
+      [output.stdout, output.stderr].some((text) =>
+        text.includes("fixture/Probe"),
+      ),
+    );
+  }
+  assert.ok(!(await readdir(directory)).includes(name));
+  return selectIntactClass({ call, runCli, directory, fixture });
 }
 
 async function verifyTruncatedArchive(client, { truncatedPath, probePath }) {
@@ -351,14 +391,7 @@ async function verifyTruncatedArchive(client, { truncatedPath, probePath }) {
       classpath,
       output_directory: join(directory, output),
     };
-    const response = await client.callTool({
-      name: "decompile_jvm_artifact",
-      arguments: input,
-    });
-    for (const error of [
-      requireMcpToolError(response),
-      await failedExport(input),
-    ]) {
+    for (const error of await refusedExports(client, input)) {
       assert.equal(error.code, "unsupported_target");
       assert.equal(error.details.path, truncatedPath);
       assert.equal(error.details.failure_kind, "truncated");
@@ -370,6 +403,16 @@ async function verifyTruncatedArchive(client, { truncatedPath, probePath }) {
     }
     assert.ok(!(await readdir(directory)).includes(output));
   }
+}
+
+async function refusedExports(client, input) {
+  const response = await client.callTool({
+    name: "decompile_jvm_artifact",
+    arguments: input,
+  });
+  const mcpError = requireMcpToolError(response);
+  const cliError = await failedExport(input);
+  return [mcpError, cliError];
 }
 
 async function failedExport({ path, output_directory, classpath = [] }) {
@@ -393,12 +436,10 @@ async function verifyConflict(client, fixture) {
     output_directory: join(directory, "class-cli"),
     classpath: [],
   };
-  const conflict = await client.callTool({
-    name: "decompile_jvm_artifact",
-    arguments: conflictInput,
-  });
-  const conflictError = requireMcpToolError(conflict);
-  const cliConflict = await failedExport(conflictInput);
+  const [conflictError, cliConflict] = await refusedExports(
+    client,
+    conflictInput,
+  );
   assert.equal(conflictError.code, "invalid_request");
   assert.deepEqual(conflictError.details.issues[0].path, ["output_directory"]);
   assert.match(conflictError.remediation.action, /decompile_jvm_artifact/u);
@@ -415,38 +456,39 @@ async function verifyConflict(client, fixture) {
   });
 }
 
-async function verifyRetention(call, retained) {
-  const bundle = (await call("get_evidence_bundle", {})).result;
-  for (const evidence of retained)
-    assert.deepEqual(
-      bundle.records.find(
-        (record) => record.evidence_id === evidence.evidence_id,
-      ),
-      evidence,
-    );
+async function verifyRetention(call, retained, bundle) {
   const bundlePath = join(directory, "evidence.json");
   await call("export_evidence_bundle", { path: bundlePath });
   const exported = evidenceBundleSchema.parse(
     JSON.parse(await readFile(bundlePath, "utf8")),
   );
-  for (const evidence of retained)
-    assert.deepEqual(
-      exported.records.find(
-        (record) => record.evidence_id === evidence.evidence_id,
-      ),
-      evidence,
-    );
+  for (const { records } of [bundle, exported]) {
+    const byId = new Map(records.map((record) => [record.evidence_id, record]));
+    for (const evidence of retained)
+      assert.deepEqual(byId.get(evidence.evidence_id), evidence);
+  }
 }
 
-async function runCli(operation, arguments_) {
+async function runCli(operation, arguments_, bundlePath) {
+  const delivery =
+    bundlePath === undefined
+      ? []
+      : ["--detail", "summary", "--evidence_output", bundlePath];
   const { stdout } = await commands.exec(
     process.execPath,
-    [cli, ...arguments_, "--json"],
+    [cli, ...arguments_, ...delivery, "--json"],
     {
       env: environment,
       maxBuffer: 16 * 1024 * 1024,
       timeout: 180_000,
     },
   );
-  return toolContract(operation).outputSchema.parse(JSON.parse(stdout));
+  const result = JSON.parse(stdout);
+  const { outputSchema } = toolContract(operation);
+  if (bundlePath === undefined) return outputSchema.parse(result);
+  assert.equal(result.evidence_bundle.path, bundlePath);
+  const bundle = evidenceBundleSchema.parse(
+    JSON.parse(await readFile(bundlePath, "utf8")),
+  );
+  return verifyExportSummary(outputSchema.parse(result.summary), bundle);
 }

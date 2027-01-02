@@ -7,3 +7,9 @@ export const FIRMWARE_LIMITS = {
   addressSpaceBytes: BOUNDED_PRODUCER_LIMITS.address_space_bytes,
   cpuSeconds: 120,
 } as const;
+
+const EXTRACTION_REPORT_BYTES_PER_FILE = 2 * 1024;
+
+export const extractionReportBytes = (maxOutputFiles: number): number =>
+  FIRMWARE_LIMITS.reportBytes +
+  maxOutputFiles * EXTRACTION_REPORT_BYTES_PER_FILE;

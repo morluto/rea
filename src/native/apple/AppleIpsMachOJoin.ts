@@ -256,14 +256,13 @@ export const resolveAppleIpsJoin = async (
   artifact: Pick<StableArtifactHandle, "sha256" | "size" | "readRange"> & {
     readonly path: string;
   },
-  input: { readonly path: string; readonly max_join_bytes: number },
   read: FieldReader,
 ): Promise<AppleIpsJoin> => {
   const parsed = await readSliceIdentities(artifact);
   if (parsed.kind === "unreadable")
     return {
       status: "unreadable",
-      path: input.path,
+      path: artifact.path,
       sha256: artifact.sha256,
       bytes: artifact.size,
       reason: parsed.reason,
@@ -355,7 +354,7 @@ export const resolveAppleIpsJoin = async (
   );
   return {
     status: "selected",
-    path: input.path,
+    path: artifact.path,
     sha256: artifact.sha256,
     bytes: artifact.size,
     slices: parsed.slices.map((slice) => ({

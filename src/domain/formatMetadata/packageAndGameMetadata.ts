@@ -29,6 +29,36 @@ export const godotPckEntryMetadataSchema = z.strictObject({
   md5_status: z.enum(["declared", "all-zero"]),
 });
 
+export const qtResourceMetadataSchema = z.strictObject({
+  kind: z.literal("qt-rcc"),
+  embedded: z.boolean(),
+  format_version: uint32.nullable(),
+  flags: uint32.nullable(),
+  collections: z.array(
+    z.strictObject({
+      node_bytes: z.union([z.literal(14), z.literal(22)]),
+      tree_offset: offset,
+      names_offset: offset,
+      data_offset: offset.nullable(),
+      file_count: offset,
+      directory_count: offset,
+    }),
+  ),
+});
+export type QtResourceMetadata = z.infer<typeof qtResourceMetadataSchema>;
+
+export const qtResourceEntryMetadataSchema = z.strictObject({
+  kind: z.literal("qt-rcc-entry"),
+  collection: offset,
+  compression: z.enum(["none", "zlib", "zstd"]),
+  language: uint16,
+  territory: uint16,
+  modified_ms: z.int().nullable(),
+});
+export type QtResourceEntryMetadata = z.infer<
+  typeof qtResourceEntryMetadataSchema
+>;
+
 export const unityFsMetadataSchema = z.strictObject({
   kind: z.literal("unityfs"),
   signature: z.string(),
@@ -76,6 +106,20 @@ export const wxapkgEntryMetadataSchema = z.strictObject({
   source_path: z.string(),
   declared_offset: offset,
 });
+
+export const jimageMetadataSchema = z.strictObject({
+  kind: z.literal("jimage"),
+  major_version: uint16,
+  minor_version: uint16,
+  byte_order: z.enum(["little", "big"]),
+  flags: uint32,
+  declared_resource_count: uint32,
+  payload_entry_count: uint32,
+  tree_record_count: uint32,
+  index_bytes: offset,
+  modules: z.array(z.string()),
+});
+export type JimageMetadata = z.infer<typeof jimageMetadataSchema>;
 
 export const pyInstallerMetadataSchema = z.strictObject({
   kind: z.literal("pyinstaller"),
@@ -349,6 +393,9 @@ export type SwitchExecutableMetadata = z.infer<
   typeof switchExecutableMetadataSchema
 >;
 
+export const nsoSegmentCompressionSchema = z.enum(["none", "lz4", "zbic"]);
+export type NsoSegmentCompression = z.infer<typeof nsoSegmentCompressionSchema>;
+
 export const switchExecutableEntryMetadataSchema = z.strictObject({
   kind: z.literal("switch-executable-entry"),
   role: z.enum(["text", "rodata", "data", "icon", "nacp", "romfs"]),
@@ -356,6 +403,7 @@ export const switchExecutableEntryMetadataSchema = z.strictObject({
   memory_offset: offset.nullable(),
   file_size: offset,
   compressed: z.boolean(),
+  compression: nsoSegmentCompressionSchema.exactOptional(),
   declared_sha256: sha256Hex.nullable(),
   observed_sha256: sha256Hex.nullable(),
   hash_status: z.enum(["match", "mismatch", "not-checked", "unavailable"]),
@@ -375,6 +423,7 @@ const amigaHunkLimitationSchema = z.strictObject({
     "relocation-target",
     "relocation-offset",
     "trailing-bytes",
+    "padding",
     "header",
     "missing-body",
   ]),

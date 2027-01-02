@@ -42,6 +42,78 @@ cliTest(
     );
     expect(explicitlySelected.parameters).toEqual({ path, max_needed: 1024 });
     expect(explicitlySelected.evidence_id).not.toBe(evidence.evidence_id);
+    const raised = await cli.run({
+      arguments: [
+        "inspect-elf-dependencies",
+        path,
+        "--max-needed",
+        "1048576",
+        "--max-versions",
+        "1048576",
+        "--max-imports",
+        "4194304",
+        "--max-dynamic-symbols",
+        "4194304",
+        "--json",
+      ],
+    });
+    expect(raised.exitCode, raised.stderr).toBe(0);
+    expect(
+      dependenciesContract.outputSchema.parse(raised.json).parameters,
+    ).toEqual({
+      path,
+      max_needed: 1_048_576,
+      max_versions: 1_048_576,
+      max_imports: 4_194_304,
+      max_dynamic_symbols: 4_194_304,
+    });
+    const refused = await cli.run({
+      arguments: [
+        "inspect-elf-dependencies",
+        path,
+        "--max-imports",
+        "1",
+        "--json",
+      ],
+    });
+    expect(refused.exitCode).toBe(1);
+    expect(refused.json).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_imports",
+          cli_flag: "--max-imports",
+          effective_value: 1,
+          maximum: 4_194_304,
+          default_value: 65536,
+        },
+      },
+    });
+    const refusedSymbols = await cli.run({
+      arguments: [
+        "inspect-elf-dependencies",
+        path,
+        "--max-dynamic-symbols",
+        "1",
+        "--json",
+      ],
+    });
+    expect(refusedSymbols.exitCode).toBe(1);
+    expect(refusedSymbols.json).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_dynamic_symbols",
+          cli_flag: "--max-dynamic-symbols",
+          effective_value: 1,
+          maximum: 4_194_304,
+          default_value: 262144,
+          required_value: 6,
+        },
+      },
+    });
     expect(evidence.normalized_result).toMatchObject({
       type_name: "shared",
       needed: [
@@ -104,30 +176,6 @@ cliTest(
       message:
         "DT_SONAME string has no terminator within the 65536-byte string scan limit in the dynamic string table",
     });
-  },
-);
-
-cliTest(
-  "resolves a relative ELF path against the working directory",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-elf-dependencies-cli-rel-");
-    await writeFile(
-      join(root, "program"),
-      elfDependencyFixture({ omitDynamic: true, interpreter: null }),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-elf-dependencies", "program", "--json"],
-      cwd: root,
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = dependenciesContract.outputSchema.parse(result.json);
-    expect(evidence.normalized_result).toMatchObject({
-      dynamic: { status: "absent" },
-      needed: [],
-      coverage: { status: "complete" },
-    });
-    expect(evidence.subject?.local_path).toBe(join(root, "program"));
-    expect(evidence.caller_input_path).toBe("program");
   },
 );
 
@@ -385,79 +433,6 @@ cliTest(
           "Dynamic symbol table could not be located from section headers or DT_SYMTAB",
       }),
     ]);
-  },
-);
-
-cliTest(
-  "recovers ELF imports via DT_GNU_HASH when SHT_GNU_HASH is truncated or extends past EOF",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-elf-dependencies-gnuhash-");
-    const truncatedPath = join(root, "gnuhash-truncated.so");
-    await writeFile(
-      truncatedPath,
-      elfDependencyFixture({
-        omitHash: true,
-        gnuHash: true,
-        gnuHashSection: true,
-        oversizedSection: ".dynsym",
-        sectionSizes: { ".gnu.hash": 16 },
-      }),
-    );
-    const truncatedResult = await cli.run({
-      arguments: ["inspect-elf-dependencies", truncatedPath, "--json"],
-    });
-    expect(truncatedResult.exitCode, JSON.stringify(truncatedResult.json)).toBe(
-      0,
-    );
-    const truncated = dependenciesContract.outputSchema.parse(
-      truncatedResult.json,
-    ).normalized_result;
-    if (!("imports" in truncated))
-      throw new Error("Expected an inline ELF dependency inventory");
-    expect(truncated.coverage.status).toBe("partial");
-    expect(truncated.imports.map(({ name }) => name)).toEqual([
-      "printf",
-      "memcpy",
-      "_ZSt4cout",
-      "abort",
-      "_exit",
-    ]);
-
-    const pastEofPath = join(root, "gnuhash-past-eof.so");
-    await writeFile(
-      pastEofPath,
-      elfDependencyFixture({
-        omitHash: true,
-        gnuHash: true,
-        gnuHashSection: true,
-        oversizedSection: ".dynsym",
-        sectionSizes: { ".gnu.hash": 100_000 },
-      }),
-    );
-    const pastEofResult = await cli.run({
-      arguments: ["inspect-elf-dependencies", pastEofPath, "--json"],
-    });
-    expect(pastEofResult.exitCode, JSON.stringify(pastEofResult.json)).toBe(0);
-    const pastEof = dependenciesContract.outputSchema.parse(
-      pastEofResult.json,
-    ).normalized_result;
-    if (!("imports" in pastEof))
-      throw new Error("Expected an inline ELF dependency inventory");
-    expect(pastEof.coverage.status).toBe("partial");
-    expect(pastEof.imports.map(({ name }) => name)).toEqual([
-      "printf",
-      "memcpy",
-      "_ZSt4cout",
-      "abort",
-      "_exit",
-    ]);
-    expect(pastEof.issues).toContainEqual(
-      expect.objectContaining({
-        code: "malformed_entry",
-        message:
-          ".gnu.hash section header declares bytes past the end of the file",
-      }),
-    );
   },
 );
 

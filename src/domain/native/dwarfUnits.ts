@@ -351,14 +351,13 @@ export const dwarfUnitsSchema = z
       reportIssue("coverage", "Complete coverage has no stop reason");
     if (report.debug_info === "absent") {
       if (
-        report.coverage.status !== "complete" ||
         report.total_units !== 0 ||
         report.units.length !== 0 ||
         info !== undefined
       )
         reportIssue(
           "debug_info",
-          "Absent debug info is complete, with no .debug_info section and no units",
+          "Absent debug info has no .debug_info section and no units",
         );
     }
     const slice = report.selected_slice;

@@ -4,6 +4,7 @@ import {
   PE_RESOURCE_ENTRY_BYTES,
   PE_RESOURCE_ENTRY_LIMIT,
   PE_RESOURCE_NAME_PREFIX_BYTES,
+  peResourceEntryFailure,
   peResourceRangeFits,
   readPeResourceDataEntryFacts,
   readPeResourceDirectoryFacts,
@@ -194,6 +195,7 @@ const parsePeResourceInventory = async (
     path: PeResourceIdentity[],
     entryLocations: Range[],
     ancestors: ReadonlySet<number>,
+    lastBranch: boolean,
   ): Promise<void> => {
     if (ancestors.has(at)) peFailure("Cyclic PE resource directory.");
     const header = relative(at, PE_RESOURCE_DIRECTORY_BYTES);
@@ -203,13 +205,14 @@ const parsePeResourceInventory = async (
     const { namedEntries: named, idEntries: ids, entryCount: count } = facts;
     const entriesBytes = PE_RESOURCE_ENTRY_BYTES * count;
     relative(at, PE_RESOURCE_DIRECTORY_BYTES + entriesBytes);
-    if (count > maxEntries - examined)
-      limit(
-        "PE resource directory entry budget exceeded; no partial inventory was returned.",
-        PE_RESOURCE_ENTRY_LIMIT,
+    const required = examined + count;
+    if (required > maxEntries)
+      throw peResourceEntryFailure(
+        required,
         maxEntries,
+        lastBranch && path.length === 2 ? "exact" : "minimum",
       );
-    examined += count;
+    examined = required;
     const directory = {
       path,
       entry_locations: entryLocations,
@@ -250,7 +253,7 @@ const parsePeResourceInventory = async (
         );
       const identity = await readIdentity(record.identity);
       const key = identityKey(identity);
-      if (keys.has(key))
+      if (keys.has(key) && path.length < 2)
         peFailure("Duplicate identity within a resource directory.");
       keys.add(key);
       if (identity.kind === "id") {
@@ -269,7 +272,13 @@ const parsePeResourceInventory = async (
           peFailure(
             "Unsupported resource tree deeper than type/name/language.",
           );
-        await visit(offset, next, locations, nested);
+        await visit(
+          offset,
+          next,
+          locations,
+          nested,
+          lastBranch && index === count - 1,
+        );
       } else {
         if (next.length !== 3)
           peFailure(
@@ -307,7 +316,7 @@ const parsePeResourceInventory = async (
       }
     }
   };
-  if (layout.size > 0) await visit(0, [], [], new Set());
+  if (layout.size > 0) await visit(0, [], [], new Set(), true);
   rejectOverlappingRanges(occupied);
   const hashes = new Map<string, string>();
   for (const resource of resources) {
@@ -416,7 +425,10 @@ const indexIconImages = (resources: PeResources["resources"]) => {
     number,
     {
       readonly indices: number[];
-      readonly byLanguage: Map<string, PeResources["resources"][number]>;
+      readonly byLanguage: Map<
+        string,
+        PeResources["resources"][number] | "ambiguous"
+      >;
     }
   >();
   for (const resource of resources) {
@@ -433,8 +445,10 @@ const indexIconImages = (resources: PeResources["resources"]) => {
     }
     candidates.indices.push(resource.index);
     const language = identityKey(resource.language);
-    if (!candidates.byLanguage.has(language))
-      candidates.byLanguage.set(language, resource);
+    candidates.byLanguage.set(
+      language,
+      candidates.byLanguage.has(language) ? "ambiguous" : resource,
+    );
   }
   return imagesById;
 };
@@ -477,7 +491,8 @@ const readIconGroups = async (
       const at = index * entryBytes;
       const id = reader.u16(at + 12);
       const candidates = imagesByName.get(id);
-      const exact = candidates?.byLanguage.get(language);
+      const match = candidates?.byLanguage.get(language);
+      const exact = match === "ambiguous" ? undefined : match;
       ensureCapacity(302 + (candidates?.indices.length ?? 0) * 11);
       const declaredBytes = reader.u32(at + 8);
       const image = {

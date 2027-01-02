@@ -12,6 +12,40 @@ import {
 const discoverSourceLimits = (path: string, source: string) =>
   discoverNumericLimitUses([{ path, source }]);
 
+it.each([
+  String.raw`Number(process.env.REA_SAMPLE_M\u0041X_BYTES)`,
+  String.raw`Number(process.env["\x52EA_SAMPLE_MAX_BYTES"])`,
+  String.raw`Number(process.env["\u0052EA_SAMPLE_MAX_BYTES"])`,
+  String.raw`Number(settings["R\EA_SAMPLE_MAX_BYTES"])`,
+  String.raw`Number(settings["R\x45A_SAMPLE_MAX_BYTES"])`,
+  String.raw`Number(settings["R\105A_SAMPLE_MAX_BYTES"])`,
+  String.raw`Number(settings["R\
+EA_SAMPLE_MAX_BYTES"])`,
+  String.raw`Number(settings.R\u0045A_SAMPLE_MAX_BYTES)`,
+])("retains the numeric setting in %s", (source) => {
+  const discovered = discoverSourceLimits("src/example.ts", source);
+  expect([...discovered.keys()]).toEqual(["REA_SAMPLE_MAX_BYTES"]);
+  expect(discovered.unresolved).toEqual([]);
+});
+
+it.each([
+  "process.env[key]",
+  "process.env?.[key]",
+  String.raw`process.e\u006ev[key]`,
+])("retains the unknown environment key in %s", (source) => {
+  const discovered = discoverSourceLimits("src/example.ts", source);
+  expect([...discovered.keys()]).toEqual([]);
+  expect(discovered.unresolved).toEqual([
+    {
+      path: "src/example.ts",
+      offset: source.indexOf("key"),
+      line: 1,
+      column: source.indexOf("key") + 1,
+      reason: "dynamic environment key is not statically known",
+    },
+  ]);
+});
+
 it("reads only actual settings environment properties", () => {
   expect([
     ...parseRuntimeSettingEnvironments(`

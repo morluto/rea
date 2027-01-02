@@ -1,9 +1,9 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import { reconstructionProofApplicabilityCases } from "../../fixtures/reconstructionProofApplicability.js";
+import { publicReconstructionProofCases } from "../../fixtures/reconstructionProofApplicability.js";
 import { reconstructionObligationLedgerSchema } from "../../../src/domain/reconstructionObligationLedgerSchemas.js";
 import type { ReconstructionObligationManifest } from "../../../src/domain/reconstructionObligationLedgerSchemas.js";
 import { ok as resultOk } from "../../../src/domain/result.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { describe, expect, it } from "vitest";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -29,7 +29,7 @@ import {
   reviewedObligation,
 } from "../../../src/application/ReconstructionObligationLedger.fixture.js";
 import { observed } from "../../fixtures/analysisExecution.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 type LedgerRequest = (
   evidenceBundle: unknown,
@@ -45,15 +45,11 @@ const withLedgerClient = async (
     close: () => Promise.resolve(resultOk(null)),
   }));
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "obligation-ledger-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "obligation-ledger-test",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     await run(
       (
         evidenceBundle,
@@ -257,17 +253,23 @@ describe("reconstruction obligation ledger process provider admission", () => {
 it("reports unmarked and later Evidence bundle formats on one MCP connection", async () => {
   const { evidence_format: revision, ...unmarked } = createEvidenceBundle([]);
   await withLedgerClient(async (request) => {
-    for (const [bundle, reason] of [
-      [unmarked, "This Evidence bundle predates format revision"],
-      [{ ...unmarked, evidence_format: revision + 1 }, "is not format"],
+    for (const [bundle, reason, recovery] of [
+      [
+        unmarked,
+        "This Evidence bundle predates format revision",
+        RECREATE_EVIDENCE_GUIDANCE,
+      ],
+      [
+        { ...unmarked, evidence_format: revision + 1 },
+        "is not format",
+        "supports this revision",
+      ],
     ] as const) {
       const result = await request(bundle);
       expect(result.isError).toBe(true);
       const projected = parseMcpToolError(result);
       expect(projected).toMatchObject(integrityError(reason));
-      expect(projected).toMatchObject(
-        integrityError(RECREATE_EVIDENCE_GUIDANCE),
-      );
+      expect(projected).toMatchObject(integrityError(recovery));
     }
   });
 });
@@ -393,7 +395,7 @@ describe("reconstruction proof applicability through MCP", () => {
     status,
     reason,
     codes,
-  } of reconstructionProofApplicabilityCases())
+  } of publicReconstructionProofCases())
     it(name, async () => {
       await withLedgerClient(async (request) => {
         const response = await request(

@@ -1,7 +1,52 @@
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
+import { toolContract } from "../../../dist/contracts/toolContracts.js";
 import { digest } from "./fixtures.mjs";
+
+export function verifyExportSummary(evidence, bundle) {
+  const view = evidence.normalized_result;
+  assert.equal(view.kind, "summary");
+  assert.equal(view.parent_operation, "decompile_jvm_artifact");
+  assert.deepEqual(evidence.evidence_links, [view.parent_evidence_id]);
+  const record = bundle.records.find(
+    (candidate) => candidate.evidence_id === view.parent_evidence_id,
+  );
+  assert.equal(record?.operation, view.parent_operation);
+  const parent = toolContract("decompile_jvm_artifact").outputSchema.parse(
+    record,
+  );
+  const report = parent.normalized_result;
+  const { summary } = view;
+  assert.equal(view.artifact.sha256, report.target.sha256);
+  assert.equal(view.artifact.path, report.target.path);
+  assert.equal(summary.target_bytes, report.target.bytes);
+  assert.deepEqual(summary.client, report.client);
+  assert.equal(
+    summary.source_inventory_complete,
+    report.source_inventory_complete,
+  );
+  assert.deepEqual(new Set(view.limitations), new Set(report.limitations));
+  assert.equal(summary.diagnostics.exit_code, report.diagnostics.exit_code);
+  assert.equal(summary.diagnostics.truncated, report.diagnostics.truncated);
+  assert.deepEqual(summary.manifest, report.manifest);
+  assert.equal(summary.source_count, report.sources.length);
+  assert.equal(summary.dependency_count, report.dependencies.length);
+  assert.equal(summary.class_prefix, report.class_prefix);
+  assert.equal(summary.source_confidence, "inferred");
+  assert.equal(summary.runtime_equivalence, "unknown");
+  assert.equal(summary.compilation_status, "not_attempted");
+  for (const key of ["sources", "dependencies"])
+    assert.ok(!Object.hasOwn(summary, key));
+  for (const stream of ["stdout", "stderr"]) {
+    assert.ok(!Object.hasOwn(summary.diagnostics, stream));
+    assert.equal(
+      summary.diagnostics[`${stream}_code_units`],
+      report.diagnostics[stream].length,
+    );
+  }
+  return parent;
+}
 
 export async function verifyOutput(result, scenario, output) {
   assert.equal(result.target.path, scenario.path);

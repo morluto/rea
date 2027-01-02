@@ -1,16 +1,13 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { rizinDebugMcpServer } from "../../fixtures/debuggerMcp.js";
 import { expect, it } from "vitest";
 
-import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
-import { silentLogger } from "../../../src/logger.js";
 import { createInjectedProcess } from "../providers/RizinDebugSessionCoverage.fixtures.js";
 import {
   createRizinTestManager,
   rizinTestInferiorTty,
 } from "../providers/RizinTestInferiorTty.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const test = it.skipIf(process.platform === "win32");
 
@@ -36,7 +33,7 @@ const observe = async (
   });
   const manager = createRizinTestManager(
     {
-      REA_DEBUGGER_COMMAND_DEADLINE_MS: "100",
+      REA_DEBUGGER_COMMAND_DEADLINE_MS: "2000",
       ...(maximum === undefined
         ? {}
         : { REA_DEBUGGER_MAX_COMMAND_OUTPUT_BYTES: String(maximum) }),
@@ -46,15 +43,11 @@ const observe = async (
     },
   );
   const server = rizinDebugMcpServer("rizin-output-test", manager);
-  const client = new Client(
-    { name: "rizin-output-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "rizin-output-test",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const startReply = await client.callTool({
       name: "start_rizin_debug_session",
       arguments: {

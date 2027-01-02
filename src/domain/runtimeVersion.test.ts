@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  javaScriptRuntime,
   supportsJavaScriptRuntime,
   supportsNodeVersion,
-} from "./runtimeVersion.js";
+} from "./runtimeSupport.js";
+import { javaScriptRuntime } from "./runtimeVersion.js";
 
 describe("supported Node.js versions", () => {
   it.each([

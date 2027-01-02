@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { createHash } from "node:crypto";
@@ -12,6 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as waitForImmediate } from "node:timers/promises";
 import { promisify } from "node:util";
 
 import {
@@ -25,6 +27,7 @@ import {
 } from "vitest";
 
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
+import { failNextOutputTreeSetup } from "../../support/outputTreeSetupFailure.js";
 import { exportWebScripts } from "../../../src/application/WebScriptExportService.js";
 import {
   AnalysisCancelledError,
@@ -35,7 +38,6 @@ import { publishWebScripts } from "../../../src/application/PublishWebScripts.js
 import { DestinationCaseCollisionFailure } from "../../../src/resources/ArtifactPaths.js";
 import { ArtifactReaderFailure } from "../../../src/resources/ArtifactReader.js";
 import { SafeOutputTree } from "../../../src/resources/SafeOutputTree.js";
-import { SafeOutputTreeCreationFailure } from "../../../src/resources/SafeOutputTreeCreationFailure.js";
 import { selectScriptCapture } from "../../../src/domain/webScriptCaptureAdapters.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
@@ -51,6 +53,7 @@ import {
   scriptScenarioFixture,
 } from "../../fixtures/webScriptCapture.js";
 import { injectPublishedDirectoryCloseFailure } from "../../support/publishedDirectoryCloseFailure.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
@@ -361,34 +364,17 @@ describe("captured script output owner retry", () => {
   it("retains a setup-failed output tree in the caller resource scope", async () => {
     const { input, resources } = await setup();
     const capture = selectScriptCapture(scriptScenarioFixture());
-    const createTree = SafeOutputTree.create.bind(SafeOutputTree);
-    let cleanupAttempts = 0;
-    const create = vi
-      .spyOn(SafeOutputTree, "create")
-      .mockImplementationOnce(async (outputRoot, platform) => {
-        const tree = await createTree(outputRoot, platform);
-        const rollbackTree = tree.rollback.bind(tree);
-        vi.spyOn(tree, "rollback").mockImplementation(async () => {
-          cleanupAttempts += 1;
-          if (cleanupAttempts === 1)
-            throw new Error("injected first cleanup failure");
-          return rollbackTree();
-        });
-        throw new SafeOutputTreeCreationFailure(
-          new Error("injected post-acquisition setup failure"),
-          tree,
-        );
-      });
+    const failure = failNextOutputTreeSetup();
     try {
       await expect(
         publishWebScripts(input, capture, "a".repeat(64), { resources }),
       ).rejects.toMatchObject({ cleanupIncomplete: true });
       await expect(access(input.output_directory)).resolves.toBeUndefined();
     } finally {
-      create.mockRestore();
+      failure.restore();
     }
     await resources.close();
-    expect(cleanupAttempts).toBe(2);
+    expect(failure.cleanupAttempts()).toBe(2);
     await expect(access(input.output_directory)).rejects.toMatchObject({
       code: "ENOENT",
     });
@@ -481,40 +467,6 @@ describe("captured script publication failures and cleanup", () => {
     ).rejects.toBeDefined();
     expect(await readdir(root)).toEqual(["capture.json"]);
   });
-
-  it("keeps the exact caller reason when cancellation interrupts the first output write", async () => {
-    const { input, resources } = await setup(
-      scriptScenarioFixture([
-        scriptSource("https://fixture.test/first.js", "export const a = 1;"),
-        scriptSource("https://fixture.test/second.js", "export const b = 2;"),
-      ]),
-    );
-    const controller = new AbortController();
-    const reason = { request: "stop export" };
-    const create = SafeOutputTree.create.bind(SafeOutputTree);
-    const createSpy = vi
-      .spyOn(SafeOutputTree, "create")
-      .mockImplementationOnce(async (...args) => {
-        const tree = await create(...args);
-        const write = tree.write.bind(tree);
-        vi.spyOn(tree, "write").mockImplementationOnce(async (...writeArgs) => {
-          controller.abort(reason);
-          return write(...writeArgs);
-        });
-        return tree;
-      });
-    try {
-      const result = await exportWebScripts(input, resources, {
-        signal: controller.signal,
-      });
-      if (result.ok) throw new Error("Expected cancellation");
-      expect(result.error._tag).toBe("AnalysisCancelledError");
-      expect(result.error.cause).toBe(reason);
-      expect(resources.hasPending).toBe(false);
-    } finally {
-      createSpy.mockRestore();
-    }
-  });
 });
 
 describe("independent script publication failure", () => {
@@ -588,80 +540,62 @@ describe("independent script publication failure", () => {
 });
 
 describe("captured script cancellation finalization", () => {
-  it("keeps the caller reason when rollback also fails after an interrupted write", async () => {
-    const { input, resources } = await setup(
-      scriptScenarioFixture([
-        scriptSource("https://fixture.test/first.js", "export const a = 1;"),
-      ]),
-    );
-    const controller = new AbortController();
-    const reason = { request: "stop export" };
-    const create = SafeOutputTree.create.bind(SafeOutputTree);
-    const createSpy = vi
-      .spyOn(SafeOutputTree, "create")
-      .mockImplementationOnce(async (...args) => {
-        const tree = await create(...args);
-        const write = tree.write.bind(tree);
-        vi.spyOn(tree, "write").mockImplementationOnce(async (...args) => {
-          controller.abort(reason);
-          return write(...args);
+  it.each([
+    ["an ordinary reason", { request: "stop export" }, false],
+    ["a failed rollback", { request: "stop export" }, true],
+    [
+      "another operation's cancellation",
+      new AnalysisCancelledError("upstream_workflow", {
+        cause: { request: "stop upstream" },
+      }),
+      false,
+    ],
+  ])(
+    "keeps the caller reason when a write is interrupted with %s",
+    async (_name, reason, rollbackFails) => {
+      const { input, resources } = await setup(
+        scriptScenarioFixture([
+          scriptSource("https://fixture.test/first.js", "export const a = 1;"),
+          scriptSource("https://fixture.test/second.js", "export const b = 2;"),
+        ]),
+      );
+      const controller = new AbortController();
+      const create = SafeOutputTree.create.bind(SafeOutputTree);
+      const createSpy = vi
+        .spyOn(SafeOutputTree, "create")
+        .mockImplementationOnce(async (...args) => {
+          const tree = await create(...args);
+          const write = tree.write.bind(tree);
+          vi.spyOn(tree, "write").mockImplementationOnce(
+            async (...writeArgs) => {
+              controller.abort(reason);
+              return write(...writeArgs);
+            },
+          );
+          if (rollbackFails)
+            vi.spyOn(tree, "rollback").mockRejectedValueOnce(
+              new Error("injected rollback failure"),
+            );
+          return tree;
         });
-        vi.spyOn(tree, "rollback").mockRejectedValueOnce(
-          new Error("injected rollback failure"),
-        );
-        return tree;
-      });
-    try {
-      const result = await exportWebScripts(input, resources, {
-        signal: controller.signal,
-      });
-      if (result.ok) throw new Error("Expected cancellation");
-      expect(result.error._tag).toBe("AnalysisCancelledError");
-      expect(result.error.cause).toBe(reason);
-      expect(result.error.cleanupIncomplete).toBe(true);
-    } finally {
-      createSpy.mockRestore();
-      await resources.close();
-    }
-  });
-
-  it("wraps a caller-owned cancellation reason under the export operation", async () => {
-    const { input, resources } = await setup(
-      scriptScenarioFixture([
-        scriptSource("https://fixture.test/first.js", "export const a = 1;"),
-      ]),
-    );
-    const controller = new AbortController();
-    const reason = new AnalysisCancelledError("upstream_workflow", {
-      cause: { request: "stop upstream" },
-    });
-    const create = SafeOutputTree.create.bind(SafeOutputTree);
-    const createSpy = vi
-      .spyOn(SafeOutputTree, "create")
-      .mockImplementationOnce(async (...args) => {
-        const tree = await create(...args);
-        const write = tree.write.bind(tree);
-        vi.spyOn(tree, "write").mockImplementationOnce(async (...writeArgs) => {
-          controller.abort(reason);
-          return write(...writeArgs);
+      try {
+        const result = await exportWebScripts(input, resources, {
+          signal: controller.signal,
         });
-        return tree;
-      });
-    try {
-      const result = await exportWebScripts(input, resources, {
-        signal: controller.signal,
-      });
-      if (result.ok) throw new Error("Expected cancellation");
-      expect(result.error).not.toBe(reason);
-      if (!(result.error instanceof AnalysisCancelledError))
-        throw new Error("Expected AnalysisCancelledError");
-      expect(result.error.operation).toBe("export_web_scripts");
-      expect(result.error.cause).toBe(reason);
-    } finally {
-      createSpy.mockRestore();
-      await resources.close();
-    }
-  });
+        if (result.ok) throw new Error("Expected cancellation");
+        expect(result.error).toMatchObject({
+          _tag: "AnalysisCancelledError",
+          operation: "export_web_scripts",
+          cleanupIncomplete: rollbackFails,
+        });
+        expect(result.error.cause).toBe(reason);
+        expect(resources.hasPending).toBe(rollbackFails);
+      } finally {
+        createSpy.mockRestore();
+        await resources.close();
+      }
+    },
+  );
 });
 
 describe("captured script final commit cancellation", () => {
@@ -1085,6 +1019,159 @@ describe("capture read failure provenance", () => {
 });
 
 describe("capture read and close failure", () => {
+  it.each(["saved capture", "retained capture"] as const)(
+    "cancels an export of a %s waiting for earlier cleanup",
+    async (source) => {
+      const { root, input, resources } = await setup();
+      const capture = scriptCaptureEvidenceFixture();
+      const nextCapturePath = join(root, "next-capture.json");
+      const cancelledDirectory = join(root, "cancelled-export");
+      const peerDirectory = join(root, "peer-export");
+      await writeFile(nextCapturePath, JSON.stringify(capture));
+      const nextInput = (outputDirectory: string) => ({
+        ...(source === "saved capture"
+          ? { capture_path: nextCapturePath }
+          : {
+              capture: {
+                kind: "retained-evidence",
+                evidence_id: capture.evidence_id,
+              },
+            }),
+        output_directory: outputDirectory,
+      });
+      const evidence = {
+        lookup: (id: string) =>
+          id === capture.evidence_id ? capture : undefined,
+      };
+      const retry = phaseGate();
+      const reason = new Error("cancel queued script export");
+      const closeFailure = new Error("earlier capture close failure");
+      const retryFailure = new Error("earlier capture close still blocked");
+      const controller = new AbortController();
+      const admission = vi.spyOn(resources, "run");
+      const stage = vi.spyOn(SafeOutputTree, "create");
+      let earlierHandle: Awaited<ReturnType<typeof actualFs.open>> | undefined;
+      let closeCalls = 0;
+      const pending: Promise<unknown>[] = [];
+      openMock.mockImplementation(async (...args) => {
+        const handle = await actualFs.open(...args);
+        if (String(args[0]) !== input.capture_path) return handle;
+        earlierHandle = handle;
+        const close = handle.close.bind(handle);
+        vi.spyOn(handle, "close").mockImplementation(async () => {
+          closeCalls += 1;
+          if (closeCalls <= 2) throw closeFailure;
+          if (closeCalls === 3) {
+            await retry.hold();
+            throw retryFailure;
+          }
+          await close();
+        });
+        return handle;
+      });
+      try {
+        const first = await exportWebScripts(input, resources);
+        if (first.ok)
+          throw new Error("Expected an earlier retained capture handle");
+        expect(first.error.cleanupIncomplete).toBe(true);
+        expect(resources.cleanupResources).toEqual([input.capture_path]);
+        expect(earlierHandle?.fd).toBeGreaterThanOrEqual(0);
+        expect(closeCalls).toBe(2);
+
+        const live = exportWebScripts(
+          nextInput(peerDirectory),
+          resources,
+          {},
+          evidence,
+        );
+        pending.push(live);
+        await retry.reached(live, "earlier capture close retry");
+        const cancelled = exportWebScripts(
+          nextInput(cancelledDirectory),
+          resources,
+          { signal: controller.signal },
+          evidence,
+        );
+        pending.push(cancelled);
+        expect(admission).toHaveBeenCalledTimes(3);
+        controller.abort(reason);
+        const outcome = await Promise.race([
+          cancelled,
+          waitForImmediate("still waiting for earlier capture cleanup"),
+        ]);
+        expect(outcome).toMatchObject({
+          ok: false,
+          error: {
+            _tag: "AnalysisCancelledError",
+            operation: "export_web_scripts",
+            cleanupIncomplete: false,
+          },
+        });
+        if (typeof outcome === "string" || outcome.ok)
+          throw new Error(
+            "Expected cancellation before the earlier close settles",
+          );
+        expect(outcome.error.cause).toBe(reason);
+        expect(
+          openMock.mock.calls.some(
+            ([path]) => String(path) === nextCapturePath,
+          ),
+        ).toBe(false);
+        expect(stage).not.toHaveBeenCalled();
+        expect(resources.cleanupResources).toEqual([input.capture_path]);
+
+        retry.release();
+        const liveFailure = await live;
+        if (liveFailure.ok)
+          throw new Error("Expected the live peer to report failed cleanup");
+        expect(projectAnalysisError(liveFailure.error)).toMatchObject({
+          code: "cleanup_incomplete",
+          details: {
+            resources: [input.capture_path],
+            diagnostics: {
+              cleanup_error: {
+                details: { diagnostics: { reason: retryFailure.message } },
+              },
+            },
+          },
+        });
+        expect(resources.cleanupResources).toEqual([input.capture_path]);
+        expect(earlierHandle?.fd).toBeGreaterThanOrEqual(0);
+        expect(stage).not.toHaveBeenCalled();
+
+        const recovered = await exportWebScripts(
+          nextInput(peerDirectory),
+          resources,
+          {},
+          evidence,
+        );
+        if (!recovered.ok) throw recovered.error;
+        const exported = webScriptExportResultSchema.parse(
+          recovered.value.normalized_result,
+        );
+        expect(exported.output_directory).toBe(peerDirectory);
+        expect(
+          exported.scripts.some(({ content }) => content.state === "exported"),
+        ).toBe(true);
+        expect(stage).toHaveBeenCalledTimes(1);
+        expect(closeCalls).toBe(4);
+        expect(earlierHandle?.fd).toBe(-1);
+        expect(first.error.cleanupIncomplete).toBe(false);
+        expect(liveFailure.error.cleanupIncomplete).toBe(false);
+        expect(resources.hasPending).toBe(false);
+        await expect(access(cancelledDirectory)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+      } finally {
+        controller.abort();
+        retry.release();
+        await Promise.allSettled(pending);
+        stage.mockRestore();
+        admission.mockRestore();
+      }
+    },
+  );
+
   it("retains a handle after capture read and close both fail", async () => {
     const { input, resources } = await setup();
     const readFailure = Object.assign(
@@ -1255,26 +1342,20 @@ describe("capture handle ownership", () => {
 
   it("makes scope close wait for an admitted capture read", async () => {
     const { input, resources } = await setup();
-    let notifyOpen!: () => void;
-    let releaseOpen!: () => void;
-    const opened = new Promise<void>((resolve) => {
-      notifyOpen = resolve;
-    });
-    const openGate = new Promise<void>((resolve) => {
-      releaseOpen = resolve;
-    });
+    const opened = createDeferred<void>();
+    const openGate = createDeferred<void>();
     openMock.mockImplementation(async (...args) => {
       const handle = await actualFs.open(...args);
       if (String(args[0]) === input.capture_path) {
-        notifyOpen();
-        await openGate;
+        opened.resolve();
+        await openGate.promise;
       }
       return handle;
     });
 
     const exporting = exportWebScripts(input, resources);
     try {
-      await opened;
+      await opened.promise;
       let closeFinished = false;
       const closing = resources.close().then(() => {
         closeFinished = true;
@@ -1282,7 +1363,7 @@ describe("capture handle ownership", () => {
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(closeFinished).toBe(false);
 
-      releaseOpen();
+      openGate.resolve();
       await closing;
       const result = await exporting;
       if (result.ok)
@@ -1292,7 +1373,7 @@ describe("capture handle ownership", () => {
         code: "ENOENT",
       });
     } finally {
-      releaseOpen();
+      openGate.resolve();
       await resources.close().catch(() => undefined);
     }
   });

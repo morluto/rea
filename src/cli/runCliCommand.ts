@@ -17,8 +17,10 @@ import {
   readCliOutputArguments,
   renderCliOutputArgumentError,
   structuredOutputRequested,
+  validateReportOutput,
 } from "./cliOutput.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
+import { startCommandTiming } from "./commandTiming.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import {
   cliArgumentFailure,
@@ -28,7 +30,11 @@ import {
 } from "./argumentErrors.js";
 import { parseCliArgv } from "./argvParser.js";
 import { commandCancellationStatus } from "./commandCancellation.js";
-import { cliCommand, cliCommands } from "./commandRegistry.js";
+import {
+  cliCommand,
+  cliCommands,
+  reportFormatsFor,
+} from "./commandRegistry.js";
 import {
   withCliEvidencePublication,
   type CliPublicationInvocation,
@@ -124,7 +130,7 @@ export const runCliCommand = async (
   if (output === undefined)
     throw new Error("Admitted CLI output has no output owner");
   output.begin(controls);
-  const started = performance.now();
+  const timing = startCommandTiming(global.timings);
   const stdoutIsTerminal = output.isTerminal;
   const structuredOutput = structuredOutputRequested(controls);
   const human = stdoutIsTerminal && !structuredOutput;
@@ -147,7 +153,7 @@ export const runCliCommand = async (
       renderCliCommandFailure(redactCliCommandFailure(failure, sensitive), {
         cli: cli.name,
         entry,
-        duration: `${Math.round(performance.now() - started)}ms`,
+        duration: timing.duration(),
         stdoutIsTerminal,
         controls,
         cta,
@@ -156,9 +162,26 @@ export const runCliCommand = async (
     exit(options, status);
   };
   try {
-    const parsed = parseCliArgv(global.command.slice(1), entry.definition);
+    const parsed = parseCliArgv(
+      global.command.slice(1),
+      entry.definition,
+      global.commandIndices.at(-1) === global.arguments.length - 1
+        ? "command"
+        : "global",
+    );
     if (!parsed.ok) {
       report(cliArgumentFailure(cli.name, entry.name, parsed.error));
+      return;
+    }
+    const recordStream = entry.definition.outputPolicy === "jsonl-stream";
+    const validation = validateReportOutput(
+      controls,
+      reportFormatsFor(entry.definition, parsed.value.options),
+      recordStream,
+    );
+    if (!validation.ok) {
+      writer(options)(renderCliOutputArgumentError(validation));
+      exit(options, 1);
       return;
     }
     await withCliEvidencePublication(
@@ -170,11 +193,20 @@ export const runCliCommand = async (
             cliName: cli.name,
             recordedCommands: RECORDED_CLI_COMMAND_REGISTRATIONS,
           };
+          let terminalText: string | undefined;
           const rawValue = await runWithAnalysisRefusalSpelling(
             cliRefusalSpelling(projection, entry.name),
             () =>
               entry.definition.run({
                 ...parsed.value,
+                ...(recordStream ? { records: output.beginRecords() } : {}),
+                ...(human && !controls.tokenWindow
+                  ? {
+                      presentInTerminal: (text: string) => {
+                        terminalText = text;
+                      },
+                    }
+                  : {}),
                 structuredOutput,
                 stdoutIsTerminal,
               }),
@@ -187,16 +219,23 @@ export const runCliCommand = async (
           if (!output.handled)
             await output.write(delivered, {
               command: entry.name,
-              duration: `${Math.round(performance.now() - started)}ms`,
+              duration: timing.duration(),
               renderOutput:
-                !human || entry.definition.outputPolicy !== "agent-only",
+                !human ||
+                (terminalText === undefined &&
+                  entry.definition.outputPolicy !== "agent-only"),
+              terminalText,
               collectCliControls: cliResultControls,
               cta,
             });
         }),
       publicationInvocation(global, environment, controls),
     );
-    if (output.error !== undefined) exit(options, commandSignalStatus ?? 1);
+    if (
+      output.error !== undefined ||
+      (output.failed && commandSignalStatus !== undefined)
+    )
+      exit(options, commandSignalStatus ?? 1);
   } catch (cause: unknown) {
     if (output.handled) throw cause;
     report(
@@ -208,9 +247,6 @@ export const runCliCommand = async (
     );
   } finally {
     if (providedOutput === undefined) await output.finish();
-    if (global.timings)
-      process.stderr.write(
-        `${JSON.stringify({ rea_timings: { version: 1, command_ms: Math.round(performance.now() - started) } })}\n`,
-      );
+    timing.finish();
   }
 };

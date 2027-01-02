@@ -11,8 +11,17 @@ MCP accepts `{ "path": "/absolute/path/to/application.exe" }`. CLI paths may be
 relative to the current directory; MCP paths must be absolute.
 
 The image end is the maximum of `SizeOfHeaders` and each contributing section's
-declared `PointerToRawData + SizeOfRawData`, so bytes a section declares are
-never reported as overlay. Each section also records the loader's mapping
+declared `PointerToRawData + SizeOfRawData`. Check `sections[].extends_image`
+before excluding a declared range from the overlay.
+
+For example, take a 1,024-byte PE with 512 bytes of headers and one section
+declaring 512 raw bytes at offset 512. With characteristics `0x80`
+(uninitialized data only), `image_end` stays at 512 and the last 512 bytes
+form an overlay. Adding the initialized-data bit (`0xc0` combined) moves
+`image_end` to 1,024 and makes `present` false even if the section name and
+raw bytes stay the same.
+
+Each section also records the loader's mapping
 offset: `PointerToRawData` rounded down to a multiple of 512 bytes unless the
 image declares matching nonzero `SectionAlignment` and `FileAlignment` below
 512 bytes, which retain their raw offsets. Rounding does not shorten the image
@@ -28,6 +37,22 @@ toward the image end. `header_anomalies` carries the declared header values
 the shared PE reader accepted but the loader ignores or caps, such as a
 `SizeOfHeaders` that ends before the section table, so the reported
 `size_of_headers` keeps its warning.
+
+When `section_coverage.status` is `partial`, use `image_end` directly.
+Computing it from the returned `sections` alone can produce a false
+overlay. For example, consider a 5,120-byte file with 4,608 bytes of
+headers and 97 sections. The first 96 declare zero raw bytes.
+Compare two results from `rea inspect-pe-overlay app.exe --json`
+when only the last section's raw size changes.
+
+| Raw bytes in section 97 at offset 4,608 | `image_end` | `present` | Overlay size |
+| --------------------------------------- | ----------- | --------- | ------------ |
+| 0                                       | 4608        | `true`    | 512 bytes    |
+| 512 bytes of code                       | 5120        | `false`   | 0 bytes      |
+
+Both reports have `section_coverage.declared: 97` and
+`section_coverage.reported: 96`. The section that changes the result
+is outside the returned list.
 
 The overlay is the half-open span from the image end to the file size.
 `security_directory` records the declared `IMAGE_DIRECTORY_ENTRY_SECURITY`

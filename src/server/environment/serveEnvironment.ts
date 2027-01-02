@@ -3,34 +3,22 @@ import type { HttpHostname } from "../../domain/httpHostname.js";
 import { STATE_INTAKE_LIMIT_BYTES } from "../../application/environment/environmentStateDocument.js";
 import {
   DEFAULT_MAX_REQUEST_BODY_SIZE,
-  fromJsonSchema,
   readRequestBody,
-  type CallToolResult,
-  type Transport,
 } from "@modelcontextprotocol/server";
 import type { Logger } from "pino";
 
-import type { ReplayArguments } from "../../application/environment/environmentReplay.js";
 import type { EnvironmentSource } from "../../application/environment/environmentSource.js";
 import {
   servedCatalog,
   type EnvironmentState,
 } from "../../application/environment/environmentState.js";
-import {
-  environmentToolAnswer,
-  type EnvironmentToolAnswer,
-} from "../../application/environment/environmentToolAnswer.js";
+import { environmentToolAnswer } from "../../application/environment/environmentToolAnswer.js";
 import { EnvironmentStateStore } from "../../application/environment/environmentStateStore.js";
 import { ArtifactResourceScope } from "../../resources/index.js";
-import { transformAdvertisedInputJsonSchema } from "../../contracts/toolSchemaMetadata.js";
 import {
-  advertisedEnvironmentTool,
   environmentCard,
-  REPLAY_CATALOG_INSTRUCTIONS,
   type EnvironmentCard,
-  type EnvironmentToolDefinition,
 } from "../../application/environment/environmentTools.js";
-import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { AnalysisCleanupRelease } from "../../domain/analysisCleanupRelease.js";
 import { safeParseJson } from "../../domain/safeJson.js";
 import {
@@ -40,18 +28,12 @@ import {
 } from "../../domain/analysisErrorCore.js";
 import type { StreamableHttpListenError } from "../http/streamableHttpListenError.js";
 import { ok, type Result } from "../../domain/result.js";
-import { PRODUCT_IDENTITY } from "../../identity.js";
 import {
   jsonRpcErrorResponse,
   serveStreamableHttp,
   type StreamableHttpRoute,
   type StreamableHttpServer,
 } from "../http/serveStreamableHttp.js";
-import {
-  TARGET_CONTENT_RESULT_META,
-  UNTRUSTED_CONTENT_INSTRUCTIONS,
-} from "../toolResultEncoding.js";
-import { RequestTrackingMcpServer } from "../RequestTrackingMcpServer.js";
 import {
   stateDataPlane,
   type RpcMethods,
@@ -64,7 +46,7 @@ import {
   type RpcError,
   type StateFetcher,
 } from "./stateIntake.js";
-import { TargetContentTransport } from "./targetContentTransport.js";
+import { createEnvironmentMcpServer } from "./environmentMcpServer.js";
 import {
   bufferedJsonParts,
   jsonParts,
@@ -78,12 +60,6 @@ const METHOD_NOT_FOUND = -32601;
 const INVALID_REQUEST = -32600;
 const PARSE_ERROR = -32700;
 const PAYLOAD_TOO_LARGE = -32000;
-
-class EnvironmentMcpServer extends RequestTrackingMcpServer {
-  override connect(transport: Transport): Promise<void> {
-    return super.connect(new TargetContentTransport(transport));
-  }
-}
 
 const MAX_RPC_BATCH_MESSAGES = 100;
 
@@ -99,52 +75,6 @@ const isRpcMessage = (
     message.id === null) &&
   (!("params" in message) ||
     (typeof message.params === "object" && message.params !== null));
-
-export const createEnvironmentMcpServer = (
-  name: string,
-  tools: readonly EnvironmentToolDefinition[],
-  answer: EnvironmentToolAnswer,
-): RequestTrackingMcpServer => {
-  const server = new EnvironmentMcpServer(
-    { name, version: PRODUCT_IDENTITY.packageVersion },
-    {
-      instructions: `${UNTRUSTED_CONTENT_INSTRUCTIONS} ${REPLAY_CATALOG_INSTRUCTIONS}`,
-    },
-  );
-  for (const definition of tools) {
-    const advertised = advertisedEnvironmentTool(definition);
-    server.registerTool(
-      definition.name,
-      {
-        description: advertised.description,
-        inputSchema: transformAdvertisedInputJsonSchema(
-          fromJsonSchema<ReplayArguments>(definition.inputSchema),
-          () => advertised.inputSchema,
-        ),
-        annotations: definition.annotations,
-      },
-      (args): CallToolResult => {
-        const replayed = answer(definition.tool, args);
-        if (!replayed.ok)
-          return {
-            isError: true,
-            content: [
-              {
-                type: "text",
-                text: JSON.stringify(projectAnalysisError(replayed.error)),
-              },
-            ],
-          };
-        return {
-          content: [{ type: "text", text: JSON.stringify(replayed.value) }],
-          structuredContent: replayed.value,
-          _meta: TARGET_CONTENT_RESULT_META,
-        };
-      },
-    );
-  }
-  return server;
-};
 
 type RpcReply = {
   readonly jsonrpc: "2.0";
