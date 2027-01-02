@@ -2314,3 +2314,103 @@ it.each(["program", "section"] as const)(
     ).rejects.toMatchObject(failure);
   },
 );
+
+const GAS_UNSORTED_PROPERTIES = Buffer.from(
+  "020001c0040000000100000000000000010001c0040000000b00000000000000",
+  "hex",
+);
+
+const propertyRecord = (type: number, ...words: number[]): Buffer => {
+  const record = Buffer.alloc(Math.ceil((8 + words.length * 4) / 8) * 8);
+  record.writeUInt32LE(type, 0);
+  record.writeUInt32LE(words.length * 4, 4);
+  words.forEach((word, index) => record.writeUInt32LE(word, 8 + index * 4));
+  return record;
+};
+
+const relocatablePropertyWords = (descriptor: Buffer) => {
+  const note = elfNote("GNU", 5, descriptor, true, 8);
+  const steps = readGnuPropertyWordsSteps(
+    note.length,
+    true,
+    [{ offset: 0, size: note.length, alignment: 8 }],
+    1,
+    8,
+    undefined,
+    true,
+  );
+  let next = steps.next();
+  while (!next.done)
+    next = steps.next(
+      note.subarray(next.value.offset, next.value.offset + next.value.length),
+    );
+  return next.value;
+};
+
+it("reads unsorted GNU properties that GNU as wrote into a relocatable object", () => {
+  expect(relocatablePropertyWords(GAS_UNSORTED_PROPERTIES).size).toBe(0);
+});
+
+it.each([0xc0000000, 0xc0000002])(
+  "finds feature word %i after a higher type in a relocatable note",
+  (type) => {
+    const descriptor = Buffer.concat([
+      GAS_UNSORTED_PROPERTIES,
+      propertyRecord(type, 3),
+    ]);
+    expect(relocatablePropertyWords(descriptor).get(type)).toEqual({
+      value: 3,
+      offset: 16 + GAS_UNSORTED_PROPERTIES.length + 8,
+      conflict: false,
+    });
+  },
+);
+
+it.each([
+  { words: [1, 3], conflict: true },
+  { words: [1, 3, 1], conflict: true },
+  { words: [3, 3], conflict: false },
+])(
+  "marks repeated relocatable feature words $words (conflict: $conflict)",
+  ({ words, conflict }) => {
+    const descriptor = Buffer.concat(
+      words.map((word) => propertyRecord(0xc0000002, word)),
+    );
+    expect(relocatablePropertyWords(descriptor).get(0xc0000002)).toMatchObject({
+      value: words[0],
+      conflict,
+    });
+  },
+);
+
+it.each([
+  {
+    damage: "a second record cut inside its header",
+    descriptor: GAS_UNSORTED_PROPERTIES.subarray(0, 19),
+    kind: "truncated",
+  },
+  {
+    damage: "a second record cut before its padding",
+    descriptor: GAS_UNSORTED_PROPERTIES.subarray(0, 28),
+    kind: "truncated",
+  },
+  {
+    damage: "records packed without alignment padding",
+    descriptor: Buffer.concat([
+      propertyRecord(0xc0000002, 3).subarray(0, 12),
+      propertyRecord(0xc0000002, 3).subarray(0, 12),
+    ]),
+    kind: "malformed",
+  },
+  {
+    damage: "a feature word that is not four bytes",
+    descriptor: propertyRecord(0xc0000002, 3, 0),
+    kind: "malformed",
+  },
+])("refuses $damage in a relocatable note", ({ descriptor, kind }) => {
+  expect(() => relocatablePropertyWords(descriptor)).toThrow(
+    expect.objectContaining({
+      failure: expect.objectContaining({ format: "elf", kind }),
+    }),
+  );
+});

@@ -64,8 +64,12 @@ stays `enabled`. The header rows remain. A GNU property note over its budget, or
 that may hold one, leaves the CET and BTI/PAC rows `unknown` and keeps the header
 rows.
 
-REA rejects duplicate or descending property types within one GNU property
-note as malformed. Separate notes can describe the same feature. For
+Except in relocatable objects (`ET_REL`), REA rejects duplicate or descending
+property types within one GNU property note as malformed. An assembler can
+write a relocatable object's properties in any order, so REA reads them in any
+order. If one of its notes repeats a CET or BTI/PAC feature word with different
+values, the matching row is `unknown`; equal repeats keep their value.
+Separate notes can describe the same feature. For
 example, when two x86 CET notes report feature words `0x1` and `0x2`,
 `inspect-binary-hardening --json` keeps the report. The `cet_ibt_shstk` row
 has `state` set to `unknown`. Its `basis` explains that the notes disagree. Two notes that
