@@ -1900,23 +1900,12 @@ const mimoCodeRemoteTransportRefusal = (
     const entry = effectiveClientServer(source, PRODUCT_IDENTITY.mcpServerKey);
     return isRecord(entry) ? [{ path, entry }] : [];
   });
-  const target = layers.findLast(({ path }) => path === writePath)?.entry;
-  if (
-    target !== undefined &&
-    Object.hasOwn(target, "command") &&
-    !Object.hasOwn(target, "url") &&
-    (target.type === undefined || target.type === "local")
-  )
-    return undefined;
-  const urlLayer = layers.findLast(({ entry }) => Object.hasOwn(entry, "url"));
   const typeLayer = layers.findLast(({ entry }) =>
     Object.hasOwn(entry, "type"),
   );
+  if (typeLayer?.entry.type === "local") return undefined;
   const declaring =
-    urlLayer ??
-    (typeLayer !== undefined && typeLayer.entry.type !== "local"
-      ? typeLayer
-      : undefined);
+    typeLayer ?? layers.findLast(({ entry }) => Object.hasOwn(entry, "url"));
   if (declaring === undefined) return undefined;
   return `MiMo Code user configuration in ${declaring.path} defines the "${PRODUCT_IDENTITY.mcpServerKey}" registration with a non-local transport, so writing ${writePath} would replace that registration instead of repairing REA's local entry. Rename or remove the "${PRODUCT_IDENTITY.mcpServerKey}" registration in ${declaring.path}, then rerun.`;
 };

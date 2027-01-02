@@ -4937,3 +4937,100 @@ it("refuses an earlier global remote row below a fragment target", async () => {
   expect(await readFile(earlier, "utf8")).toBe(earlierText);
   expect(await readFile(target, "utf8")).toBe(targetText);
 });
+
+it("repairs a local registration above a hidden earlier URL", async () => {
+  const writeFixture = async (home: string) => {
+    const root = join(home, ".config", "mimocode");
+    await mkdir(root, { recursive: true });
+    const remoteText = JSON.stringify({
+      mcp: {
+        rea: {
+          type: "remote",
+          url: "https://example.invalid/mcp",
+          enabled: true,
+        },
+      },
+    });
+    await writeFile(join(root, "config.json"), remoteText);
+    const localText = JSON.stringify({
+      mcp: { rea: { type: "local", command, enabled: true } },
+    });
+    await writeFile(join(root, "mimocode.json"), localText);
+    const target = join(root, "mimocode.jsonc");
+    await writeFile(target, "{}");
+    const project = join(home, "project");
+    await mkdir(project, { recursive: true });
+    await writeFile(join(project, ".git"), "gitdir: elsewhere\n");
+    return {
+      project,
+      remote: join(root, "config.json"),
+      remoteText,
+      local: join(root, "mimocode.json"),
+      localText,
+      target,
+    };
+  };
+
+  const home = await createTestTempDirectory("rea-mimo-hidden-url-");
+  const fixture = await writeFixture(home);
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(fixture.project);
+  try {
+    const row = await mimoRow(home);
+    if (row === undefined) throw new Error("MiMo Code row is missing");
+    expect(row.configPath).toBe(fixture.target);
+    const inspection = await inspectClientConfiguration(row, {}, command);
+    expect(inspection.status).not.toBe("invalid");
+    const configured = await configureClientConfiguration(row, {}, command);
+    expect(["configured", "unchanged"]).toContain(configured.status);
+  } finally {
+    cwd.mockRestore();
+  }
+  expect(await readFile(fixture.remote, "utf8")).toBe(fixture.remoteText);
+  expect(await readFile(fixture.local, "utf8")).toBe(fixture.localText);
+
+  const addHome = await createTestTempDirectory("rea-mimo-hidden-url-add-");
+  const add = await writeFixture(addHome);
+  const selected = await resolveMcpRegistrationClients(
+    {
+      agents: ["mimo-code"],
+      global: true,
+      cwd: add.project,
+      home: addHome,
+      platform,
+      environment: {},
+    },
+    new ArtifactResourceScope(),
+  );
+  if (!selected.ok) throw selected.error;
+  const client = selected.value[0];
+  if (client === undefined) throw new Error("MiMo Code client is missing");
+  expect(client.configPath).toBe(add.target);
+  const addCwd = vi.spyOn(process, "cwd").mockReturnValue(add.project);
+  const resources = new ArtifactResourceScope();
+  let registered;
+  let prepared;
+  try {
+    prepared = await prepareRegistration(
+      client.configPath,
+      client,
+      { command: command[0] ?? "", args: command.slice(1) },
+      platform,
+      {},
+    );
+    registered = await registerMcpClient(
+      client,
+      { command: command[0] ?? "", args: command.slice(1) },
+      undefined,
+      resources,
+      platform,
+      {},
+    );
+  } finally {
+    addCwd.mockRestore();
+    await resources.close();
+  }
+  expect(prepared.ok).toBe(true);
+  expect(registered.ok).toBe(true);
+  expect(await readFile(add.remote, "utf8")).toBe(add.remoteText);
+  expect(await readFile(add.local, "utf8")).toBe(add.localText);
+});
