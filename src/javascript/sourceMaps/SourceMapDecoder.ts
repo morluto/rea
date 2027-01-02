@@ -79,7 +79,14 @@ export class SourceMapDecoder implements WebSourceMapPort {
     input: Parameters<WebSourceMapPort["trace"]>[0],
     options?: ExecutionOptions,
   ): Promise<Result<WebSourceMapReport, AnalysisError>> {
-    const cleanupFailure = await this.#retryCleanup();
+    const retry = this.#retryCleanup();
+    const retried = await waitForAbortable(retry, options?.signal);
+    let cleanupFailure: AnalysisError | undefined;
+    if (retried instanceof AbortedWait) {
+      cleanupFailure = await Promise.race([retry, Promise.resolve(undefined)]);
+      if (cleanupFailure === undefined)
+        return err(cancelledBy(OPERATION, retried));
+    } else cleanupFailure = retried;
     if (cleanupFailure !== undefined)
       return err(
         options?.signal?.aborted
