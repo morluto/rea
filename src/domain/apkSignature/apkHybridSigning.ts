@@ -36,6 +36,11 @@ const layoutNotes = ({ present, signers }: HybridScheme): string[] => {
     notes.push(
       `${String(postQuantum)} of the two v3.2 signers declare an ML-DSA signature; Android requires one classical signer and one ML-DSA signer.`,
     );
+  for (const [index, { signatures }] of signers.entries())
+    if (signatures.every(({ algorithm }) => algorithm === "unknown"))
+      notes.push(
+        `v3.2 signer ${String(index)} declares no signature with a known algorithm, so it cannot be identified as the classical or the ML-DSA signer.`,
+      );
   return notes;
 };
 

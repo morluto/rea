@@ -179,7 +179,7 @@ share the application workflow, projection, retention and publication owners.
   `null` when no signer declares a requirement or one cannot be decoded, and
   `true` otherwise. A limitation explains each `false`, and also names a v3.2
   block that does not hold two signers, one of them ML-DSA, with the same SDK
-  range. See the [v3.2 format](https://source.android.com/docs/security/features/apksigning/v3-2).
+  range, or that has a signer without a known signature algorithm. See the [v3.2 format](https://source.android.com/docs/security/features/apksigning/v3-2).
   That page gives no number for ML-DSA; REA recognises `0x0501`, which
   `apksigner` from Build Tools 37.0.0 writes. Evidence recorded before v3.2
   was read omits these fields, which means unknown.

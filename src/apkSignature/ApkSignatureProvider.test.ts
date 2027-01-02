@@ -139,6 +139,7 @@ const v3Value = (attributes: readonly (readonly number[])[]): Uint8Array =>
 const hybridSigner = (
   algorithmId: number,
   range = { min: 37, max: 0x7fffffff },
+  signatureAlgorithmId: number | null = algorithmId,
 ): Uint8Array =>
   apkSchemeSigner(
     Uint8Array.from([
@@ -149,7 +150,7 @@ const hybridSigner = (
       ...seq([]),
     ]),
     range,
-    algorithmId,
+    signatureAlgorithmId,
   );
 
 const hybridValue = (...signers: readonly Uint8Array[]): Uint8Array =>
@@ -417,6 +418,16 @@ describe("ApkSignatureProvider v3.2 hybrid signing", () => {
       "two classical signers",
       [hybridSigner(0x0103), hybridSigner(0x0201)],
       /^0 of the two v3\.2 signers/u,
+    ],
+    [
+      "a signer without signatures",
+      [hybridSigner(0x0103, undefined, null), hybridSigner(ML_DSA)],
+      /^v3\.2 signer 0 declares no signature with a known algorithm/u,
+    ],
+    [
+      "a signer with an unknown signature algorithm",
+      [hybridSigner(ML_DSA), hybridSigner(0x0103, undefined, 0xfedcba98)],
+      /^v3\.2 signer 1 declares no signature with a known algorithm/u,
     ],
   ])("says when a v3.2 block holds %s", async (_name, signers, note) => {
     const { limitations } = await inspectPairs("odd-hybrid.apk", [
