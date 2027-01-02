@@ -99,15 +99,19 @@ it("keeps GZDATA text at its file offset and inflates data", () => {
 
 it("reports an over-budget gzip body as a limitation with the stored bytes", () => {
   const bytes = bfltFile({ text: TEXT, data: DATA, flags: 0x05 });
-  const image = parsed(bytes, 16);
-  expect(image.complete).toBe(false);
-  expect(image.metadata.inflated_bytes).toBeNull();
-  expect(image.limitations).toContainEqual(
-    expect.stringContaining("16-byte artifact_limits.expanded_bytes budget"),
-  );
-  expect(
-    image.segments.map((s) => [s.path, s.fileOffset, s.bytes.length]),
-  ).toEqual([["compressed-body.gz", 64, bytes.length - 64]]);
+  for (const limit of [16, 0]) {
+    const image = parsed(bytes, limit);
+    expect(image.complete).toBe(false);
+    expect(image.metadata.inflated_bytes).toBeNull();
+    expect(image.limitations).toContainEqual(
+      expect.stringContaining(
+        `${String(limit)}-byte artifact_limits.expanded_bytes budget`,
+      ),
+    );
+    expect(
+      image.segments.map((s) => [s.path, s.fileOffset, s.bytes.length]),
+    ).toEqual([["compressed-body.gz", 64, bytes.length - 64]]);
+  }
 });
 
 it("caps in-memory inflation below a larger expanded_bytes allowance and preserves the compressed fallback", () => {

@@ -106,7 +106,7 @@ const inflateGzipMemberAt = (
     inflated = nodeCodecResult(
       inflateRawSync(bytes.subarray(body), {
         info: true,
-        maxOutputLength,
+        maxOutputLength: Math.max(1, maxOutputLength),
       }),
     );
   } catch (cause: unknown) {
@@ -114,6 +114,7 @@ const inflateGzipMemberAt = (
     if (code === "ERR_BUFFER_TOO_LARGE") return err("too_large");
     return err(code === "Z_BUF_ERROR" ? "truncated" : "unreadable");
   }
+  if (inflated.buffer.length > maxOutputLength) return err("too_large");
   const trailer = body + inflated.consumedBytes;
   const end = trailer + GZIP_TRAILER_BYTES;
   if (end > bytes.length) return err("truncated");
@@ -137,15 +138,10 @@ const walkGzipMembers = (
   let length = 0;
   let end = 0;
   do {
-    const member = inflateGzipMemberAt(
-      reader,
-      end,
-      Math.max(1, maxOutputLength - length),
-    );
+    const member = inflateGzipMemberAt(reader, end, maxOutputLength - length);
     if (!member.ok) return member;
     const inflated = member.value.output;
     const total = length + inflated.length;
-    if (total > maxOutputLength) return err("too_large");
     if (length === 0) output = inflated;
     else {
       if (total > output.length) {
