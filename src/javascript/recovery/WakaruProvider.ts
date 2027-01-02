@@ -51,6 +51,10 @@ import { prepareWakaruExecution } from "./WakaruExecution.js";
 import { RECOVERY_LIMITS } from "./WakaruRelease.js";
 import { WakaruReportReadFailure } from "./WakaruReport.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
+import {
+  AbortedWait,
+  waitForAbortable,
+} from "../../process/AbortablePromise.js";
 
 const OPERATION = "recover_javascript_sources";
 
@@ -100,7 +104,7 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
     input: JavaScriptRecoveryInput,
     options?: ExecutionOptions,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
-    const pending = await this.#retire();
+    const pending = await this.#retire(options?.signal);
     if (pending !== undefined) return err(pending);
     const environment = snapshotEnvironment(
       this.environment,
@@ -348,11 +352,13 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
     return this.#closeState.close(() => this.#retire());
   }
 
-  async #retire(): Promise<ProviderCleanupError | undefined> {
+  async #retire(signal?: AbortSignal): Promise<AnalysisError | undefined> {
     const pending = this.#pendingCleanup;
     if (pending === undefined) return undefined;
     try {
-      await pending.lease.release();
+      const released = await waitForAbortable(pending.lease.release(), signal);
+      if (released instanceof AbortedWait)
+        return cancelledBy(OPERATION, released);
       this.#pendingCleanup = undefined;
       return undefined;
     } catch (cause: unknown) {
