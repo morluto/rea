@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 
 export const BINARY_NINJA_DEFAULT_MAX_INPUT_BYTES = 256 * 1024 * 1024;
 
@@ -98,8 +99,15 @@ export const readBinaryNinjaConfiguration = (
 export const binaryNinjaConfigurationError = (
   constraint: string,
   cause?: unknown,
+  remediationAction?: string,
 ): ConfigurationError =>
   new ConfigurationError(constraint, {
     ...(cause === undefined ? {} : { cause }),
+    ...(remediationAction === undefined ? {} : { remediationAction }),
     settings: [{ setting: "REA_BINARY_NINJA_MCP_CONFIG", constraint }],
   });
+
+export const BINARY_NINJA_NOT_CONFIGURED_REMEDIATION = toolSetupRemediation(
+  "binary-ninja",
+  "Set REA_BINARY_NINJA_MCP_CONFIG to your Binary Ninja GUI MCP registration JSON; see docs/providers/binary-ninja.md.",
+);

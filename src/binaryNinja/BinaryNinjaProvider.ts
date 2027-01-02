@@ -26,6 +26,7 @@ import {
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { err, ok } from "../domain/result.js";
 import {
+  BINARY_NINJA_NOT_CONFIGURED_REMEDIATION,
   binaryNinjaConfigurationError,
   readBinaryNinjaConfiguration,
   type BinaryNinjaConfiguration,
@@ -227,7 +228,9 @@ export class BinaryNinjaProvider implements AnalysisProviderCandidate {
         ? Promise.resolve(
             err(
               binaryNinjaConfigurationError(
-                "Set REA_BINARY_NINJA_MCP_CONFIG to a Binary Ninja GUI MCP JSON registration; see docs/providers/binary-ninja.md.",
+                "REA_BINARY_NINJA_MCP_CONFIG is not set.",
+                undefined,
+                BINARY_NINJA_NOT_CONFIGURED_REMEDIATION,
               ),
             ),
           )
