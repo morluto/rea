@@ -115,8 +115,12 @@ export const probeGhidraJava = async (
   Result<GhidraJavaObservation, GhidraJavaProbeFailure | AnalysisError>
 > => {
   try {
-    return await options.resourceOwner.run(() =>
-      observeGhidraJava(command, environment, options),
+    return await options.resourceOwner.run(
+      () => observeGhidraJava(command, environment, options),
+      options.signal,
+      (reason) => {
+        throw cancelledBy("ghidra:java", carriedReason(reason));
+      },
     );
   } catch (cause: unknown) {
     return err(
