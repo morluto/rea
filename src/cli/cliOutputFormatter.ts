@@ -298,7 +298,7 @@ const encodeDelimitedScalar = (
   if (value === null || value === undefined) return "";
   const text = String(value);
   const needsQuotes =
-    format === "csv" ? /[",\r\n]/u.test(text) : /["\t\r\n]/u.test(text);
+    format === "csv" ? /["#,\r\n]/u.test(text) : /["#\t\r\n]/u.test(text);
   return needsQuotes ? `"${text.replace(/"/gu, '""')}"` : text;
 };
 
