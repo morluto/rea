@@ -70,8 +70,11 @@ if (picker !== null) {
   document.addEventListener("click", (event) => {
     if (!picker.contains(event.target)) picker.open = false;
   });
+  document.addEventListener("focusin", (event) => {
+    if (picker.open && !picker.contains(event.target)) picker.open = false;
+  });
   picker.addEventListener("keydown", (event) => {
-    if (!event.defaultPrevented && event.key === "Escape") {
+    if (picker.open && !event.defaultPrevented && event.key === "Escape") {
       picker.open = false;
       picker.querySelector("summary").focus();
     }

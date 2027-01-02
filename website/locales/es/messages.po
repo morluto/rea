@@ -10003,85 +10003,85 @@ msgctxt "runtime"
 msgid "REA on GitHub ({count})"
 msgstr "REA en GitHub ({count})"
 
-#: website/public/assets/dino-demo.js:79
+#: website/public/assets/dino-demo.js:87
 #, python-brace-format
 msgctxt "runtime"
 msgid "Distance {distance}"
 msgstr "Distancia {distance}"
 
-#: website/public/assets/dino-demo.js:89
+#: website/public/assets/dino-demo.js:97
 msgctxt "runtime"
 msgid "Hit a cactus. Try another speed."
 msgstr "Has chocado con un cactus. Prueba con otra velocidad."
 
-#: website/public/assets/dino-demo.js:89
+#: website/public/assets/dino-demo.js:97
 msgctxt "runtime"
 msgid "Space or Jump ↑"
 msgstr "Espacio o Saltar ↑"
 
-#: website/public/assets/dino-demo.js:105
+#: website/public/assets/dino-demo.js:113
 msgctxt "runtime"
 msgid "Play again"
 msgstr "Jugar de nuevo"
 
-#: website/public/assets/dino-demo.js:106
+#: website/public/assets/dino-demo.js:114
 msgctxt "runtime"
 msgid "Play"
 msgstr "Jugar"
 
-#: website/public/assets/dino-demo.js:103
+#: website/public/assets/dino-demo.js:111
 msgctxt "runtime"
 msgid "Pause"
 msgstr "Pausar"
 
-#: website/public/assets/dino-demo.js:127
+#: website/public/assets/dino-demo.js:135
 msgctxt "runtime"
 msgid "Press Play, then jump over the cactus."
 msgstr "Pulsa Jugar y después salta el cactus."
 
-#: website/public/assets/dino-demo.js:162
+#: website/public/assets/dino-demo.js:170
 msgctxt "runtime"
 msgid "Hit a cactus. Press Play again, or change the speed and restart."
 msgstr ""
 "Has chocado con un cactus. Pulsa Jugar de nuevo, o cambia la velocidad y "
 "reinicia."
 
-#: website/public/assets/dino-demo.js:187
+#: website/public/assets/dino-demo.js:195
 msgctxt "runtime"
 msgid "Running. Space or Jump clears a cactus."
 msgstr "En marcha. Con Espacio o Saltar se esquiva un cactus."
 
-#: website/public/assets/dino-demo.js:199
-#: website/public/assets/dino-demo.js:261
-#: website/public/assets/dino-demo.js:266
+#: website/public/assets/dino-demo.js:207
+#: website/public/assets/dino-demo.js:269
+#: website/public/assets/dino-demo.js:274
 msgctxt "runtime"
 msgid "Paused. Press Play to continue."
 msgstr "En pausa. Pulsa Jugar para continuar."
 
-#: website/public/assets/dino-demo.js:235
+#: website/public/assets/dino-demo.js:243
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Space or Jump clears a cactus."
 msgstr "Velocidad fija: {speed}. Con Espacio o Saltar se esquiva un cactus."
 
-#: website/public/assets/dino-demo.js:238
+#: website/public/assets/dino-demo.js:246
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Press Play to try it."
 msgstr "Velocidad fija: {speed}. Pulsa Jugar para probarla."
 
-#: website/public/assets/dino-demo.js:255
+#: website/public/assets/dino-demo.js:263
 msgctxt "runtime"
 msgid "Recovered rule: start at 6, then increase toward 13."
 msgstr "Regla recuperada: empieza en 6 y después aumenta hacia 13."
 
-#: website/public/assets/dino-demo.js:256
+#: website/public/assets/dino-demo.js:264
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}."
 msgstr "Velocidad fija: {speed}."
 
-#: website/public/assets/dino-demo.js:302
+#: website/public/assets/dino-demo.js:313
 msgctxt "runtime"
 msgid ""
 "Replayed the recovered rule. All four values match the controlled original-"
@@ -10091,7 +10091,7 @@ msgstr ""
 "verificación controlada del juego original cuando se redondean a tres "
 "decimales."
 
-#: website/public/assets/dino-demo.js:305
+#: website/public/assets/dino-demo.js:316
 msgctxt "runtime"
 msgid ""
 "The replay differs from the recorded original-game values. Compare the speed"
@@ -18537,22 +18537,22 @@ msgstr ""
 #, python-brace-format
 msgctxt "runtime"
 msgid "Copy link to section: {heading}"
-msgstr ""
+msgstr "Copiar enlace de la sección: {heading}"
 
 #: website/public/assets/page.js:117
 msgctxt "runtime"
 msgid "Link copied"
-msgstr ""
+msgstr "Enlace copiado"
 
 #: website/public/assets/page.js:121 website/public/assets/page.js:125
 msgctxt "runtime"
 msgid "Link added to address bar"
-msgstr ""
+msgstr "Enlace añadido a la barra de direcciones"
 
 #: website/public/assets/page.js:144 website/public/assets/page.js:149
 msgctxt "runtime"
 msgid "On this page"
-msgstr ""
+msgstr "En esta página"
 
 #: website/public/assets/guide-search.js:20
 msgctxt "runtime"

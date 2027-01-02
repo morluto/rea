@@ -13891,84 +13891,84 @@ msgctxt "runtime"
 msgid "Contributors: {count}"
 msgstr "Contribuitori: {count}"
 
-#: website/public/assets/dino-demo.js:79
+#: website/public/assets/dino-demo.js:87
 #, python-brace-format
 msgctxt "runtime"
 msgid "Distance {distance}"
 msgstr "Distanță {distance}"
 
-#: website/public/assets/dino-demo.js:89
+#: website/public/assets/dino-demo.js:97
 msgctxt "runtime"
 msgid "Hit a cactus. Try another speed."
 msgstr "Ai lovit un cactus. Încearcă altă viteză."
 
-#: website/public/assets/dino-demo.js:89
+#: website/public/assets/dino-demo.js:97
 msgctxt "runtime"
 msgid "Space or Jump ↑"
 msgstr "Spațiu sau Salt ↑"
 
-#: website/public/assets/dino-demo.js:105
+#: website/public/assets/dino-demo.js:113
 msgctxt "runtime"
 msgid "Play again"
 msgstr "Joacă din nou"
 
-#: website/public/assets/dino-demo.js:106
+#: website/public/assets/dino-demo.js:114
 msgctxt "runtime"
 msgid "Play"
 msgstr "Joacă"
 
-#: website/public/assets/dino-demo.js:127
+#: website/public/assets/dino-demo.js:135
 msgctxt "runtime"
 msgid "Press Play, then jump over the cactus."
 msgstr "Apasă Joacă, apoi sari peste cactus."
 
-#: website/public/assets/dino-demo.js:162
+#: website/public/assets/dino-demo.js:170
 msgctxt "runtime"
 msgid "Hit a cactus. Press Play again, or change the speed and restart."
 msgstr ""
 "Ai lovit un cactus. Apasă din nou Joacă sau schimbă viteza și reîncepe."
 
-#: website/public/assets/dino-demo.js:103
+#: website/public/assets/dino-demo.js:111
 msgctxt "runtime"
 msgid "Pause"
 msgstr "Pauză"
 
-#: website/public/assets/dino-demo.js:187
+#: website/public/assets/dino-demo.js:195
 msgctxt "runtime"
 msgid "Running. Space or Jump clears a cactus."
 msgstr "Rulează. Spațiu sau Salt trece peste un cactus."
 
-#: website/public/assets/dino-demo.js:199
-#: website/public/assets/dino-demo.js:261
-#: website/public/assets/dino-demo.js:266
+#: website/public/assets/dino-demo.js:207
+#: website/public/assets/dino-demo.js:269
+#: website/public/assets/dino-demo.js:274
 msgctxt "runtime"
 msgid "Paused. Press Play to continue."
 msgstr "În pauză. Apasă Joacă pentru a continua."
 
-#: website/public/assets/dino-demo.js:235
+#: website/public/assets/dino-demo.js:243
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Space or Jump clears a cactus."
 msgstr "Viteză fixă: {speed}. Spațiu sau Salt trece peste un cactus."
 
-#: website/public/assets/dino-demo.js:238
+#: website/public/assets/dino-demo.js:246
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Press Play to try it."
 msgstr "Viteză fixă: {speed}. Apasă Joacă pentru a o încerca."
 
-#: website/public/assets/dino-demo.js:255
+#: website/public/assets/dino-demo.js:263
 msgctxt "runtime"
 msgid "Recovered rule: start at 6, then increase toward 13."
 msgstr "Regula recuperată: pornește de la 6, apoi crește spre 13."
 
-#: website/public/assets/dino-demo.js:256
+#: website/public/assets/dino-demo.js:264
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}."
 msgstr "Viteză fixă: {speed}."
 
-#: website/public/assets/dino-demo.js:302
+#: website/public/assets/dino-demo.js:313
 msgctxt "runtime"
 msgid ""
 "Replayed the recovered rule. All four values match the controlled original-"
@@ -13977,7 +13977,7 @@ msgstr ""
 "Regula recuperată a fost rulată din nou. Toate cele patru valori corespund "
 "verificării controlate a jocului original, rotunjite la trei zecimale."
 
-#: website/public/assets/dino-demo.js:305
+#: website/public/assets/dino-demo.js:316
 msgctxt "runtime"
 msgid ""
 "The replay differs from the recorded original-game values. Compare the speed"
@@ -18405,22 +18405,22 @@ msgstr "{ph0}{ph1}am antrenat ceva nou{ph2} {ph3}află mai multe{ph4}{ph5}"
 #, python-brace-format
 msgctxt "runtime"
 msgid "Copy link to section: {heading}"
-msgstr ""
+msgstr "Copiază linkul către secțiune: {heading}"
 
 #: website/public/assets/page.js:117
 msgctxt "runtime"
 msgid "Link copied"
-msgstr ""
+msgstr "Link copiat"
 
 #: website/public/assets/page.js:121 website/public/assets/page.js:125
 msgctxt "runtime"
 msgid "Link added to address bar"
-msgstr ""
+msgstr "Link adăugat în bara de adrese"
 
 #: website/public/assets/page.js:144 website/public/assets/page.js:149
 msgctxt "runtime"
 msgid "On this page"
-msgstr ""
+msgstr "Pe această pagină"
 
 #: website/public/assets/guide-search.js:20
 msgctxt "runtime"

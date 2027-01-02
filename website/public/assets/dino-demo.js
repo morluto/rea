@@ -35,13 +35,23 @@ function initializeDinoDemo(demo) {
     slider.value = speed.toFixed(1);
   };
 
-  const color = (name, fallback) =>
-    getComputedStyle(canvas).getPropertyValue(name).trim() || fallback;
+  const readPalette = () => {
+    const style = getComputedStyle(canvas);
+    const read = (name, fallback) =>
+      style.getPropertyValue(name).trim() || fallback;
+    return {
+      ink: read("--dino-ink", "#5b6570"),
+      ground: read("--dino-ground", "#b7c0c9"),
+      player: read("--dino-player", "#294f82"),
+      crash: read("--dino-crash", "#8c4b40"),
+      eye: read("--dino-eye", "#ffffff"),
+    };
+  };
+  let palette = readPalette();
 
   const draw = () => {
-    const ink = color("--dino-ink", "#5b6570");
     context.clearRect(0, 0, canvas.width, canvas.height);
-    context.strokeStyle = color("--dino-ground", "#b7c0c9");
+    context.strokeStyle = palette.ground;
     context.beginPath();
     context.moveTo(0, ground);
     context.lineTo(canvas.width, ground);
@@ -50,7 +60,7 @@ function initializeDinoDemo(demo) {
       context.lineTo(x + 12, ground + 7);
     }
     context.stroke();
-    context.fillStyle = ink;
+    context.fillStyle = palette.ink;
     for (const obstacle of obstacles) {
       context.fillRect(
         obstacle.x + 6,
@@ -65,14 +75,12 @@ function initializeDinoDemo(demo) {
     }
     context.save();
     context.translate(dinosaurX, ground - 59 - height);
-    context.fillStyle = crashed
-      ? color("--dino-crash", "#8c4b40")
-      : color("--dino-player", "#294f82");
+    context.fillStyle = crashed ? palette.crash : palette.player;
     context.fill(dinosaur);
-    context.fillStyle = color("--dino-eye", "#ffffff");
+    context.fillStyle = palette.eye;
     context.fillRect(39, 7, 4, 4);
     context.restore();
-    context.fillStyle = ink;
+    context.fillStyle = palette.ink;
     context.font = "13px monospace";
     context.textAlign = "right";
     context.fillText(
@@ -266,7 +274,10 @@ function initializeDinoDemo(demo) {
         stop(() => t("Paused. Press Play to continue."));
     }).observe(demo);
   }
-  window.addEventListener("website-theme-change", draw);
+  window.addEventListener("website-theme-change", () => {
+    palette = readPalette();
+    draw();
+  });
   demo.querySelector(".dino-fallback").setAttribute("hidden", "");
   demo.querySelector(".dino-controls").hidden = false;
   canvas.hidden = false;

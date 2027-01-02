@@ -292,7 +292,15 @@ function isPlainFragmentClick(event, link = event.currentTarget) {
 function initializeSectionCopy(t, beginCopy, setCopyLabel) {
   const data = document.getElementById("section-markdown");
   if (!data) return;
-  const sections = JSON.parse(data.textContent);
+  let sections;
+  try {
+    sections = JSON.parse(data.textContent);
+  } catch {
+    return;
+  }
+  if (!sections || typeof sections !== "object" || Array.isArray(sections)) {
+    return;
+  }
   const labels = import("./heading-text.js").catch((cause) => {
     console.error("Section heading labels unavailable", cause);
   });

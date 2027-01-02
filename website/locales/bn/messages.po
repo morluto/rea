@@ -16481,84 +16481,84 @@ msgctxt "runtime"
 msgid "Contributors: {count}"
 msgstr "অবদানকারী: {count}"
 
-#: website/public/assets/dino-demo.js:79
+#: website/public/assets/dino-demo.js:87
 #, python-brace-format
 msgctxt "runtime"
 msgid "Distance {distance}"
 msgstr "দূরত্ব {distance}"
 
-#: website/public/assets/dino-demo.js:89
+#: website/public/assets/dino-demo.js:97
 msgctxt "runtime"
 msgid "Hit a cactus. Try another speed."
 msgstr "ক্যাকটাসে ধাক্কা লেগেছে। অন্য গতিতে চেষ্টা করুন।"
 
-#: website/public/assets/dino-demo.js:89
+#: website/public/assets/dino-demo.js:97
 msgctxt "runtime"
 msgid "Space or Jump ↑"
 msgstr "Space বা লাফ ↑"
 
-#: website/public/assets/dino-demo.js:105
+#: website/public/assets/dino-demo.js:113
 msgctxt "runtime"
 msgid "Play again"
 msgstr "আবার খেলুন"
 
-#: website/public/assets/dino-demo.js:106
+#: website/public/assets/dino-demo.js:114
 msgctxt "runtime"
 msgid "Play"
 msgstr "খেলুন"
 
-#: website/public/assets/dino-demo.js:127
+#: website/public/assets/dino-demo.js:135
 msgctxt "runtime"
 msgid "Press Play, then jump over the cactus."
 msgstr "খেলুন চাপুন, তারপর ক্যাকটাসের ওপর দিয়ে লাফ দিন।"
 
-#: website/public/assets/dino-demo.js:162
+#: website/public/assets/dino-demo.js:170
 msgctxt "runtime"
 msgid "Hit a cactus. Press Play again, or change the speed and restart."
 msgstr ""
 "ক্যাকটাসে ধাক্কা লেগেছে। আবার খেলুন চাপুন, অথবা গতি বদলে আবার শুরু করুন।"
 
-#: website/public/assets/dino-demo.js:103
+#: website/public/assets/dino-demo.js:111
 msgctxt "runtime"
 msgid "Pause"
 msgstr "বিরতি"
 
-#: website/public/assets/dino-demo.js:187
+#: website/public/assets/dino-demo.js:195
 msgctxt "runtime"
 msgid "Running. Space or Jump clears a cactus."
 msgstr "চলছে। Space বা লাফ বাটনে ক্যাকটাস পার হওয়া যায়।"
 
-#: website/public/assets/dino-demo.js:199
-#: website/public/assets/dino-demo.js:261
-#: website/public/assets/dino-demo.js:266
+#: website/public/assets/dino-demo.js:207
+#: website/public/assets/dino-demo.js:269
+#: website/public/assets/dino-demo.js:274
 msgctxt "runtime"
 msgid "Paused. Press Play to continue."
 msgstr "বিরতি চলছে। চালিয়ে যেতে খেলুন চাপুন।"
 
-#: website/public/assets/dino-demo.js:235
+#: website/public/assets/dino-demo.js:243
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Space or Jump clears a cactus."
 msgstr "নির্দিষ্ট গতি: {speed}। Space বা লাফ বাটনে ক্যাকটাস পার হওয়া যায়।"
 
-#: website/public/assets/dino-demo.js:238
+#: website/public/assets/dino-demo.js:246
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Press Play to try it."
 msgstr "নির্দিষ্ট গতি: {speed}। চেষ্টা করতে খেলুন চাপুন।"
 
-#: website/public/assets/dino-demo.js:255
+#: website/public/assets/dino-demo.js:263
 msgctxt "runtime"
 msgid "Recovered rule: start at 6, then increase toward 13."
 msgstr "উদ্ধার করা নিয়ম: 6 থেকে শুরু, তারপর 13-এর দিকে বাড়তে থাকে।"
 
-#: website/public/assets/dino-demo.js:256
+#: website/public/assets/dino-demo.js:264
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}."
 msgstr "নির্দিষ্ট গতি: {speed}।"
 
-#: website/public/assets/dino-demo.js:302
+#: website/public/assets/dino-demo.js:313
 msgctxt "runtime"
 msgid ""
 "Replayed the recovered rule. All four values match the controlled original-"
@@ -16567,7 +16567,7 @@ msgstr ""
 "উদ্ধার করা নিয়মটি আবার চালানো হয়েছে। তিন দশমিক ঘর পর্যন্ত রাউন্ড করলে "
 "চারটি মানই মূল গেমের নিয়ন্ত্রিত পরীক্ষার সঙ্গে মিলে যায়।"
 
-#: website/public/assets/dino-demo.js:305
+#: website/public/assets/dino-demo.js:316
 msgctxt "runtime"
 msgid ""
 "The replay differs from the recorded original-game values. Compare the speed"
@@ -18164,22 +18164,22 @@ msgstr "{ph0}{ph1}আমরা নতুন কিছু ট্রেনিং �
 #, python-brace-format
 msgctxt "runtime"
 msgid "Copy link to section: {heading}"
-msgstr ""
+msgstr "এই সেকশনের লিংক কপি করুন: {heading}"
 
 #: website/public/assets/page.js:117
 msgctxt "runtime"
 msgid "Link copied"
-msgstr ""
+msgstr "লিংক কপি হয়েছে"
 
 #: website/public/assets/page.js:121 website/public/assets/page.js:125
 msgctxt "runtime"
 msgid "Link added to address bar"
-msgstr ""
+msgstr "অ্যাড্রেস বারে লিংক যোগ হয়েছে"
 
 #: website/public/assets/page.js:144 website/public/assets/page.js:149
 msgctxt "runtime"
 msgid "On this page"
-msgstr ""
+msgstr "এই পেজে"
 
 #: website/public/assets/guide-search.js:20
 msgctxt "runtime"
