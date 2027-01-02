@@ -82,6 +82,50 @@ describe("hasLuaBytecodeHeader", () => {
     expect(hasLuaBytecodeHeader(Buffer.from([0x1b, 0x4c, 0x4a]))).toBe(true);
     expect(hasLuaBytecodeHeader(Buffer.from([0x1b, 0x4c]))).toBe(false);
   });
+
+  it("recognizes UTF-8 BOM before Lua 5.2-5.4 chunks, but not 5.1 or LuaJIT", () => {
+    const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+    for (const version of ["5.2", "5.3", "5.4"] as const) {
+      expect(hasLuaBytecodeHeader(Buffer.concat([bom, chunk(version)]))).toBe(
+        true,
+      );
+    }
+    expect(hasLuaBytecodeHeader(Buffer.concat([bom, chunk("5.1")]))).toBe(
+      false,
+    );
+    expect(
+      hasLuaBytecodeHeader(
+        Buffer.concat([bom, Buffer.from([0x1b, 0x4c, 0x4a, 0x02, 0x0a])]),
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("UTF-8 BOM prefix handling", () => {
+  const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+
+  it.each(["5.2", "5.3", "5.4"] as const)(
+    "parses Lua %s chunks prefixed with a UTF-8 BOM and includes BOM in header_bytes",
+    (version) => {
+      const layout = parseLuaBytecode(Buffer.concat([bom, chunk(version)]));
+      expect(layout.metadata).toMatchObject({
+        kind: "lua-bytecode",
+        version,
+        header_bytes: headerBytes[version] + bom.length,
+      });
+    },
+  );
+
+  it("refuses Lua 5.1 and LuaJIT chunks prefixed with a UTF-8 BOM", () => {
+    expect(() => parseLuaBytecode(Buffer.concat([bom, chunk("5.1")]))).toThrow(
+      /signature/i,
+    );
+    expect(() =>
+      parseLuaBytecode(
+        Buffer.concat([bom, Buffer.from([0x1b, 0x4c, 0x4a, 0x02, 0x0a])]),
+      ),
+    ).toThrow(/signature/i);
+  });
 });
 
 describe.each(versions)("parseLuaBytecode %s", (version) => {
