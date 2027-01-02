@@ -184,7 +184,9 @@ export class CutterBridgeService {
     input: z.output<typeof cutterCommandInputSchema>,
     options: { readonly signal?: AbortSignal },
   ): Promise<Result<Evidence, AnalysisError>> {
-    const cleanup = await this.retryCleanup();
+    const cleanup = await waitForAbortable(this.retryCleanup(), options.signal);
+    if (cleanup instanceof AbortedWait)
+      return err(cancelledBy("cutter_command", cleanup));
     if (!cleanup.ok) return cleanup;
     try {
       const output = await this.client.execute({

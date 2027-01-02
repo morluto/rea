@@ -1,5 +1,7 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
+
 import { emptyCutterDiscovery } from "../../fixtures/cutterDiscovery.js";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 
 import type { CutterBridgeExecution } from "../../../src/cutter/CutterBridgeClient.js";
 import { CutterBridgeService } from "../../../src/cutter/CutterBridgeService.js";
@@ -602,4 +604,75 @@ it("keeps the session gate when a queued command is cancelled before its turn", 
     error: { cleanupIncomplete: true },
   });
   expect(bridge.dispatched()).toBe(1);
+});
+
+it("returns the caller's cancellation while a retained completion receipt is still being confirmed", async () => {
+  const requestId = "4b18ce4d-bf31-456e-ae31-e8c547b2f9db";
+  let receiptPresent = false;
+  let releaseConfirm: (() => void) | undefined;
+  let confirms = 0;
+  let dispatches = 0;
+  const service = new CutterBridgeService({
+    listSessions: async () => emptyCutterDiscovery(),
+    confirmCommandCompletion: vi.fn(async () => {
+      confirms += 1;
+      if (!receiptPresent) return { ok: true as const, value: false };
+      if (confirms === 1) {
+        await new Promise<void>((resolve) => {
+          releaseConfirm = resolve;
+        });
+      }
+      if (!receiptPresent) return { ok: true as const, value: false };
+      receiptPresent = false;
+      return { ok: true as const, value: true };
+    }),
+    execute: async () => {
+      dispatches += 1;
+      if (dispatches === 1) {
+        receiptPresent = true;
+        return bridgeReply({
+          requestId,
+          executionState: "unknown",
+          error: "transport-response-missing",
+          message: "cancelled after dispatch",
+        });
+      }
+      return bridgeReply({
+        requestId: "8ca93d11-107d-41ed-8b40-31dd53cd26a6",
+        output: "complete",
+      });
+    },
+  });
+  const controller = new AbortController();
+  const reason = new ProviderCleanupError("caller-owned", ["caller value"], {
+    reason: "caller metadata",
+  });
+  onTestFinished(() => {
+    controller.abort();
+    releaseConfirm?.();
+  });
+  const blocked = await service.execute(cutterInput);
+  expect(blocked).toMatchObject({
+    ok: false,
+    error: { cleanupIncomplete: true },
+  });
+  const pending = service.execute(cutterInput, { signal: controller.signal });
+  await waitFor(() => expect(releaseConfirm).toBeDefined());
+  controller.abort(reason);
+  const outcome = await Promise.race([
+    pending,
+    nextTurn("waiting for retained completion receipt confirmation" as const),
+  ]);
+  if (typeof outcome === "string") throw new Error(outcome);
+  expect(outcome).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisCancelledError", operation: "cutter_command" },
+  });
+  if (outcome.ok) throw new Error("Expected cancellation");
+  expect(outcome.error.cause).toBe(reason);
+  expect(dispatches).toBe(1);
+  releaseConfirm?.();
+  expect(await service.execute(cutterInput)).toMatchObject({ ok: true });
+  expect(dispatches).toBe(2);
+  await service.close();
 });
