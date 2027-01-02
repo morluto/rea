@@ -27,6 +27,7 @@ export const RAW_INVENTORY_FORMATS = [
 export type RawInventoryFormat = (typeof RAW_INVENTORY_FORMATS)[number];
 
 export const MAX_RAW_INVENTORY_CANDIDATES = 4096;
+export const MAX_RAW_INVENTORY_PENDING_PE = 65_536;
 export const MAX_RAW_INVENTORY_ZERO_RUNS = 4096;
 export const INITIAL_ZERO_RUN_BYTES = 16;
 export const RAW_INVENTORY_PE_HEADER_DISTANCE = {
@@ -279,6 +280,7 @@ export interface RawInventoryScan {
   readonly minimumZeroRun: number;
   readonly examinedEnd: number;
   readonly nextOffset: number | null;
+  readonly stoppedBy: "candidates" | "pending-pe" | null;
 }
 
 const createZeroRunScanner = () => {
@@ -374,6 +376,8 @@ export const createRawInventoryScanner = ({
   const end = offset + length;
   const zeros = createZeroRunScanner();
   const pendingPe = new Map<number, number[]>();
+  let pendingStarts = 0;
+  let stoppedBy: RawInventoryScan["stoppedBy"] = null;
   let candidates: RawInventoryCandidate[] = [];
   let stop = Number.POSITIVE_INFINITY;
   const carry = Buffer.alloc(CARRY_BYTES);
@@ -386,12 +390,22 @@ export const createRawInventoryScanner = ({
     const first = candidates[MAX_RAW_INVENTORY_CANDIDATES];
     if (first === undefined) return;
     stop = first.offset;
+    stoppedBy = "candidates";
     candidates.length = MAX_RAW_INVENTORY_CANDIDATES;
   };
   const record = (candidate: RawInventoryCandidate): void => {
     if (candidate.offset >= stop) return;
     candidates.push(candidate);
     if (candidates.length >= 2 * MAX_RAW_INVENTORY_CANDIDATES) compact();
+  };
+  const admitsPendingPe = (at: number): boolean => {
+    if (pendingStarts < 2 * MAX_RAW_INVENTORY_PENDING_PE) return true;
+    for (const [target, starts] of pendingPe) {
+      if (target >= at) continue;
+      pendingPe.delete(target);
+      pendingStarts -= starts.length;
+    }
+    return pendingStarts <= MAX_RAW_INVENTORY_PENDING_PE;
   };
   const scan = (
     bytes: Buffer,
@@ -420,6 +434,12 @@ export const createRawInventoryScanner = ({
             maxPeHeaderDistance,
           );
           if (target === undefined) continue;
+          if (!admitsPendingPe(at)) {
+            stop = at;
+            stoppedBy = "pending-pe";
+            continue;
+          }
+          pendingStarts++;
           const starts = pendingPe.get(target);
           if (starts === undefined) pendingPe.set(target, [at]);
           else starts.push(at);
@@ -452,8 +472,6 @@ export const createRawInventoryScanner = ({
         carried = bytes.copy(carry, 0, last);
         carryOffset = position + last;
       }
-      for (const target of pendingPe.keys())
-        if (target < carryOffset) pendingPe.delete(target);
     },
     finish(): RawInventoryScan {
       scan(carry.subarray(0, carried), 0, carried, carryOffset);
@@ -466,6 +484,7 @@ export const createRawInventoryScanner = ({
         minimumZeroRun: minimum,
         examinedEnd,
         nextOffset: stop < end ? stop : null,
+        stoppedBy,
       };
     },
   };

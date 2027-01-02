@@ -75,6 +75,22 @@ it("lists the tool with a strict schema and bounds an over-budget default result
   expect(report.candidates).toHaveLength(UNITS);
 });
 
+it("records only the settings the MCP caller sent", async () => {
+  const path = await writeBlob();
+  const { client } = await connect("raw-inventory-parameters");
+  for (const input of [
+    { path },
+    { path, offset: 0, max_pe_header_distance: 65_536 },
+  ]) {
+    const reply = await client.callTool({
+      name: "inspect_raw_inventory",
+      arguments: { ...input, detail: "complete" },
+    });
+    expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
+    expect(parseEvidence(reply.structuredContent).parameters).toEqual(input);
+  }
+});
+
 it("pages both collections to the complete retained report", async () => {
   const path = await writeBlob();
   const { client } = await connect("raw-inventory-pages");
