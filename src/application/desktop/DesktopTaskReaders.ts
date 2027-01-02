@@ -4,6 +4,11 @@ import { join } from "node:path";
 
 import type { DesktopTaskReader } from "../../domain/desktop/appTask.js";
 import type { TaskFileView } from "../../domain/desktop/appTaskChecks.js";
+import { cancelledBy, carriedReason } from "../../domain/analysisErrorCore.js";
+import {
+  AbortedWait,
+  waitForAbortable,
+} from "../../process/AbortablePromise.js";
 import { processWorkerCleanup } from "../../process/OwnedWorkerRuntime.js";
 import { readCompletedCommandAnswer } from "../../process/readCompletedCommandAnswer.js";
 import {
@@ -17,6 +22,8 @@ import {
   readerTimeout,
   type ReaderCommandResult,
 } from "../../domain/desktop/appTaskReaders.js";
+
+const OPERATION = "export_desktop_application";
 
 export type ReaderCommandRun = (
   argv: readonly string[],
@@ -32,9 +39,14 @@ export const readerViewsOfBytes = async (
   readers: readonly DesktopTaskReader[],
   bytesOf: (reader: DesktopTaskReader) => Promise<ReaderFileBytes>,
   run: ReaderCommandRun,
+  signal?: AbortSignal,
 ): Promise<ReadonlyMap<string, TaskFileView>> => {
   const views = new Map<string, TaskFileView>();
-  if (readers.length > 0) await processWorkerCleanup.retry();
+  if (readers.length > 0) {
+    const waited = await waitForAbortable(processWorkerCleanup.retry(), signal);
+    if (waited instanceof AbortedWait)
+      throw cancelledBy(OPERATION, carriedReason(waited.carried));
+  }
   const absent: string[] = [];
   for (const reader of readers) {
     let file: ReaderFileBytes;

@@ -1,12 +1,16 @@
 import { existsSync } from "node:fs";
 import { chmod } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
+import { createDeferred } from "../../../tests/fixtures/deferred.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
+import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
 import { OwnedCommandFailure } from "../../process/OwnedCommand.js";
 import { processWorkerCleanup } from "../../process/OwnedWorkerRuntime.js";
 import type { ProviderProcessSupervisor } from "../../process/ProviderProcess.js";
 import { readerViewsOfBytes } from "./DesktopTaskReaders.js";
+import { taskReads } from "./DesktopExportReaders.js";
 import { desktopOperationFailure } from "./DesktopCaptureRefusals.js";
 
 const reader = (id: string) => ({
@@ -179,4 +183,53 @@ it("preserves completed views and source absences when a later source read fails
       completed_reader_absent: ["absent"],
     },
   });
+});
+
+it("cancels a task reader batch while earlier retained cleanup is still retrying", async () => {
+  const started = createDeferred<void>();
+  const release = createDeferred<void>();
+  const owner = {
+    retryRetainedCleanup: async () => {
+      started.resolve();
+      await release.promise;
+    },
+  };
+  processWorkerCleanup.add(owner);
+  const controller = new AbortController();
+  const reason = { requested: "cancel while retained reader cleanup retries" };
+  const taskReader = vi.fn(async () => {
+    throw new Error("must not run a reader while cleanup is pending");
+  });
+  let pending: Promise<unknown> | undefined;
+  try {
+    const reads = await taskReads(
+      { capture: "/nonexistent-capture", tasks: ["task.json"] },
+      1024,
+      {
+        copies: [],
+        files: new Map(),
+        ends: { seed: 0, end: 0 },
+        identity: { home: "/home/user", hostname: null, user: null },
+        checkpoints: [],
+        taskReader,
+        signal: controller.signal,
+      },
+    );
+    pending = reads.readerViews([reader("item")], "seed");
+    await started.promise;
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      pending.catch((cause: unknown) => cause),
+      delay(5_000, "waiting for retained reader cleanup" as const),
+    ]);
+    if (typeof outcome === "string") throw new Error(outcome);
+    expect(outcome).toBeInstanceOf(AnalysisCancelledError);
+    expect((outcome as AnalysisCancelledError).cause).toBe(reason);
+    expect(processWorkerCleanup.has(owner)).toBe(true);
+    expect(taskReader).not.toHaveBeenCalled();
+  } finally {
+    release.resolve();
+    await pending?.catch(() => undefined);
+    processWorkerCleanup.delete(owner);
+  }
 });
