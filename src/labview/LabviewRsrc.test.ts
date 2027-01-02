@@ -896,3 +896,44 @@ describe("LabviewArtifactProvider", () => {
     await provider.close();
   });
 });
+
+describe("LabVIEW 8.2 block lists", () => {
+  const undeclaredListSize = (source: Buffer): Buffer => {
+    const container = Buffer.from(source);
+    container.writeUInt32BE(0, container.readUInt32BE(16) + 48);
+    return container;
+  };
+
+  it("reads a container that records no block-list size", () => {
+    const container = buildLabviewRsrc(
+      [{ ident: "vers", sections: [labviewVersionSection("8.2")] }],
+      ["Compare.vi"],
+    );
+    const parsed = parseLabviewRsrc(undeclaredListSize(container));
+    expect(parsed).toEqual(parseLabviewRsrc(container));
+    expect(parsed).toMatchObject({
+      ok: true,
+      value: {
+        labviewVersion: "8.2",
+        blocks: [{ identifier: "vers", sections: [{ name: "Compare.vi" }] }],
+      },
+    });
+  });
+
+  it("keeps an unrecorded block list inside the info section", () => {
+    const complete = undeclaredListSize(labviewContainer());
+    const container = Buffer.concat([complete, Buffer.alloc(4096)]);
+    const infoOffset = container.readUInt32BE(16);
+    const blockInfo = infoOffset + container.readUInt32BE(infoOffset + 44);
+    container.writeUInt32BE(200, blockInfo);
+    expect(parseLabviewRsrc(container)).toMatchObject({
+      ok: false,
+      failure: {
+        message: "truncated RSRC block headers",
+        failure: {
+          extent: { availableBytes: complete.length - (blockInfo + 4) },
+        },
+      },
+    });
+  });
+});
