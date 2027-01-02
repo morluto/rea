@@ -111,6 +111,10 @@ import { parseAnalysisInput } from "../AnalysisInput.js";
 import { analysisErrorWithCancellation } from "../../domain/analysisErrorCancellation.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 import { RetryableClose } from "../../kernel/RetryableClose.js";
+import {
+  AbortedWait,
+  waitForAbortable,
+} from "../../process/AbortablePromise.js";
 
 export type ReverseEngineeringOperation =
   | "inspect_with_objdump"
@@ -634,7 +638,13 @@ export class ReverseEngineeringService {
     const hash = (file: string): Promise<string> =>
       this.#digest(file, { signal, timeoutMs, stat: this.#stat });
     if (signal?.aborted) return err(cancelledBy(operation, signal));
-    const cleanup = await this.retryCleanup(operation);
+    const pendingCleanup = this.retryCleanup(operation);
+    const cleanup =
+      signal instanceof AbortSignal
+        ? await waitForAbortable(pendingCleanup, signal)
+        : await pendingCleanup;
+    if (cleanup instanceof AbortedWait)
+      return err(cancelledBy(operation, cleanup));
     if (!cleanup.ok) return cleanup;
     const absolutePath =
       path === undefined ? undefined : absoluteCallerPath(path);
