@@ -23,6 +23,12 @@ import {
 } from "./SupportedClients.js";
 import { redirectedWriteBlocker } from "../filesystem/MsixPackageStorage.js";
 import type { ClientRegistrationProfile } from "./ClientRegistrationProfile.js";
+import {
+  isMcpRegistrationClientId,
+  MCP_REGISTRATION_CLIENTS,
+  resolveMcpRegistrationClientId,
+  type McpRegistrationClientId,
+} from "../contracts/mcpRegistration.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
 import {
   selectedPath,
@@ -35,7 +41,6 @@ import {
 interface ClientDescriptor {
   readonly displayName: string;
   readonly format: ClientConfigurationFormat;
-  readonly aliases: readonly string[];
   readonly projectLocation?: (
     context: McpRegistrationLocationContext,
   ) => Promise<McpRegistrationLocationResult>;
@@ -44,41 +49,6 @@ interface ClientDescriptor {
   readonly registrationProfile: ClientRegistrationProfile;
   readonly setupName: SupportedClientName;
 }
-
-export const MCP_REGISTRATION_CLIENTS = {
-  antigravity: "antigravity",
-  cline: "cline_vscode",
-  "cline-cli": "cline",
-  "claude-code": "claude_code",
-  "claude-desktop": "claude_desktop",
-  codex: "codex",
-  cursor: "cursor",
-  "factory-droid": "droid",
-  fx: "fx",
-  "gemini-cli": "gemini_cli",
-  goose: "goose",
-  "github-copilot-cli": "copilot_cli",
-  "grok-build": "grok_build",
-  hermes: "hermes",
-  junie: "junie",
-  "kilo-code": "kilo",
-  "kimi-code": "kimi",
-  "kiro-cli": "kiro",
-  mastracode: "mastracode",
-  "muse-code": "muse",
-  mcporter: "mcporter",
-  opencode: "opencode",
-  pi: "pi",
-  vscode: "vscode",
-  windsurf: "windsurf",
-  zed: "zed",
-  amp: "amp",
-} as const satisfies Record<string, SupportedClientName>;
-
-export type McpRegistrationClientId = keyof typeof MCP_REGISTRATION_CLIENTS;
-
-const isClientId = (value: string): value is McpRegistrationClientId =>
-  Object.hasOwn(MCP_REGISTRATION_CLIENTS, value);
 
 const clientDescriptor = (id: McpRegistrationClientId): ClientDescriptor => {
   const name: SupportedClientName = MCP_REGISTRATION_CLIENTS[id];
@@ -95,7 +65,6 @@ const clientDescriptor = (id: McpRegistrationClientId): ClientDescriptor => {
     displayName: row.displayName,
     format: row.format,
     verifyEffectiveProject: row.mcpAdd?.verifyEffectiveProject === true,
-    aliases: row.mcpAdd?.aliases ?? [],
     ...(projectLocation === undefined ? {} : { projectLocation }),
     ...(row.mcpAdd?.projectFormat === undefined
       ? {}
@@ -103,16 +72,6 @@ const clientDescriptor = (id: McpRegistrationClientId): ClientDescriptor => {
     registrationProfile: row.registrationProfile,
     setupName: name,
   };
-};
-
-const resolveMcpRegistrationClientId = (
-  input: string,
-): McpRegistrationClientId | undefined => {
-  const lower = input.toLowerCase();
-  if (isClientId(lower)) return lower;
-  return Object.keys(MCP_REGISTRATION_CLIENTS)
-    .filter(isClientId)
-    .find((id) => clientDescriptor(id).aliases.includes(lower));
 };
 
 interface McpRegistrationClientBase {
@@ -166,7 +125,7 @@ const selectedIds = (
     if (id === undefined)
       return err(
         new ConfigurationError(
-          `Unknown MCP client ${agent}. Select a supported --agent value.`,
+          `Unknown MCP client '${agent}'. Supported --agent values: ${Object.keys(MCP_REGISTRATION_CLIENTS).join(", ")}.`,
         ),
       );
     if (!ids.includes(id)) ids.push(id);
@@ -356,7 +315,7 @@ const selectRegistrationClients = async (
     }
   } else {
     const all: McpRegistrationClient[] = [];
-    for (const id of Object.keys(MCP_REGISTRATION_CLIENTS).filter(isClientId)) {
+    for (const id of Object.keys(MCP_REGISTRATION_CLIENTS).filter(isMcpRegistrationClientId)) {
       checkCancellation(selection.signal);
       if (id === "amp") continue;
       const target = globalTarget(id, context);

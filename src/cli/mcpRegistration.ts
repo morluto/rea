@@ -34,6 +34,7 @@ import {
 } from "./cliOutput.js";
 import { homeDirectoryFromEnvironment } from "../config/homeDirectory.js";
 import {
+  mcpRegistrationAgentSchema,
   mcpRegistrationOptionsSchema,
   mcpRegistrationReportSchema,
   type McpRegistrationReport,
@@ -256,6 +257,19 @@ const readRegistrationRequest = (
       field: issue.kind === "missing_value" ? issue.field : "arguments",
     });
   }
+  const agents: string[] = [];
+  for (const agent of request.agents) {
+    const parsed = mcpRegistrationAgentSchema.safeParse(agent);
+    if (!parsed.success)
+      return err({
+        code: "invalid_value",
+        message:
+          parsed.error.issues[0]?.message ??
+          `Unknown MCP client '${agent}'.`,
+        field: "agent",
+      });
+    agents.push(parsed.data);
+  }
   let command: string | readonly string[];
   if (request.commandText === undefined) {
     const { platform } = HOST_PLATFORM;
@@ -274,7 +288,7 @@ const readRegistrationRequest = (
   const launcher = parseClientRegistrationCommand(command);
   return launcher.ok
     ? ok({
-        agents: request.agents,
+        agents,
         global: request.global,
         launcher: launcher.value,
       })

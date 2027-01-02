@@ -112,6 +112,34 @@ it("resolves enabled builtin scopes in the same tree as registered commands", ()
   expect(complete(["rea", "mcp", "add", "--c"])).toEqual(["--command"]);
 });
 
+it("offers mcp add --agent client IDs and aliases", () => {
+  const add = ["rea", "mcp", "add"];
+  const values = complete([...add, "--agent", ""]);
+  expect(values).toEqual(
+    expect.arrayContaining([
+      "antigravity",
+      "claude-code",
+      "claude-desktop",
+      "github-copilot-cli",
+      "kilo-code",
+      "gemini",
+      "kilocode",
+    ]),
+  );
+  expect(values).not.toContain("claude_code");
+  expect(complete([...add, "--agent", "clau"])).toEqual([
+    "claude-code",
+    "claude-desktop",
+  ]);
+  expect(complete([...add, "--agent=clau"])).toEqual([
+    "--agent=claude-code",
+    "--agent=claude-desktop",
+  ]);
+  expect(
+    completionOutput("zsh", [...add, "--agent", "clau"]).split("\n"),
+  ).toEqual(expect.arrayContaining(["claude-code", "claude-desktop"]));
+});
+
 it("offers only document formats for mcp add", () => {
   const add = ["rea", "mcp", "add"];
   const formats = ["toon", "json", "yaml", "md"];
