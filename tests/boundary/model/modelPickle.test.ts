@@ -615,6 +615,65 @@ it.each([
   },
 );
 
+it("preserves OrderedDict tensor names and keeps the last duplicate key when constructed with OBJ", async () => {
+  const report = await inspected(
+    pickle(
+      op.proto(2),
+      op.mark,
+      op.global("collections", "OrderedDict"),
+      pairList(
+        tensorPair(op.unicode("w")),
+        tensorPair(op.unicode("w"), SAMPLE_TENSORS[1]!),
+      ),
+      Buffer.from("o"),
+      op.stop,
+    ),
+  );
+  expect(report.tensors).toMatchObject([
+    { name: "w", json_pointer: "/w", type: "float16", parameter_count: "3" },
+  ]);
+  expect(report.tensors).toHaveLength(1);
+});
+
+it("preserves OrderedDict tensor names and keeps the last duplicate key when constructed with INST without double-counting the reference", async () => {
+  const report = await inspected(
+    pickle(
+      op.proto(2),
+      op.mark,
+      pairList(
+        tensorPair(op.unicode("w")),
+        tensorPair(op.unicode("w"), SAMPLE_TENSORS[1]!),
+      ),
+      Buffer.from("icollections\nOrderedDict\n", "latin1"),
+      op.stop,
+    ),
+  );
+  expect(report.tensors).toMatchObject([
+    { name: "w", json_pointer: "/w", type: "float16", parameter_count: "3" },
+  ]);
+  expect(report.tensors).toHaveLength(1);
+  expect(
+    report.pickle?.callables.find(
+      (entry) => entry.name === "collections.OrderedDict",
+    ),
+  ).toMatchObject({ references: 5 });
+});
+
+it("keeps unknown tensor names when INST constructs OrderedDict with two arguments", async () => {
+  const report = await inspected(
+    pickle(
+      op.proto(2),
+      op.mark,
+      pairList(tensorPair(op.unicode("w"))),
+      op.none,
+      Buffer.from("icollections\nOrderedDict\n", "latin1"),
+      op.stop,
+    ),
+  );
+  expect(report.tensors).toMatchObject([{ name: "#0", json_pointer: null }]);
+  expect(report.tensors).toHaveLength(1);
+});
+
 it("reads a PyTorch ZIP checkpoint's records, storages and state-dict tensors without unpickling", async () => {
   const bytes = pytorchZipFixture();
   const header = stateDictPickle(SAMPLE_TENSORS);

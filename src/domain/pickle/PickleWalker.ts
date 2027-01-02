@@ -574,12 +574,19 @@ export class PickleWalker {
     return node;
   }
 
-  #call(opcode: string, callable: PickleNode, args: PickleNode): PickleCall {
-    this.#reference(opcode, callable);
+  #call(
+    opcode: string,
+    callable: PickleNode,
+    args: PickleNode,
+    recordReference = true,
+  ): PickleCall {
+    if (recordReference) this.#reference(opcode, callable);
     const orderedDict = calleeName(callable) === "collections.OrderedDict";
+    const invokesInit =
+      opcode === "REDUCE" || opcode === "OBJ" || opcode === "INST";
     const pairs =
       orderedDict &&
-      opcode === "REDUCE" &&
+      invokesInit &&
       args.kind === "tuple" &&
       args.items.length === 1
         ? this.#constructorEntries(args.items[0]!)
@@ -1041,18 +1048,7 @@ export class PickleWalker {
         return () => {
           const items = this.#popMark();
           const cls = this.#global(name, module, qualified);
-          this.#push({
-            kind: "call",
-            callable: cls,
-            args: { kind: "tuple", items },
-            mapping:
-              calleeName(cls) === "collections.OrderedDict" &&
-              items.length === 0,
-            offset: this.#at(this.#opcodeStart),
-            items: [],
-            entries: [],
-            states: [],
-          });
+          this.#push(this.#call(name, cls, { kind: "tuple", items }, false));
         };
       }
       case 0x62:
