@@ -10,6 +10,7 @@ import {
   modelMetadataSchema,
   modelTensorSchema,
   modelSourceSchema,
+  onnxSchema,
   pickleSchema,
   pytorchSchema,
   type ModelArtifact,
@@ -48,6 +49,31 @@ const pytorchSummarySchema = pytorchSchema.omit({ storages: true }).extend({
   record_count: z.number().int().nonnegative(),
   records_omitted: z.number().int().nonnegative(),
 });
+const onnxSummarySchema = onnxSchema
+  .omit({
+    opsets: true,
+    inputs: true,
+    outputs: true,
+    operators: true,
+    external_initializers: true,
+  })
+  .extend({
+    opsets: onnxSchema.shape.opsets,
+    opset_count: z.number().int().nonnegative(),
+    opsets_omitted: z.number().int().nonnegative(),
+    inputs: onnxSchema.shape.inputs,
+    input_count: z.number().int().nonnegative(),
+    inputs_omitted: z.number().int().nonnegative(),
+    outputs: onnxSchema.shape.outputs,
+    output_count: z.number().int().nonnegative(),
+    outputs_omitted: z.number().int().nonnegative(),
+    operators: onnxSchema.shape.operators,
+    operator_count: z.number().int().nonnegative(),
+    operators_omitted: z.number().int().nonnegative(),
+    external_initializers: onnxSchema.shape.external_initializers,
+    external_initializer_count: z.number().int().nonnegative(),
+    external_initializers_omitted: z.number().int().nonnegative(),
+  });
 
 export const modelArtifactSummarySchema = modelArtifactObjectSchema
   .omit({
@@ -56,10 +82,12 @@ export const modelArtifactSummarySchema = modelArtifactObjectSchema
     totals: true,
     pickle: true,
     pytorch: true,
+    onnx: true,
   })
   .extend({
     pickle: pickleSummarySchema.optional(),
     pytorch: pytorchSummarySchema.optional(),
+    onnx: onnxSummarySchema.optional(),
     totals: modelArtifactObjectSchema.shape.totals.omit({ by_type: true }),
     counts: z.strictObject({
       metadata: z.number().int().nonnegative(),
@@ -85,6 +113,7 @@ const summarizeModel = (
     totals: { by_type, ...totals },
     pickle,
     pytorch,
+    onnx,
     ...identity
   } = report;
   const headlineKeys = new Set([
@@ -125,6 +154,47 @@ const summarizeModel = (
             }))(boundedList(pytorch.records, SUMMARY_RECORD_LIMIT)),
             record_count: pytorch.records.length,
             storage_count: pytorch.storages.length,
+          },
+        }),
+    ...(onnx === undefined
+      ? {}
+      : {
+          onnx: {
+            producer_name: onnx.producer_name,
+            producer_version: onnx.producer_version,
+            domain: onnx.domain,
+            model_version: onnx.model_version,
+            doc_string:
+              onnx.doc_string !== null &&
+              onnx.doc_string.length <= HEADLINE_TEXT_LIMIT
+                ? onnx.doc_string
+                : null,
+            graph_name: onnx.graph_name,
+            ...(({ items, omitted }) => ({
+              opsets: [...items],
+              opsets_omitted: omitted,
+            }))(boundedList(onnx.opsets, SUMMARY_RECORD_LIMIT)),
+            opset_count: onnx.opsets.length,
+            ...(({ items, omitted }) => ({
+              inputs: [...items],
+              inputs_omitted: omitted,
+            }))(boundedList(onnx.inputs, SUMMARY_RECORD_LIMIT)),
+            input_count: onnx.inputs.length,
+            ...(({ items, omitted }) => ({
+              outputs: [...items],
+              outputs_omitted: omitted,
+            }))(boundedList(onnx.outputs, SUMMARY_RECORD_LIMIT)),
+            output_count: onnx.outputs.length,
+            ...(({ items, omitted }) => ({
+              operators: [...items],
+              operators_omitted: omitted,
+            }))(boundedList(onnx.operators, SUMMARY_RECORD_LIMIT)),
+            operator_count: onnx.operators.length,
+            ...(({ items, omitted }) => ({
+              external_initializers: [...items],
+              external_initializers_omitted: omitted,
+            }))(boundedList(onnx.external_initializers, SUMMARY_RECORD_LIMIT)),
+            external_initializer_count: onnx.external_initializers.length,
           },
         }),
     totals,

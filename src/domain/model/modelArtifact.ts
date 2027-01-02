@@ -56,7 +56,48 @@ export const modelFormatSchema = z.enum([
   "pytorch-zip",
   "pytorch-legacy",
   "pickle",
+  "onnx",
 ]);
+
+export const onnxOpsetSchema = z.strictObject({
+  domain: z.string(),
+  version: count,
+});
+
+export const onnxValueInfoSchema = z.strictObject({
+  name: z.string(),
+  type: z.string().nullable(),
+  type_id: count.nullable(),
+  shape: z.array(z.string().nullable()).nullable(),
+});
+
+export const onnxOperatorCountSchema = z.strictObject({
+  domain: z.string(),
+  op_type: z.string(),
+  count,
+});
+
+export const onnxExternalInitializerSchema = z.strictObject({
+  name: z.string(),
+  location: z.string(),
+  offset: count.nullable(),
+  length: count.nullable(),
+  checksum: z.string().nullable(),
+});
+
+export const onnxSchema = z.strictObject({
+  producer_name: z.string().nullable(),
+  producer_version: z.string().nullable(),
+  domain: z.string().nullable(),
+  model_version: z.string().nullable(),
+  doc_string: z.string().nullable(),
+  graph_name: z.string().nullable(),
+  opsets: z.array(onnxOpsetSchema),
+  inputs: z.array(onnxValueInfoSchema),
+  outputs: z.array(onnxValueInfoSchema),
+  operators: z.array(onnxOperatorCountSchema),
+  external_initializers: z.array(onnxExternalInitializerSchema),
+});
 
 const pickleStreamSchema = z.strictObject({
   index: count,
@@ -172,6 +213,7 @@ export const modelArtifactObjectSchema = z.strictObject({
   }),
   pickle: pickleSchema.optional(),
   pytorch: pytorchSchema.optional(),
+  onnx: onnxSchema.optional(),
   limitations: z.array(z.string()),
 });
 
@@ -205,6 +247,7 @@ export const modelArtifactPartialSchema = z.strictObject({
   tensors: z.array(modelTensorSchema),
   pickle: pickleSchema.optional(),
   pytorch: pytorchSchema.optional(),
+  onnx: onnxSchema.optional(),
   coverage: z.strictObject({
     header: knownCoverageStatusSchema,
     metadata: z.enum(["not-started", ...knownCoverageStatusSchema.options]),
@@ -277,6 +320,7 @@ export type ModelMetadata = z.infer<typeof modelMetadataSchema>;
 export type ModelArtifactPartial = z.infer<typeof modelArtifactPartialSchema>;
 export type PickleFacts = z.infer<typeof pickleSchema>;
 export type PytorchFacts = z.infer<typeof pytorchSchema>;
+export type OnnxFacts = z.infer<typeof onnxSchema>;
 export type ModelArtifactPartialTensor = z.infer<
   typeof modelArtifactPartialTensorSchema
 >;

@@ -48,7 +48,9 @@ export const createModelArtifactEvidence = (
       confidence: "observed",
       locations: [
         { kind: "artifact-path", path: source.path },
-        ...(interrupted || report.format === "pytorch-zip"
+        ...(interrupted ||
+        report.format === "pytorch-zip" ||
+        report.format === "onnx"
           ? []
           : [
               {

@@ -37,7 +37,7 @@ import {
   couldBeGitLfsPointer,
   parseGitLfsPointer,
 } from "../domain/gitLfsPointer.js";
-import { unsupportedInput } from "../domain/parseFailure.js";
+import { ParseFailureError, unsupportedInput } from "../domain/parseFailure.js";
 import { ModelHeaderReader } from "./ModelHeaderReader.js";
 import {
   readPickleFile,
@@ -54,6 +54,7 @@ import {
   readSafetensorsHeader,
   readSafetensorsIndex,
 } from "./SafetensorsHeader.js";
+import { readOnnxModel } from "./OnnxHeader.js";
 import {
   classifyModelPrefix,
   MODEL_FORMAT,
@@ -287,16 +288,13 @@ export class ModelArtifactProvider implements ModelArtifactPort {
             )),
             unindexed_bytes: 0,
           }
-        : {
-            ...(await this.#readHeader(
-              file,
-              container,
-              inspection,
-              size,
-              retainProgress,
-            )),
-            tensors_complete: true,
-          };
+        : await this.#readHeaderOrOnnx(
+            file,
+            container,
+            inspection,
+            size,
+            retainProgress,
+          );
     const { header_sha256, sha256, bytes_read, ...parsed } = parsedWithHashes;
     const hashes = { header_sha256, sha256, bytes_read };
     const after = await file.stat({ bigint: true });
@@ -412,7 +410,9 @@ export class ModelArtifactProvider implements ModelArtifactPort {
             "Facts are file declarations; model behavior, weight values and compatibility with an inference runtime were not verified.",
             parsed.format === "pytorch-zip"
               ? "Header SHA-256 commits only to the uncompressed data.pkl record; file size is a separate observation. Different weights may share these declarations."
-              : "Header SHA-256 commits only to the recorded prefix; file size is a separate observation. Different weights may share these declarations.",
+              : parsed.format === "onnx"
+                ? "Header SHA-256 commits only to ONNX declaration bytes in file order, excluding skipped initializer weight payloads; file size is a separate observation. Different weights may share these declarations."
+                : "Header SHA-256 commits only to the recorded prefix; file size is a separate observation. Different weights may share these declarations.",
             ...(input.hash === "header"
               ? [
                   "Full-file SHA-256 is unknown because tensor data was not read.",
@@ -494,6 +494,95 @@ export class ModelArtifactProvider implements ModelArtifactPort {
           signal,
           retain,
         );
+  }
+
+  async #readHeaderOrOnnx(
+    file: FileHandle,
+    container: "gguf" | "safetensors" | "safetensors-index",
+    inspection: ModelInspection,
+    size: number,
+    retainProgress: (progress: ModelArtifactPartial) => void,
+  ) {
+    try {
+      return {
+        ...(await this.#readHeader(
+          file,
+          container,
+          inspection,
+          size,
+          retainProgress,
+        )),
+        tensors_complete: true,
+      };
+    } catch (cause) {
+      if (
+        container === "safetensors" &&
+        cause instanceof ParseFailureError &&
+        (cause.kind === "unrecognized" ||
+          cause.kind === "malformed" ||
+          cause.kind === "truncated")
+      ) {
+        try {
+          const parsed = await readOnnxModel(
+            file,
+            size,
+            inspection.input.hash === "full",
+            inspection.reportBudget,
+            inspection.signal,
+            (declarations) => {
+              retainProgress({
+                kind: "model-artifact-partial",
+                artifact: {
+                  path: inspection.input.path,
+                  observed_file_size: size,
+                  header_sha256: null,
+                  sha256: null,
+                  file_identity: "unverified",
+                },
+                format: "onnx",
+                version: declarations.version,
+                byte_order: null,
+                alignment: null,
+                declared_metadata_count: declarations.metadata.length,
+                declared_tensor_count: declarations.tensors.length,
+                metadata: declarations.metadata,
+                tensor_declarations: [],
+                tensors: declarations.tensors,
+                onnx: declarations.onnx,
+                coverage: {
+                  header: "complete",
+                  metadata: "complete",
+                  tensors: declarations.tensors_complete
+                    ? "complete"
+                    : "partial",
+                },
+                limitations: [
+                  "Full-file hashing did not complete; the full-file SHA-256 and final file identity are unknown.",
+                  "No model behavior or tensor payload values were interpreted.",
+                  ...declarations.limitations,
+                ],
+              });
+            },
+          );
+          const { tensors_complete, ...rest } = parsed;
+          return {
+            ...rest,
+            tensors_complete,
+            unindexed_bytes: 0,
+          };
+        } catch (onnxCause) {
+          if (
+            cause.kind !== "unrecognized" ||
+            (onnxCause instanceof ParseFailureError &&
+              onnxCause.kind === "unrecognized")
+          ) {
+            throw cause;
+          }
+          throw onnxCause;
+        }
+      }
+      throw cause;
+    }
   }
 
   async #readHeader(
