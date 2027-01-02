@@ -3,6 +3,7 @@ import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.
 import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { AbortedWait, waitForAbortable } from "./AbortablePromise.js";
 import { jsonValueSchema } from "../domain/jsonValue.js";
 import {
   unknownTarget,
@@ -40,9 +41,14 @@ export const retryDebuggerStartupFileCleanup = async ({
   provider,
   operation,
   resources,
-}: DebuggerStartupFileContext): Promise<Result<null, AnalysisError>> => {
+  signal,
+}: DebuggerStartupFileContext & {
+  readonly signal?: AbortSignal | undefined;
+}): Promise<Result<null, AnalysisError>> => {
   try {
-    await resources.retryCleanup();
+    const cleanup = await waitForAbortable(resources.retryCleanup(), signal);
+    if (cleanup instanceof AbortedWait)
+      return err(cancelledBy(operation, cleanup));
     return ok(null);
   } catch (cause: unknown) {
     const failure = new ProviderCleanupError(

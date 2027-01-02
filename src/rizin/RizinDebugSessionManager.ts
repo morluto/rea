@@ -338,6 +338,7 @@ export class RizinDebugSessionManager {
       provider: "rizin",
       operation: "start_rizin_debug_session",
       resources: this.#startupResources,
+      signal,
     });
     if (!files.ok) return files;
     try {

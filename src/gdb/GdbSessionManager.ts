@@ -503,7 +503,7 @@ export class GdbSessionManager {
             : "Persistent GDB sessions are available only on Linux because REA verifies live inferior output descriptors through /proc.",
         ),
       );
-    const files = await this.#retryStartupFileCleanup();
+    const files = await this.#retryStartupFileCleanup(signal);
     if (!files.ok) return files;
     const occupied = this.#sessions.occupied();
     if (occupied >= this.#maxSessions.value)
@@ -1399,11 +1399,14 @@ export class GdbSessionManager {
     return !files.ok ? files : sessions;
   }
 
-  #retryStartupFileCleanup(): Promise<Result<null, AnalysisError>> {
+  #retryStartupFileCleanup(
+    signal?: AbortSignal,
+  ): Promise<Result<null, AnalysisError>> {
     return retryDebuggerStartupFileCleanup({
       provider: "gdb",
       operation: "start_gdb_session",
       resources: this.#startupResources,
+      signal,
     });
   }
 

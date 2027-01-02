@@ -1,7 +1,9 @@
 import { open, realpath, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { createInjectedProcess } from "./RizinDebugSessionCoverage.fixtures.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { GdbSessionManager } from "../../../src/gdb/GdbSessionManager.js";
@@ -243,6 +245,72 @@ const startWithLaunchFile = async (
   expect(spawnProcess).not.toHaveBeenCalled();
   return { manager, started, operation: "start_rizin_debug_session" };
 };
+
+it.skipIf(process.platform === "win32").each(["rizin", "gdb"] as const)(
+  "cancels a %s session start waiting for retained launch-file cleanup",
+  async (debuggerName) => {
+    const directory = await createTestTempDirectory(
+      "rea-debugger-launch-cancel-",
+    );
+    const launchFile = join(directory, "target.bin");
+    await writeFile(launchFile, "launch bytes");
+    const retryGate = createDeferred<void>();
+    const retryEntered = createDeferred<void>();
+    let closeCalls = 0;
+    await instrumentDescriptor(launchFile, (handle, close) => {
+      vi.spyOn(handle, "close").mockImplementation(async () => {
+        closeCalls += 1;
+        if (closeCalls === 1) throw new Error("launch file close refused");
+        if (closeCalls === 2) {
+          retryEntered.resolve();
+          await retryGate.promise;
+        }
+        await close();
+      });
+    });
+    const spawnProcess = vi.fn(() => {
+      throw new Error("must not spawn before file observation settles");
+    });
+    const options = { platform: "linux" as const, spawnProcess };
+    const manager =
+      debuggerName === "gdb"
+        ? new GdbSessionManager(options)
+        : new RizinDebugSessionManager({}, options);
+    const tty =
+      debuggerName === "rizin" ? await rizinTestInferiorTty() : undefined;
+    const start = (signal?: AbortSignal) =>
+      manager instanceof GdbSessionManager
+        ? manager.start(signal, { executable: launchFile })
+        : manager.start({ path: launchFile, inferior_tty: tty! }, signal);
+    const first = await start();
+    if (first.ok) throw new Error("expected the failed close to fail start");
+    expect(first.error.cleanupIncomplete).toBe(true);
+    expect(closeCalls).toBe(1);
+    const controller = new AbortController();
+    const reason = {
+      requested: "cancel start while launch file cleanup retries",
+    };
+    const pending = start(controller.signal);
+    await retryEntered.promise;
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      pending,
+      nextTurn("waiting for retained launch file cleanup retry" as const),
+    ]);
+    retryGate.resolve();
+    if (typeof outcome === "string") throw new Error(outcome);
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.error).toMatchObject({
+      _tag: "AnalysisCancelledError",
+      cause: reason,
+    });
+    expect(spawnProcess).not.toHaveBeenCalled();
+    expect(closeCalls).toBe(2);
+    await manager.closeAll();
+    expect(first.error.cleanupIncomplete).toBe(false);
+  },
+);
 
 it.skipIf(process.platform === "win32").each(["rizin", "gdb"] as const)(
   "keeps the %s launch file read failure when its descriptor close also fails",
