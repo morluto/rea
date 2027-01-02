@@ -46,6 +46,7 @@ export const MCP_REGISTRATION_CLIENT_ALIASES: Readonly<
   "kimi-code": ["kimi"],
   "kiro-cli": ["kiro"],
   mastracode: ["mastra"],
+  "muse-code": ["muse-code"],
   pi: ["pi-agent"],
   vscode: ["vscode_local"],
   windsurf: ["codeium", "cascade"],
@@ -63,9 +64,7 @@ export const resolveMcpRegistrationClientId = (
   if (isMcpRegistrationClientId(lower)) return lower;
   return Object.keys(MCP_REGISTRATION_CLIENTS)
     .filter(isMcpRegistrationClientId)
-    .find((id) =>
-      (MCP_REGISTRATION_CLIENT_ALIASES[id] ?? []).includes(lower),
-    );
+    .find((id) => (MCP_REGISTRATION_CLIENT_ALIASES[id] ?? []).includes(lower));
 };
 
 export const MCP_REGISTRATION_AGENT_VALUES: readonly string[] = [

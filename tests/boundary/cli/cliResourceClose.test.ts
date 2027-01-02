@@ -16,14 +16,7 @@ it.each([
   },
   {
     name: "MCP registration",
-    args: [
-      "mcp",
-      "add",
-      "--agent",
-      "amp",
-      "--command",
-      "fixture-mcp",
-    ],
+    args: ["mcp", "add", "--agent", "amp", "--command", "fixture-mcp"],
     exitCode: 0,
   },
 ])(
