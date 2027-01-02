@@ -656,7 +656,6 @@ it("preserves OrderedDict tensor names and keeps the last duplicate key when con
     report.pickle?.callables.find(
       (entry) => entry.name === "collections.OrderedDict",
     ),
-    // Two tensorRebuild fixtures each emit GLOBAL+REDUCE (4), plus 1 for INST.
   ).toMatchObject({ references: 5 });
 });
 
