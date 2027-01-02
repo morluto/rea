@@ -118,6 +118,41 @@ it.each([
   });
 });
 
+it("applies zero and negative output limits to inflateFirstGzipMember", () => {
+  const empty = gzipSync("");
+  const oneByte = gzipSync("x");
+  const twoBytes = gzipSync("xy");
+  const emptyBadCrc = Buffer.from(empty);
+  emptyBadCrc[empty.length - 8]! ^= 1;
+
+  expect(inflateFirstGzipMember(empty, 0)).toEqual({
+    ok: true,
+    value: { output: Buffer.alloc(0), end: empty.length },
+  });
+  expect(inflateFirstGzipMember(oneByte, 0)).toEqual({
+    ok: false,
+    error: "too_large",
+  });
+  expect(inflateFirstGzipMember(twoBytes, 0)).toEqual({
+    ok: false,
+    error: "too_large",
+  });
+  expect(inflateFirstGzipMember(empty, -1)).toEqual({
+    ok: false,
+    error: "too_large",
+  });
+  expect(inflateFirstGzipMember(emptyBadCrc, 0)).toEqual({
+    ok: false,
+    error: "unreadable",
+  });
+  expect(
+    inflateFirstGzipMember(empty.subarray(0, empty.length - 1), 0),
+  ).toEqual({
+    ok: false,
+    error: "truncated",
+  });
+});
+
 it("joins many short gzip members that other bytes follow", () => {
   const text = Buffer.from(
     Array.from({ length: 2000 }, (_, index) => index % 251),
