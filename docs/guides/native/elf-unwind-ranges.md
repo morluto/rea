@@ -224,9 +224,11 @@ stay partial because relocations are not applied.
 The selected file is limited to 64 MiB by default (512 MiB maximum).
 `max_ranges` defaults to 8192 and caps at 65536. That ceiling applies
 separately to CIE records and to FDEs. Exceeding either budget fails without
-partial success. One page returns at most 4096 ranges. Symbol lookup stops
-after 65536 entries across `.symtab` and `.dynsym` combined. Reaching that
-cap keeps `coverage.status` at `partial`. Only symbols at decoded FDE
+partial success. One page returns at most 4096 ranges. Symbol lookup reads
+every entry of `.symtab` and `.dynsym`. Together they can name no more
+entries than the file holds, its size divided by the symbol entry size.
+Tables that overlap and declare more stop the lookup at that count, with a
+limitation, and keep `coverage.status` at `partial`. Only symbols at decoded FDE
 starts are kept, and a name is decoded only for a returned range. The names
 on one page share `max_text_bytes` (16 MiB by default, 256 MiB maximum); a
 page that exceeds it fails without partial success with `details.limit` naming

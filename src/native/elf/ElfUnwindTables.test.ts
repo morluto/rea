@@ -769,29 +769,44 @@ it("leaves .eh_frame datarel pointers unresolved when no GOT is declared", async
   );
 });
 
-it("caps symbol lookup across .symtab and .dynsym together", async () => {
+it("names a function whose symbol follows 65,536 entries across .symtab and .dynsym", async () => {
   const report = await parse(
-    elfUnwindFixture({ header: "match", symbolCap: true }),
+    elfUnwindFixture({ header: "match", manySymbols: true }),
   );
-  expect(report.ranges).toHaveLength(2);
+  expect(report.ranges.map((range) => range.symbol?.text ?? null)).toEqual([
+    "alpha",
+    null,
+  ]);
   expect(report.coverage).toMatchObject({
-    status: "partial",
-    ranges_with_symbols: 0,
+    status: "complete",
+    ranges_with_symbols: 1,
   });
+});
+
+it("stops symbol lookup when symbol tables declare more entries than the file holds", async () => {
+  const bytes = elfUnwindFixture({ header: "match", manySymbols: true });
+  const symtab = findSection(bytes, ".symtab");
+  bytes.writeBigUInt64LE(0n, symtab.headerOffset + 24);
+  bytes.writeBigUInt64LE(
+    BigInt(Math.floor(bytes.length / 24) * 24),
+    symtab.headerOffset + 32,
+  );
+  const report = await parse(bytes);
+  expect(report.coverage.status).toBe("partial");
   expect(report.limitations).toContain(
-    "Symbol tables were capped at 65536 combined entries.",
+    `Symbol tables declare more entries than the file holds; lookup stopped after ${String(Math.floor(bytes.length / 24))} combined entries.`,
   );
 });
 
 it("keeps the symbol scan allowance for later tables when an earlier table has no string table", async () => {
-  const bytes = elfUnwindFixture({ header: "match", symbolCap: true });
+  const bytes = elfUnwindFixture({ header: "match", manySymbols: true });
   const section = findSection(bytes, ".symtab");
   bytes.writeUInt32LE(0, section.headerOffset + 40);
   const report = await parse(bytes);
   expect(report.ranges[0]?.symbol?.text).toBe("alpha");
   expect(report.coverage.status).toBe("partial");
-  expect(report.limitations).not.toContain(
-    "Symbol tables were capped at 65536 combined entries.",
+  expect(report.limitations).not.toContainEqual(
+    expect.stringContaining("lookup stopped"),
   );
 });
 
@@ -1285,6 +1300,42 @@ it("scans and decodes a symbol name shared by many symbols once, only for FDE st
     lengths.filter((length) => length === 60000).length;
   expect(shared(stringTable.observed)).toBe(1);
   expect(shared(stringTable.decoded)).toBe(1);
+});
+
+it("reads one name for many aliases at one FDE start that name different strings", async () => {
+  const aliases = 4096;
+  const bytes = elfUnwindFixture({
+    header: "match",
+    sharedName: { symbols: aliases, bytes: 60000 },
+  });
+  const { offset: symbols } = findSection(bytes, ".symtab");
+  const { offset: strings, headerOffset } = findSection(bytes, ".strtab");
+  const size = Number(bytes.readBigUInt64LE(headerOffset + 32));
+  for (let index = 1; index <= aliases; index += 1) {
+    const at = symbols + index * 24;
+    bytes.writeUInt32LE(aliases + 1 - index, at);
+    bytes.writeBigUInt64LE(BigInt(UNWIND_FN_A), at + 8);
+  }
+  const reads: number[] = [];
+  const report = await parse(bytes, { limit: 1 }, async (at, length) => {
+    if (at >= strings && at < strings + size) reads.push(at);
+    return bytes.subarray(at, at + length);
+  });
+  expect(report.ranges[0]?.symbol?.text).toBe("n".repeat(60001 - aliases));
+  expect(reads).toEqual([strings + aliases, strings + aliases]);
+});
+
+it("names an FDE start from a named alias after an unnamed function symbol", async () => {
+  const bytes = elfUnwindFixture({
+    header: "match",
+    sharedName: { symbols: 2, bytes: 8 },
+  });
+  const { offset: symbols } = findSection(bytes, ".symtab");
+  bytes.writeUInt32LE(0, symbols + 24);
+  bytes.writeBigUInt64LE(BigInt(UNWIND_FN_A), symbols + 24 + 8);
+  bytes.writeBigUInt64LE(BigInt(UNWIND_FN_A), symbols + 48 + 8);
+  const report = await parse(bytes, { limit: 1 });
+  expect(report.ranges[0]?.symbol?.text).toBe("n".repeat(8));
 });
 
 it("skips an FDE whose initial location is indirect instead of reporting the pointer slot", async () => {

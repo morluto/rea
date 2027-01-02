@@ -28,7 +28,6 @@ import { elfObjectTypeName } from "../../domain/native/elfNotes.js";
 import {
   ELF_UNWIND_LIMITATIONS,
   elfEhPointerEncodingName,
-  MAX_ELF_UNWIND_SYMBOLS,
   type ElfUnwindLimitationCode,
   type ElfUnwindRanges,
   type elfUnwindRangesSchema,
@@ -1062,10 +1061,13 @@ function* elfUnwindRangesSteps(
 
   const wantedStarts = new Set<bigint>();
   for (const range of ranges) wantedStarts.add(range.startValue);
-  const symbols = yield* scanSymbols(directory, wantedStarts, signal, {
-    fail,
-    note,
-  });
+  const symbols = yield* scanSymbols(
+    directory,
+    fileBytes,
+    wantedStarts,
+    signal,
+    { fail, note },
+  );
   if (relocatable) fail("Relocations are not applied.");
   const pageRanges = ranges.slice(input.offset, input.offset + input.limit);
   const containingSection = containingSectionIndex(
@@ -1815,6 +1817,7 @@ interface MatchedSymbol {
 
 function* scanSymbols(
   directory: ElfSectionDirectory,
+  fileBytes: number,
   wanted: ReadonlySet<bigint>,
   signal: AbortSignal | undefined,
   report: {
@@ -1832,7 +1835,9 @@ function* scanSymbols(
   const byIndex = new Map<number, NativeSection>();
   for (const section of directory.sections)
     if (!byIndex.has(section.index)) byIndex.set(section.index, section);
-  let remaining = MAX_ELF_UNWIND_SYMBOLS;
+  const attempted = new Map<bigint, number>();
+  const fileEntries = Math.floor(fileBytes / standard);
+  let remaining = fileEntries;
   for (const table of tables) {
     assertArtifactReadActive(signal);
     if (table.compressed) {
@@ -1866,7 +1871,7 @@ function* scanSymbols(
     let count = Math.floor(size / width);
     if (count > remaining) {
       fail(
-        `Symbol tables were capped at ${String(MAX_ELF_UNWIND_SYMBOLS)} combined entries.`,
+        `Symbol tables declare more entries than the file holds; lookup stopped after ${String(fileEntries)} combined entries.`,
       );
       count = remaining;
     }
@@ -1925,7 +1930,12 @@ function* scanSymbols(
         directory.little,
       );
       if (isArm && symbolType !== STT_NOTYPE) address &= ~1n;
-      if (!wanted.has(address)) continue;
+      if (!wanted.has(address) || nameOffset === 0) continue;
+      const score =
+        (symbolType === STT_FUNC ? 4 : symbolType === STT_GNU_IFUNC ? 2 : 0) +
+        symtabBonus;
+      if (score <= (attempted.get(address) ?? -1)) continue;
+      attempted.set(address, score);
       let name = names.get(nameOffset);
       if (name === undefined) {
         name = null;
@@ -1977,16 +1987,11 @@ function* scanSymbols(
         continue;
       }
       if (name.contentBytes === 0) continue;
-      const score =
-        (symbolType === STT_FUNC ? 4 : symbolType === STT_GNU_IFUNC ? 2 : 0) +
-        symtabBonus;
-      const previous = found.get(address);
-      if (previous === undefined || score > previous.score)
-        found.set(address, {
-          name,
-          score,
-          ifunc: symbolType === STT_GNU_IFUNC,
-        });
+      found.set(address, {
+        name,
+        score,
+        ifunc: symbolType === STT_GNU_IFUNC,
+      });
     }
   }
   for (const item of found.values()) {
