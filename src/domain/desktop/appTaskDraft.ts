@@ -147,11 +147,13 @@ const bulkEditKeepsSharedLines = (
   return shorter.length === 0 || next > 0;
 };
 
-const rewriteSample = (added: readonly string[]): string[] => {
+const sampleAddedLines = (
+  added: readonly string[],
+  slots: number,
+): string[] => {
   const lines = added.filter(
     (line) => line.length <= MAX_CHARS && line.trim() !== "",
   );
-  const slots = MAX_SUGGESTIONS - 1;
   if (lines.length <= slots) return lines;
   const step = (lines.length - 1) / (slots - 1);
   return Array.from({ length: slots }, (_, i) => lines[Math.round(i * step)]!);
@@ -178,11 +180,13 @@ const textSuggestions = (
   const shared = truncated
     ? []
     : sharedLineCounts(before, after).filter(({ line }) => /\p{L}/u.test(line));
-  const sampleRewrite = !truncated && !canListRemovals && shared.length === 0;
+  const limit = MAX_SUGGESTIONS - (baseline.present ? 0 : 1);
+  const listRemovals = canListRemovals && gone.length > 0;
+  const sampleSlots = limit - 1 - Number(listRemovals);
   const listed = canListAdditions
     ? added
-    : sampleRewrite
-      ? rewriteSample(added)
+    : !truncated && shared.length === 0
+      ? sampleAddedLines(added, sampleSlots)
       : [];
   const gained =
     listed.length > 0
@@ -213,14 +217,13 @@ const textSuggestions = (
   const shorter = equals < beforeLines.length;
   const countRemovals = shorter && !canListRemovals;
   if (!truncated || empty) {
-    if (canListRemovals && gone.length > 0)
+    if (listRemovals)
       suggestions.push({ kind: "lines_absent", file, lines: gone });
     for (const { line, final: n } of shared)
       suggestions.push({ kind: "line_count", file, exact: line, equals: n });
     if (countRemovals)
       suggestions.unshift({ kind: "line_count", file, contains: "", equals });
   }
-  const limit = MAX_SUGGESTIONS - (baseline.present ? 0 : 1);
   const slots = limit - suggestions.length;
   const counts = truncated ? undefined : after;
   suggestions.unshift(

@@ -222,22 +222,38 @@ it.each([
   expect(accepts(updated.filter((line) => line !== omitted))).toBe(false);
 });
 
-it("leaves room for the total when every sampled price repeats", () => {
-  const items = (price: number) =>
-    Array.from({ length: 30 }, (_, i) => `R${i},${price}`);
-  const file = "Documents/prices.csv";
-  const old = items(10);
-  const updated = items(20);
-  const after = text(...updated, ...updated);
-  const { suggested } = draftFile(file, "text", text(...old), after);
-  expect(suggested.length).toBeLessThanOrEqual(10);
-  expect(passingChecks(file, after, suggested, "text").every(Boolean)).toBe(
-    true,
-  );
-  expect(
-    passingChecks(file, text(...after.lines, "extra,10"), suggested, "text"),
-  ).toContain(false);
-});
+it.each(["rewrite", "create", "replace placeholder"])(
+  "keeps the total when sampled prices repeat (%s)",
+  (edit) => {
+    const items = (price: number) =>
+      Array.from({ length: 30 }, (_, i) => `R${i},${price}`);
+    const file = "Documents/prices.csv";
+    const before =
+      edit === "create"
+        ? null
+        : edit === "rewrite"
+          ? text(...items(10))
+          : text("pending");
+    const updated = items(20);
+    const after = text(...updated, ...updated);
+    const { suggested } = draftFile(file, "text", before, after);
+    const passes = (view: JsonValue) =>
+      passingChecks(file, view, suggested, "text").every(Boolean);
+
+    expect(suggested.length).toBeLessThanOrEqual(10);
+    expect(passes(after)).toBe(true);
+    expect(passes(text(...after.lines, "extra,10"))).toBe(false);
+    expect(passes(text("R0,10", ...after.lines.slice(1)))).toBe(false);
+    if (edit === "create")
+      expect(suggested).toContainEqual({ kind: "file_present", file });
+    if (edit === "replace placeholder")
+      expect(suggested).toContainEqual({
+        kind: "lines_absent",
+        file,
+        lines: ["pending"],
+      });
+  },
+);
 
 it("omits an unchanged total if no short new line can distinguish the rewrite", () => {
   const batch = (prefix: string) =>
@@ -309,6 +325,9 @@ describe("draftTaskFiles for bulk text exports", () => {
     const passes = (view: JsonValue) =>
       passingChecks(file, view, suggested, "text").every(Boolean);
     expect(passes(after)).toBe(true);
+    const wrong = rows.map((line) => line.replace("A", "B"));
+    expect(passes(text("Order,Total", ...wrong))).toBe(false);
+    expect(passes(text("Order,Total", ...rows.with(-1, "B10,5")))).toBe(false);
     expect(passes(text("Order,Total"))).toBe(false);
     expect(passes(text())).toBe(false);
     expect(passes(text("Order,Total", ...rows.slice(1)))).toBe(false);

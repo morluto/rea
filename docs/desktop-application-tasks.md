@@ -119,15 +119,16 @@ operation `describe_desktop_application_task` and predicate type
   the header. Removing the pending rows alone fails. When the total stays
   the same, the draft includes it only alongside a check for a change,
   such as the removal of the pending rows.
-  If more than ten distinct lines disappear and more than ten distinct
-  new lines take their place, the total alone cannot verify the new
-  content. When both views are complete and no shared line supplies
-  a count check, the draft samples up to nine distinct new lines, leaving
-  one slot for the total. It skips blank lines and lines longer than
-  2,000 characters and spaces the sample from the first eligible line to
-  the last. Updating every price in a 250-row CSV, for example, checks
-  both the row count and selected prices. A wrong price outside the
-  sample can still pass. Add checks for any other rows that matter.
+  With more than ten distinct new lines, the total alone can accept a
+  different batch of the same size. When both views are complete and no
+  shared line supplies a count check, the draft samples up to nine new
+  lines, leaving room for the total. It samples up to eight when it also
+  needs a file presence or removal check. This applies to new files,
+  additions and replacements. The sample spans the first eligible line
+  through the last, skipping blank lines and lines over 2,000 characters.
+  For example, exporting 250 orders checks selected orders as well as
+  the row count. Changes outside the sample and reordered rows can still
+  pass. Add checks for any other rows that matter.
   If the file grows or shrinks by more than ten lines, the draft also
   checks the total when both views are complete and a check slot remains.
   Unless the shorter view is empty, this rule requires at least one shared
