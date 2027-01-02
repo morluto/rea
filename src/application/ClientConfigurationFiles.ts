@@ -1885,22 +1885,40 @@ export const mimoCodeEarlierUserOverrideEntry = (
     : effectiveClientServer(merged, PRODUCT_IDENTITY.mcpServerKey);
 };
 
-const mimoCodeSelectedRemoteRefusal = (
+const mimoCodeRemoteTransportRefusal = (
+  client: Pick<SetupClient, "configPath" | "configPaths">,
   writePath: string,
   sources: readonly ClientConfigurationSource[],
 ): string | undefined => {
-  const target = sources.find(({ sourcePath }) => sourcePath === writePath);
-  const entry =
-    target === undefined
-      ? undefined
-      : effectiveClientServer(target, PRODUCT_IDENTITY.mcpServerKey);
+  const paths = client.configPaths ?? [client.configPath];
+  const writeIndex = paths.indexOf(writePath);
+  if (writeIndex < 0) return undefined;
+  const layers = sources.flatMap((source) => {
+    const path = source.sourcePath;
+    const index = path === undefined ? -1 : paths.indexOf(path);
+    if (path === undefined || index < 0 || index > writeIndex) return [];
+    const entry = effectiveClientServer(source, PRODUCT_IDENTITY.mcpServerKey);
+    return isRecord(entry) ? [{ path, entry }] : [];
+  });
+  const target = layers.findLast(({ path }) => path === writePath)?.entry;
   if (
-    !isRecord(entry) ||
-    (!Object.hasOwn(entry, "url") &&
-      (entry.type === undefined || entry.type === "local"))
+    target !== undefined &&
+    Object.hasOwn(target, "command") &&
+    !Object.hasOwn(target, "url") &&
+    (target.type === undefined || target.type === "local")
   )
     return undefined;
-  return `MiMo Code user configuration in ${writePath} defines the "${PRODUCT_IDENTITY.mcpServerKey}" registration with a non-local transport, so writing it would replace that registration instead of repairing REA's local entry. Rename or remove the "${PRODUCT_IDENTITY.mcpServerKey}" registration in ${writePath}, then rerun.`;
+  const urlLayer = layers.findLast(({ entry }) => Object.hasOwn(entry, "url"));
+  const typeLayer = layers.findLast(({ entry }) =>
+    Object.hasOwn(entry, "type"),
+  );
+  const declaring =
+    urlLayer ??
+    (typeLayer !== undefined && typeLayer.entry.type !== "local"
+      ? typeLayer
+      : undefined);
+  if (declaring === undefined) return undefined;
+  return `MiMo Code user configuration in ${declaring.path} defines the "${PRODUCT_IDENTITY.mcpServerKey}" registration with a non-local transport, so writing ${writePath} would replace that registration instead of repairing REA's local entry. Rename or remove the "${PRODUCT_IDENTITY.mcpServerKey}" registration in ${declaring.path}, then rerun.`;
 };
 
 const mimoCodeEarlierOverrideRefusal = ({
@@ -1973,8 +1991,23 @@ export const mimoCodeBaselineWriteClient = async (
   resources?: ArtifactResourceScope,
 ): Promise<Result<MimoCodeBaselineWrite, ClientConfigurationFileError>> => {
   const overrides = new Set(client.openCodeUserOverridePaths ?? []);
-  if (client.format !== "mimo_code" || !overrides.has(client.configPath))
-    return ok({ client });
+  if (client.format !== "mimo_code") return ok({ client });
+  if (!overrides.has(client.configPath)) {
+    if (client.configPathError !== undefined) return ok({ client });
+    const files = await readClientConfigurationFiles(
+      client,
+      resources,
+      platform,
+      { writeOverrides: explicitEnvironment },
+    );
+    if (!files.ok) return files;
+    const refusal = mimoCodeRemoteTransportRefusal(
+      client,
+      client.configPath,
+      files.value,
+    );
+    return ok(refusal === undefined ? { client } : { client, refusal });
+  }
   const lowerPath = (client.configPaths ?? [])
     .filter((path) => !overrides.has(path))
     .at(-1);
@@ -1994,12 +2027,12 @@ export const mimoCodeBaselineWriteClient = async (
   );
   if (!files.ok) return files;
   const sources = files.value;
-  const selectedRemote = mimoCodeSelectedRemoteRefusal(
+  const remote = mimoCodeRemoteTransportRefusal(
+    client,
     client.configPath,
     sources,
   );
-  if (selectedRemote !== undefined)
-    return ok({ client, refusal: selectedRemote });
+  if (remote !== undefined) return ok({ client, refusal: remote });
   if (project.value === undefined) {
     const refusal = mimoCodeEarlierOverrideRefusal({
       client,
@@ -2270,18 +2303,16 @@ export const mimoCodePostProjectWriteBlocker = async ({
   readonly owned: (entry: unknown) => boolean;
   readonly resources?: ArtifactResourceScope | undefined;
 }): Promise<Result<string | undefined, ClientConfigurationFileError>> => {
-  if (
-    client.format !== "mimo_code" ||
-    !(client.openCodeUserOverridePaths ?? []).includes(writePath)
-  )
+  if (client.format !== "mimo_code") return ok(undefined);
+  const remote = mimoCodeRemoteTransportRefusal(client, writePath, sources);
+  if (remote !== undefined) return ok(remote);
+  if (!(client.openCodeUserOverridePaths ?? []).includes(writePath))
     return ok(undefined);
   const target = sources.find(({ sourcePath }) => sourcePath === writePath);
   const targetEntry =
     target === undefined
       ? undefined
       : effectiveClientServer(target, PRODUCT_IDENTITY.mcpServerKey);
-  const selectedRemote = mimoCodeSelectedRemoteRefusal(writePath, sources);
-  if (selectedRemote !== undefined) return ok(selectedRemote);
   if (
     isRecord(targetEntry) &&
     (Object.hasOwn(targetEntry, "command") || Object.hasOwn(targetEntry, "url"))

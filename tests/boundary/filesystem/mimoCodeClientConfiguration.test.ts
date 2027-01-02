@@ -4775,3 +4775,165 @@ it("retains the baseline path and backup when the mcp add refresh fails", async 
   expect(baseline.mcp.rea).toMatchObject({ command });
   expect(await readFile(override, "utf8")).toBe(overrideText);
 });
+
+it("refuses a selected global remote row over an owned lower launcher", async () => {
+  const writeFixture = async (home: string) => {
+    const root = join(home, ".config", "mimocode");
+    await mkdir(root, { recursive: true });
+    const lowerText = JSON.stringify({
+      mcp: { rea: { type: "local", command, enabled: true } },
+    });
+    await writeFile(join(root, "config.json"), lowerText);
+    const target = join(root, "mimocode.jsonc");
+    const targetText = JSON.stringify({
+      mcp: {
+        rea: {
+          type: "remote",
+          url: "https://example.invalid/mcp",
+          enabled: true,
+        },
+      },
+    });
+    await writeFile(target, targetText);
+    const project = join(home, "project");
+    await mkdir(project, { recursive: true });
+    await writeFile(join(project, ".git"), "gitdir: elsewhere\n");
+    return {
+      project,
+      lower: join(root, "config.json"),
+      lowerText,
+      target,
+      targetText,
+    };
+  };
+
+  const home = await createTestTempDirectory("rea-mimo-global-remote-");
+  const fixture = await writeFixture(home);
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(fixture.project);
+  try {
+    const row = await mimoRow(home);
+    if (row === undefined) throw new Error("MiMo Code row is missing");
+    expect(row.configPath).toBe(fixture.target);
+    const configured = await configureClientConfiguration(row, {}, command);
+    expect(configured).toMatchObject({
+      status: "failed",
+      reason: "registration_ownership",
+    });
+    if (
+      configured.status === "failed" &&
+      configured.reason === "registration_ownership"
+    )
+      expect(configured.detail).toContain(fixture.target);
+    const inspection = await inspectClientConfiguration(row, {}, command);
+    expect(inspection).toMatchObject({ status: "invalid" });
+    if (inspection.status === "invalid")
+      expect(inspection.remediation).toContain(fixture.target);
+  } finally {
+    cwd.mockRestore();
+  }
+  expect(await readFile(fixture.target, "utf8")).toBe(fixture.targetText);
+  expect(await readFile(fixture.lower, "utf8")).toBe(fixture.lowerText);
+
+  const addHome = await createTestTempDirectory("rea-mimo-global-remote-add-");
+  const add = await writeFixture(addHome);
+  const selected = await resolveMcpRegistrationClients(
+    {
+      agents: ["mimo-code"],
+      global: true,
+      cwd: add.project,
+      home: addHome,
+      platform,
+      environment: {},
+    },
+    new ArtifactResourceScope(),
+  );
+  if (!selected.ok) throw selected.error;
+  const client = selected.value[0];
+  if (client === undefined) throw new Error("MiMo Code client is missing");
+  expect(client.configPath).toBe(add.target);
+  const addCwd = vi.spyOn(process, "cwd").mockReturnValue(add.project);
+  const resources = new ArtifactResourceScope();
+  let registered;
+  let prepared;
+  try {
+    prepared = await prepareRegistration(
+      client.configPath,
+      client,
+      { command: command[0] ?? "", args: command.slice(1) },
+      platform,
+      {},
+    );
+    registered = await registerMcpClient(
+      client,
+      { command: command[0] ?? "", args: command.slice(1) },
+      undefined,
+      resources,
+      platform,
+      {},
+    );
+  } finally {
+    addCwd.mockRestore();
+    await resources.close();
+  }
+  expect(prepared.ok).toBe(false);
+  if (!prepared.ok) expect(prepared.error.message).toContain(add.target);
+  expect(registered.ok).toBe(false);
+  if (!registered.ok) expect(registered.error.message).toContain(add.target);
+  expect(await readFile(add.target, "utf8")).toBe(add.targetText);
+  expect(await readFile(add.lower, "utf8")).toBe(add.lowerText);
+});
+
+it("refuses an earlier global remote row below a fragment target", async () => {
+  const home = await createTestTempDirectory(
+    "rea-mimo-global-remote-fragment-",
+  );
+  const root = join(home, ".config", "mimocode");
+  await mkdir(root, { recursive: true });
+  await writeFile(
+    join(root, "config.json"),
+    JSON.stringify({
+      mcp: { rea: { type: "local", command, enabled: true } },
+    }),
+  );
+  const earlier = join(root, "mimocode.json");
+  const earlierText = JSON.stringify({
+    mcp: {
+      rea: {
+        type: "remote",
+        url: "https://example.invalid/mcp",
+        enabled: true,
+      },
+    },
+  });
+  await writeFile(earlier, earlierText);
+  const target = join(root, "mimocode.jsonc");
+  const targetText = JSON.stringify({ mcp: { rea: { enabled: true } } });
+  await writeFile(target, targetText);
+  const project = join(home, "project");
+  await mkdir(project, { recursive: true });
+  await writeFile(join(project, ".git"), "gitdir: elsewhere\n");
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+  try {
+    const row = await mimoRow(home);
+    if (row === undefined) throw new Error("MiMo Code row is missing");
+    expect(row.configPath).toBe(target);
+    const configured = await configureClientConfiguration(row, {}, command);
+    expect(configured).toMatchObject({
+      status: "failed",
+      reason: "registration_ownership",
+    });
+    if (
+      configured.status === "failed" &&
+      configured.reason === "registration_ownership"
+    )
+      expect(configured.detail).toContain(earlier);
+    const inspection = await inspectClientConfiguration(row, {}, command);
+    expect(inspection).toMatchObject({ status: "invalid" });
+    if (inspection.status === "invalid")
+      expect(inspection.remediation).toContain(earlier);
+  } finally {
+    cwd.mockRestore();
+  }
+  expect(await readFile(earlier, "utf8")).toBe(earlierText);
+  expect(await readFile(target, "utf8")).toBe(targetText);
+});
