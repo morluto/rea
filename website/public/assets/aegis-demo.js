@@ -116,7 +116,7 @@ async function initializeAegisDemo() {
         new URL("../showcase/aegis/test-vectors.json", import.meta.url),
       );
       if (!response.ok) throw new Error("Reference data unavailable");
-      const { vectors } = await response.json();
+      const vectors = readReferenceCases(await response.json());
       let passed = 0;
       for (const vector of vectors) {
         for (const digits of [6, 8]) {
@@ -140,6 +140,23 @@ async function initializeAegisDemo() {
     }
   });
   return refreshLabels;
+}
+
+function readReferenceCases({ vectors }) {
+  const timestamps = new Set([
+    59, 1111111109, 1111111111, 1234567890, 2000000000, 20000000000,
+  ]);
+  const complete =
+    Array.isArray(vectors) &&
+    vectors.length === timestamps.size &&
+    vectors.every(
+      ({ seconds, sha1 }) =>
+        timestamps.delete(seconds) &&
+        typeof sha1 === "string" &&
+        /^\d{8}$/u.test(sha1),
+    );
+  if (!complete) throw new Error("Incomplete reference data");
+  return vectors;
 }
 
 let t = (message, values = {}) =>

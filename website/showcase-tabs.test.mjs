@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { closePagesAfter, launchBrowser } from "./page-fixture.mjs";
+import reference from "./public/showcase/aegis/test-vectors.json" with { type: "json" };
 
 const browser = await launchBrowser();
 
@@ -928,6 +929,38 @@ await test("showcase tabs stay manual without the Web Animations API", async (t)
   assert.deepEqual(errors, []);
   await page.locator("#showcase-tab-hero").press("ArrowRight");
   assert.ok(await page.locator("#showcase-panel-dino").isVisible());
+});
+
+await test("Aegis rejects incomplete reference sets and allows a retry", async (t) => {
+  closePagesAfter(t, browser);
+  const page = await openAegis(browser);
+  const check = page.locator("[data-aegis-check]");
+  const result = page.locator("[data-aegis-check-result]");
+  const { vectors } = reference;
+  for (const cases of [
+    Array(6).fill(vectors[0]),
+    vectors.slice(1),
+    [{ ...vectors[0], seconds: 58 }, ...vectors.slice(1)],
+    [{ ...vectors[0], sha1: "bad" }, ...vectors.slice(1)],
+  ]) {
+    await page.route(
+      "**/test-vectors.json",
+      (route) => route.fulfill({ json: { ...reference, vectors: cases } }),
+      { times: 1 },
+    );
+    await check.click();
+    await page
+      .locator("[data-aegis-check]:not([aria-disabled])")
+      .waitFor({ timeout: 3000 });
+    assert.equal(
+      await result.textContent(),
+      "Could not run the reference checks. Try again.",
+    );
+  }
+  await check.click();
+  await result
+    .filter({ hasText: "12 / 12 checks passed" })
+    .waitFor({ timeout: 5000 });
 });
 
 await test("Aegis reference checks keep keyboard focus and ignore repeated activation", async (t) => {
