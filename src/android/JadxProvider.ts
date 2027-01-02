@@ -11,7 +11,11 @@ import { ArtifactResourceScope } from "../resources/index.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
 import { throwIfJadxInterrupted } from "./JadxInterruption.js";
-import { waitForCommandTurn } from "../process/AbortablePromise.js";
+import {
+  AbortedWait,
+  waitForAbortable,
+  waitForCommandTurn,
+} from "../process/AbortablePromise.js";
 import type { BigIntStats } from "node:fs";
 import { chmod, copyFile, lstat } from "node:fs/promises";
 import { join } from "node:path";
@@ -291,6 +295,7 @@ interface RetainedSession {
 export class JadxProvider implements AndroidAnalysisPort {
   #tail: Promise<void> = Promise.resolve();
   #pendingCleanup: PendingCleanup | undefined;
+  #retireAttempt: Promise<Result<void, AnalysisError>> | undefined;
   #retained: RetainedSession | undefined;
   #mappingCache: AndroidMappingSource | undefined;
   readonly #verifiedDigests = new Map<string, VerifiedFileDigest>();
@@ -364,7 +369,11 @@ export class JadxProvider implements AndroidAnalysisPort {
       const retired =
         this.#pendingCleanup === undefined
           ? ok(undefined)
-          : await this.#retire();
+          : await waitForAbortable(this.#retire(), signal);
+      if (retired instanceof AbortedWait)
+        return err(
+          cancelledBy(request.operation, carriedReason(retired.carried)),
+        );
       const cleanup = await this.#retryPrerequisiteCleanup(
         request.operation,
         signal,
@@ -428,7 +437,16 @@ export class JadxProvider implements AndroidAnalysisPort {
     );
   }
 
-  async #retire(): Promise<Result<void, AnalysisError>> {
+  #retire(): Promise<Result<void, AnalysisError>> {
+    if (this.#retireAttempt !== undefined) return this.#retireAttempt;
+    const attempt = this.#retirePending().finally(() => {
+      if (this.#retireAttempt === attempt) this.#retireAttempt = undefined;
+    });
+    this.#retireAttempt = attempt;
+    return attempt;
+  }
+
+  async #retirePending(): Promise<Result<void, AnalysisError>> {
     if (this.#pendingCleanup === undefined && this.#retained !== undefined) {
       this.#pendingCleanup = {
         operation: "close_binary",
@@ -619,7 +637,11 @@ export class JadxProvider implements AndroidAnalysisPort {
         ],
       });
       if (this.#retained !== undefined && this.#retained.key !== key) {
-        const retired = await this.#retire();
+        const retired = await waitForAbortable(this.#retire(), options.signal);
+        if (retired instanceof AbortedWait)
+          return err(
+            cancelledBy(request.operation, carriedReason(retired.carried)),
+          );
         if (!retired.ok) return retired;
       }
       let retained = this.#retained;
