@@ -25,6 +25,7 @@ import {
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { SharedStartupAttempt } from "../process/SharedStartupAttempt.js";
+import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import { closeAnalysisClient } from "./AnalysisClientCleanup.js";
 import {
   retainCloseOutcome,
@@ -165,10 +166,16 @@ export class AnalysisClientCreation {
           ? cause
           : new ProviderAdapterError(this.providerId, operation, { cause });
     }
-    const inspections = await this.#cleanupInspectionResources(operation);
+    const inspections = await this.#cleanupInspectionResources(
+      operation,
+      signal,
+    );
     if (isAborted(signal) && primary === undefined)
       primary = cancelledBy(operation, signal);
-    if (!inspections.ok)
+    if (
+      !inspections.ok &&
+      !(inspections.error instanceof AnalysisCancelledError)
+    )
       primary =
         primary === undefined
           ? inspections.error
@@ -196,10 +203,18 @@ export class AnalysisClientCreation {
 
   async #cleanupInspectionResources(
     operation: ClientOperation,
+    signal?: AbortSignal,
   ): Promise<Result<null, AnalysisError>> {
     try {
       if (operation === "close_binary") await this.#inspectionResources.close();
-      else await this.#inspectionResources.retryCleanup();
+      else {
+        const cleaned = await waitForAbortable(
+          this.#inspectionResources.retryCleanup(),
+          signal,
+        );
+        if (cleaned instanceof AbortedWait)
+          return err(cancelledBy(operation, cleaned));
+      }
       return ok(null);
     } catch (cause: unknown) {
       const observation = ArtifactReaderFailure.cleanupObservation(
