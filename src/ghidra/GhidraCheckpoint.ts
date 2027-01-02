@@ -2,6 +2,7 @@ import { appendCallerPath } from "../filesystem/callerPath.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
+import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, open, realpath, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -513,7 +514,9 @@ export class GhidraCheckpoint {
         "publication has no admitted session",
       );
     const previous = this.#source;
-    await this.retryCleanup();
+    const retained = await waitForAbortable(this.retryCleanup(), leaseSignal);
+    if (retained instanceof AbortedWait)
+      throw cancelledBy("checkpoint_program", retained);
     if (this.#publishedInput === path) return;
     const classify = (cause: unknown) =>
       classifyProviderFailure(
