@@ -9,9 +9,11 @@ import {
 import { MFT_INLINE_HEADER_LIMIT } from "../windows/ntfsMft.js";
 import { JOURNAL_INLINE_OBJECT_LIMIT } from "../linux/systemdJournal.js";
 import {
-  PREFETCH_RUN_COUNT_BYTES,
-  PREFETCH_RUN_TIME_BYTES,
+  PARSED_PREFETCH_VERSIONS,
+  PREFETCH_MAX_RUN_TIME_SLOTS,
+  holdsPrefetchRunCount,
   prefetchFileBytesSchema,
+  prefetchRunTimeSlots,
 } from "../windows/prefetchFormat.js";
 import {
   AUDITD_INLINE_DIAGNOSTIC_LIMIT,
@@ -731,7 +733,7 @@ export type AndroidVbmetaDescriptorEntryMetadata = z.infer<
 export const prefetchMetadataSchema = z
   .strictObject({
     kind: z.literal("windows-prefetch"),
-    version: z.enum(["17", "23"]),
+    version: z.enum(PARSED_PREFETCH_VERSIONS),
     file_bytes: prefetchFileBytesSchema,
     declared_file_bytes: uint32,
     executable_name: z
@@ -742,18 +744,24 @@ export const prefetchMetadataSchema = z
       .nullable(),
     executable_path_hash: z.string().regex(/^[0-9a-f]{8}$/u),
     run_count: uint32.nullable(),
-    run_time_slots: z.literal(1).nullable(),
+    run_time_slots: z
+      .number()
+      .int()
+      .min(1)
+      .max(PREFETCH_MAX_RUN_TIME_SLOTS)
+      .nullable(),
   })
   .refine(
     (facts) =>
       facts.run_count === null ||
-      facts.file_bytes >= PREFETCH_RUN_COUNT_BYTES[facts.version],
+      holdsPrefetchRunCount(facts.version, facts.file_bytes),
     { path: ["run_count"] },
   )
   .refine(
     (facts) =>
       facts.run_time_slots === null ||
-      facts.file_bytes >= PREFETCH_RUN_TIME_BYTES[facts.version],
+      facts.run_time_slots <=
+        (prefetchRunTimeSlots(facts.version, facts.file_bytes) ?? 0),
     { path: ["run_time_slots"] },
   );
 

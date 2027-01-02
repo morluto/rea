@@ -12,7 +12,8 @@ import { z } from "zod";
 const SUPPORTED_VERSIONS = ["17", "23", "26", "30", "31"] as const;
 export type PrefetchVersion = (typeof SUPPORTED_VERSIONS)[number];
 
-export type ParsedPrefetchVersion = "17" | "23";
+export const PARSED_PREFETCH_VERSIONS = ["17", "23", "26"] as const;
+type ParsedPrefetchVersion = (typeof PARSED_PREFETCH_VERSIONS)[number];
 
 const VERSION_BYTES = 4;
 const SIGNATURE_OFFSET = 4;
@@ -27,33 +28,49 @@ const EXECUTABLE_NAME_OFFSET = 0x10;
 const EXECUTABLE_NAME_BYTES = 60;
 const EXECUTABLE_HASH_OFFSET = 0x4c;
 
-const RUN_TIME_OFFSETS: Readonly<Record<ParsedPrefetchVersion, number>> = {
-  "17": 0x78,
-  "23": 0x80,
-};
-const RUN_COUNT_OFFSETS: Readonly<Record<ParsedPrefetchVersion, number>> = {
-  "17": 0x90,
-  "23": 0x98,
+interface RunFieldLayout {
+  readonly runTimeOffset: number;
+  readonly runTimeSlots: number;
+  readonly runCountOffset: number;
+}
+
+const RUN_FIELD_LAYOUTS: Readonly<
+  Record<ParsedPrefetchVersion, RunFieldLayout>
+> = {
+  "17": { runTimeOffset: 0x78, runTimeSlots: 1, runCountOffset: 0x90 },
+  "23": { runTimeOffset: 0x80, runTimeSlots: 1, runCountOffset: 0x98 },
+  "26": { runTimeOffset: 0x80, runTimeSlots: 8, runCountOffset: 0xd0 },
 };
 
 const RUN_TIME_SLOT_BYTES = 8;
+const RUN_COUNT_BYTES = 4;
 
-export const PREFETCH_RUN_COUNT_BYTES: Readonly<
-  Record<ParsedPrefetchVersion, number>
-> = {
-  "17": RUN_COUNT_OFFSETS["17"] + 4,
-  "23": RUN_COUNT_OFFSETS["23"] + 4,
-};
-export const PREFETCH_RUN_TIME_BYTES: Readonly<
-  Record<ParsedPrefetchVersion, number>
-> = {
-  "17": RUN_TIME_OFFSETS["17"] + RUN_TIME_SLOT_BYTES,
-  "23": RUN_TIME_OFFSETS["23"] + RUN_TIME_SLOT_BYTES,
-};
+export const PREFETCH_MAX_RUN_TIME_SLOTS = Math.max(
+  ...Object.values(RUN_FIELD_LAYOUTS).map((layout) => layout.runTimeSlots),
+);
 
 export const PREFETCH_HEADER_READ_BYTES = Math.max(
-  ...Object.values(PREFETCH_RUN_COUNT_BYTES),
+  ...Object.values(RUN_FIELD_LAYOUTS).map(
+    (layout) => layout.runCountOffset + RUN_COUNT_BYTES,
+  ),
 );
+
+export const holdsPrefetchRunCount = (
+  version: ParsedPrefetchVersion,
+  availableBytes: number,
+): boolean =>
+  availableBytes >= RUN_FIELD_LAYOUTS[version].runCountOffset + RUN_COUNT_BYTES;
+
+export const prefetchRunTimeSlots = (
+  version: ParsedPrefetchVersion,
+  availableBytes: number,
+): number | null => {
+  const { runTimeOffset, runTimeSlots } = RUN_FIELD_LAYOUTS[version];
+  const whole = Math.floor(
+    (availableBytes - runTimeOffset) / RUN_TIME_SLOT_BYTES,
+  );
+  return whole > 0 ? Math.min(whole, runTimeSlots) : null;
+};
 
 export interface PrefetchMetadata {
   readonly version: ParsedPrefetchVersion;
@@ -62,7 +79,7 @@ export interface PrefetchMetadata {
   readonly executableName: string | null;
   readonly executablePathHash: string;
   readonly runCount: number | null;
-  readonly runTimeSlots: 1 | null;
+  readonly runTimeSlots: number | null;
   readonly limitations: readonly string[];
 }
 
@@ -80,6 +97,11 @@ const readVersionTag = (reader: BinaryReader): PrefetchVersion | null => {
     ? (tag as PrefetchVersion)
     : null;
 };
+
+const isParsedVersion = (
+  version: PrefetchVersion,
+): version is ParsedPrefetchVersion =>
+  (PARSED_PREFETCH_VERSIONS as readonly string[]).includes(version);
 
 const hasScca = (bytes: Buffer): boolean =>
   bytes
@@ -160,7 +182,7 @@ const utf16Name = (bytes: Buffer): string | null => {
 const hexHash = (value: number): string => value.toString(16).padStart(8, "0");
 
 const NOT_DECODED_LIMITATION =
-  "This reader reports the executable name, its name hash, the declared file size, the recorded run count and whether a last-run timestamp is present. The timestamp value, the volume list and the read-ahead file list are not decoded; their contents remain unknown.";
+  "This reader reports the executable name, its name hash, the declared file size, the recorded run count and how many last-run timestamp slots the file holds, whether or not they are filled. The timestamp values, the volume list and the read-ahead file list are not decoded; their contents remain unknown.";
 
 export const parsePrefetchHeader = (
   header: Uint8Array,
@@ -228,10 +250,10 @@ const decodePrefetchHeader = (
         requiredBytes: COMMON_HEADER_BYTES,
       },
     });
-  if (version !== "17" && version !== "23")
+  if (!isParsedVersion(version))
     throw unsupportedInput(
       FORMAT,
-      `Prefetch v${version} is not one of the header generations this reader parses (17, 23).`,
+      `Prefetch v${version} is not one of the header generations this reader parses (${PARSED_PREFETCH_VERSIONS.join(", ")}).`,
       { undecodedContent: true, field: "version", offset: 0 },
     );
   const end = bytes.byteLength;
@@ -252,16 +274,21 @@ const decodePrefetchHeader = (
       `The header declares ${String(declaredFileBytes)} bytes but the file holds ${String(fileBytes)}.`,
     );
   let runCount: number | null = null;
-  const runTimeSlots: 1 | null =
-    end >= PREFETCH_RUN_TIME_BYTES[version] ? 1 : null;
-  if (end < PREFETCH_RUN_COUNT_BYTES[version])
+  const layout = RUN_FIELD_LAYOUTS[version];
+  const runTimeSlots = prefetchRunTimeSlots(version, end);
+  if (holdsPrefetchRunCount(version, end))
+    runCount = reader.u32(layout.runCountOffset);
+  else
     limitations.push(
       "The file ends before the run count field, so the recorded run total is unknown.",
     );
-  else runCount = reader.u32(RUN_COUNT_OFFSETS[version]);
   if (runTimeSlots === null)
     limitations.push(
       "The file ends before the last-run timestamp, so no run time is reported.",
+    );
+  else if (runTimeSlots < layout.runTimeSlots)
+    limitations.push(
+      `The file ends inside the last-run timestamps and holds ${String(runTimeSlots)} of ${String(layout.runTimeSlots)} slots.`,
     );
   limitations.push(NOT_DECODED_LIMITATION);
   return {

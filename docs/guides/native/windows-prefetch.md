@@ -36,30 +36,33 @@ For example, an 8-byte file starting with `MAM` and `0x84` returns
 `details.failure_kind: "truncated"` with `details.field: "mam_header"` and
 `details.required_bytes: 12`. The same length with `0x04` gives a complete
 header. Both forms of complete header return `unsupported` because REA
-does not decode compressed Prefetch files. Use an uncompressed capture
-to inspect the Prefetch fields.
+does not decode compressed Prefetch files. Decompressing a v30 or v31 file
+first does not help, because REA does not parse those versions either.
 
 ### Check the common header before the version
 
 For an uncompressed capture, REA checks that the 84-byte common header
 fits before deciding whether it supports the recorded version. For example,
-a v26 file with the `SCCA` signature and 83 captured bytes reports
+a v30 file with the `SCCA` signature and 83 captured bytes reports
 `details.failure_kind: "truncated"` for `common_header`, with 84 bytes
-required. At 84 bytes the same v26 header reports `unsupported` for
+required. At 84 bytes the same v30 header reports `unsupported` for
 `version`. Recovering the missing byte resolves the header length only.
 
-A v23 capture at that same 84-byte boundary can already report the
+A v23 or v26 capture at that same 84-byte boundary can already report the
 executable name and hash while `run_count` and `run_time_slots` remain null.
 
 ## What the header reports
 
-For the v17 and v23 generations this reader reports:
+This reader reports these fields for v17 (Windows XP and Server 2003), v23
+(Windows Vista and 7) and v26 (Windows 8.0 and 8.1):
 
 - `executable_name`, with the recorded spelling, and `executable_path_hash`,
   the four-byte field at offset `0x4c` as eight lowercase hexadecimal digits;
 - the recorded run count, which sits at the generation's own offset (0x90 for
-  v17, 0x98 for v23), and whether the capture contains all eight bytes of
-  the last-run FILETIME slot (0x78 for v17, 0x80 for v23);
+  v17, 0x98 for v23, 0xd0 for v26);
+- `run_time_slots`, the number of whole 8-byte last-run FILETIME slots in the
+  capture. v17 has one slot at 0x78 and v23 has one at 0x80. v26 has eight
+  from 0x80, with the most recent run first;
 - the declared file size, kept beside the observed size so a truncated or padded
   capture is visible.
 
@@ -120,24 +123,26 @@ At 136 bytes, `run_time_slots` becomes `1` even though the FILETIME bytes
 are all zero. At 156 bytes, `run_count` becomes `0`.
 
 Use the slot count to check whether the timestamp field survived capture.
-It cannot establish a valid last-run time. If the run count is `null`,
-obtain the missing bytes before reporting a total.
+It cannot establish a valid last-run time. A complete v26 header always
+reports `run_time_slots: 8`, even for a program that ran once, because unused
+slots hold zero. A v26 capture that ends at 0x9c reports 3, and the limitation
+says that it holds 3 of 8 slots. If the run count is `null`, obtain the missing
+bytes before reporting a total.
 
 ## What stays unknown
 
-The last-run timestamp value, the volumes and the read-ahead file list are not
+The last-run timestamp values, the volumes and the read-ahead file list are not
 decoded, and the inventory says so in its limitation instead of reporting empty
 values. A run count records how often the system prefetched the program; it does
 not establish that a user intended to run it or that the program completed.
-Windows 8/8.1 v26 files keep the uncompressed generation DWORD plus `SCCA`
-layout; MAM wrapping was introduced with v30/31 on Windows 10+, so those
-generations arrive as MAM containers rather than as this prefix. Generations the
+MAM wrapping was introduced with v30/31 on Windows 10+, so those generations
+normally arrive as MAM containers rather than as this prefix. Generations the
 reader does not parse are identified from the prefix and then refused, without
 being decoded.
 
 ## Limits
 
-- The header reader requests at most 156 bytes. The observed file size comes
+- The header reader requests at most 212 bytes. The observed file size comes
   from the verified source, and inventory provenance still covers the whole
   file.
 - One occurrence is reported: the root. The references this reader does not
