@@ -139,8 +139,9 @@ the inventory identifies a block.
   inside the six-byte `RSRC\r\n` magic; a data or info range past the
   file names the failing range. A short block count, block header list,
   section-start table, section name, or section data reports its own start
-  offset and the bytes it needs. The reader accepts complete
-  artifacts up to 256 MiB. A container
+  offset and the bytes it needs. LabVIEW 8.2 records 0 as the size of its block
+  list; such a list is bounded by the info section instead. The reader accepts
+  complete artifacts up to 256 MiB. A container
   that exceeds the block, total-section, or directory-walk allowance fails with
   `resource_constraint` rather than returning a partial inventory or a silently
   truncated scan. A section whose decode would exceed the container's fixed

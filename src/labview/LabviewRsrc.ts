@@ -16,6 +16,7 @@ const FORMAT = "labview-rsrc";
 const LIST_HEADER_BYTES = 20;
 const BLOCK_HEADER_BYTES = 12;
 const SECTION_START_BYTES = 20;
+const LABVIEW_82_UNRECORDED_LIST_SIZE = 0;
 const MAX_BLOCKS = 4096;
 const MAX_SECTIONS_PER_BLOCK = 4096;
 const MAX_TOTAL_SECTIONS = 4096;
@@ -281,8 +282,11 @@ export const parseLabviewRsrc = (
         { offset: infoOffset + 44 },
       );
     const blockInfo = infoOffset + blockInfoOffset;
-    const blockInfoBytes = reader.u32(infoOffset + 48);
-    const listEnd = Math.min(infoOffset + blockInfoBytes, infoEnd);
+    const recordedListBytes = reader.u32(infoOffset + 48);
+    const listEnd =
+      recordedListBytes === LABVIEW_82_UNRECORDED_LIST_SIZE
+        ? infoEnd
+        : Math.min(infoOffset + recordedListBytes, infoEnd);
     if (!inside(blockInfo, 4, listEnd))
       throw truncatedInput(FORMAT, "truncated RSRC block count", {
         offset: blockInfo,
