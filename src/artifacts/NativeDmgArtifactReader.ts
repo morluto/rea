@@ -179,7 +179,7 @@ export const createNativeDmgSystemHost = (
   return {
     delay,
     run: (arguments_, signal, options) =>
-      processes.run(() => runOwned(arguments_, signal, options)),
+      processes.run(() => runOwned(arguments_, signal, options), signal),
     close: () => processes.retryCleanup(),
   };
 };
