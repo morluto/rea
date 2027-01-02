@@ -876,6 +876,8 @@ export const PATH_SCOPES = {
     ...OWNED_MCP_STDIO_INPUTS,
     OWNERSHIP_PS_TRACE,
     "scripts/verify-solidity-metadata.mjs",
+    "scripts/verify-evm-instructions.mjs",
+    "scripts/fixtures/evm-transient-storage.sol",
     "scripts/verify-solidity-source-map.mjs",
     "scripts/verify-solc-artifacts.mjs",
     "scripts/lib/evm-verifier-cancellation.mjs",

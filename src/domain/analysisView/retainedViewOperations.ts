@@ -71,6 +71,7 @@ const sharedResultParents = {
   inspect_wasm_artifact: AGENT_BUDGET,
   inspect_macho: AGENT_BUDGET,
   decode_interface_builder: AGENT_BUDGET,
+  inspect_evm_instructions: AGENT_BUDGET,
   inspect_evm_interface: AGENT_BUDGET,
   inspect_managed_artifact: AGENT_BUDGET,
   inspect_managed_members: AGENT_BUDGET,

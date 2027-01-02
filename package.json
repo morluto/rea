@@ -382,6 +382,7 @@
     "verify:wasm:artifact": "npm run build:cached && node scripts/verify-wasm-artifact.mjs",
     "verify:apk-signature": "npm run build:cached && node scripts/verify-apk-signature.mjs",
     "verify:evm:interface": "npm run build:cached && node scripts/verify-evm-interface.mjs",
+    "verify:evm:instructions": "npm run build:cached && node scripts/verify-evm-instructions.mjs",
     "verify:solidity:abi": "npm run build:cached && node scripts/verify-solidity-abi.mjs",
     "verify:solidity:metadata": "npm run build:cached && node scripts/verify-solidity-metadata.mjs",
     "verify:solidity:source-map": "npm run build:cached && node scripts/verify-solidity-source-map.mjs",

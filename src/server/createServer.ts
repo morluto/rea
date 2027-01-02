@@ -198,6 +198,7 @@ export const createServer = (
   });
   const {
     evmInterface,
+    evmInstructions,
     solidityMetadata,
     soliditySourceMap,
     solidityAbiPayload,
@@ -488,6 +489,7 @@ export const createServer = (
         modelArtifact,
         gpuCodeObjects,
         evmInterface,
+        evmInstructions,
         solidityMetadata,
         soliditySourceMap,
         solidityAbiPayload,

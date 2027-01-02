@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { cliFailureOutcome } from "../cliLogging.js";
 import { evmInterfaceModule } from "../composition/evm.js";
+import { INSPECT_EVM_INSTRUCTIONS_CONTRACT } from "../contracts/evm/evmInstructionsToolContracts.js";
 import { DECODE_SOLIDITY_ABI_PAYLOAD_CONTRACT } from "../contracts/evm/solidityAbiPayloadToolContracts.js";
 import {
   MAP_SOLIDITY_SOURCE_CONTRACT,
@@ -11,7 +12,10 @@ import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { evmEncodingSchema } from "../domain/evm/evmInterface.js";
 import { compilerSelectionSchema } from "../domain/evm/solcArtifact.js";
 import { registerContractCommand } from "./contractCommand.js";
-import { inspectWithService } from "./contractCommandRunners.js";
+import {
+  deliverWithService,
+  inspectWithService,
+} from "./contractCommandRunners.js";
 import { PRODUCER_LIMITS_HELP } from "./producerLimitsOption.js";
 import type { Logger } from "pino";
 import type { CliInstance } from "./types.js";
@@ -107,6 +111,31 @@ export const registerEvmCommands = (
         context,
       );
     },
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    INSPECT_EVM_INSTRUCTIONS_CONTRACT,
+    {
+      description:
+        "Disassemble local EVM bytecode and list its basic blocks for one fork",
+      positionals: ["path", "encoding", "fork"],
+      callerPaths: ["path"],
+      evidenceDelivery: true,
+      fields: {
+        path: { description: "Local bytecode carrier" },
+        encoding: { description: "Selected carrier representation" },
+        fork: { description: "Ethereum fork whose opcodes apply, or unknown" },
+        max_file_bytes: { description: "Maximum carrier size in bytes" },
+      },
+    },
+    deliverWithService(
+      async () =>
+        (
+          await import("../composition/evmInstructions.js")
+        ).createEvmInstructionsService(),
+      "rea-evm-instructions",
+    ),
   );
   registerContractCommand(
     cli,

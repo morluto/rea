@@ -264,6 +264,8 @@ explicit path or endpoint and do not need it.
   - EVM bytecode interface. `inspect_evm_interface`; raw, hex, or `solc-json`
     with an exact source unit, contract and creation or deployed kind.
     [EVM bytecode guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/evm-bytecode.md).
+  - EVM opcodes and basic blocks for a chosen fork. `inspect_evm_instructions`.
+    [EVM bytecode guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/evm-bytecode.md#instructions-and-basic-blocks).
   - Solidity metadata comparison. `verify_solidity_metadata`.
     [metadata guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/solidity-metadata.md).
   - Solidity source lines for bytecode PCs. `map_solidity_source`.

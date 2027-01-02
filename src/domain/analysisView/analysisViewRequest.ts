@@ -66,6 +66,7 @@ import {
 import { evidenceSchema } from "../evidence.js";
 import { declareEvidenceReferenceAlternative } from "../evidenceInputContract.js";
 import { apiSurfaceViewSchema } from "./apiSurfaceSchema.js";
+import { evmInstructionsViewRequestSchema } from "./evmInstructionsView.js";
 import { evmViewRequestSchema } from "./evmInterfaceView.js";
 import { artifactInventoryViewRequestSchema } from "./artifactInventoryView.js";
 import { artifactExtractionViewRequestSchema } from "./artifactExtractionView.js";
@@ -161,6 +162,7 @@ export const analysisViewRequestSchema = z.discriminatedUnion("kind", [
   wasmViewRequestSchema,
   machoViewRequestSchema,
   interfaceBuilderViewRequestSchema,
+  evmInstructionsViewRequestSchema,
   evmViewRequestSchema,
   managedViewRequestSchema,
   managedMembersViewRequestSchema,

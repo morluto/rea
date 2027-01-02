@@ -70,6 +70,7 @@ import {
   UNIFFI_LIBRARY_PROVIDER,
   RELEASE_EXPOSURE_PROVIDER,
   ESP_NVS_PROVIDER,
+  EVM_INSTRUCTIONS_PROVIDER,
   SOLIDITY_ABI_PAYLOAD_PROVIDER,
   SOLIDITY_METADATA_BINDING_PROVIDER,
   SOLIDITY_SOURCE_MAP_PROVIDER,
@@ -333,6 +334,13 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(EVMOLE_PROVIDER_IDENTITY, {
         group: "EVM_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  evmInstructions: {
+    providers: [
+      providerBinding(EVM_INSTRUCTIONS_PROVIDER, {
+        group: "EVM_INSTRUCTIONS_TOOL_CONTRACTS",
       }),
     ],
   },

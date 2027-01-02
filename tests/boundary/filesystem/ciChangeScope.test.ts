@@ -3084,6 +3084,10 @@ it.each([
     },
   ],
   [
+    "scripts/verify-evm-instructions.mjs",
+    { code: true, evm: true, browser: false, package: false },
+  ],
+  [
     "scripts/verify-solidity-source-map.mjs",
     { code: true, evm: true, browser: false, package: false },
   ],
