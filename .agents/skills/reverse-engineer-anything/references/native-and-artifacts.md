@@ -1129,6 +1129,9 @@ analysis. PSP contents, stack, and device state remain unmodeled. See [DOS guide
 Use `inspect_byte_entropy` to triage high- and low-entropy ranges before extraction,
 `inspect_file_strings` (`rea inspect-file-strings PATH`) to list printable UTF-8
 and UTF-16 strings of any file with exact byte offsets,
+`inspect_raw_inventory` (`rea inspect-raw-inventory PATH`) to map embedded
+image and compression signatures, zero padding and unexplained ranges (zlib is
+not searched; copy an embedded image to its own file to open it),
 `read_file_bytes` (`rea read-file-bytes PATH --offset N --length N`) to read up to
 1,042,022 exact bytes of any file at a file offset,
 and `inspect_firmware_architecture_candidates` (`rea inspect-firmware-architecture-candidates PATH`)

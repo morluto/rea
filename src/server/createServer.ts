@@ -32,6 +32,7 @@ import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { createByteEntropyService } from "../composition/binaryDiagnostics/byteEntropy.js";
 import { createFileBytesService } from "../composition/binaryDiagnostics/fileBytes.js";
 import { createFileStringsService } from "../composition/binaryDiagnostics/fileStrings.js";
+import { createRawInventoryService } from "../composition/binaryDiagnostics/rawInventory.js";
 import { FridaInstrumentationService } from "../application/frida/FridaInstrumentationService.js";
 import { EvidenceMcpServer } from "./EvidenceMcpServer.js";
 import { catalogIdentityForToolFamilies } from "../contracts/catalog/catalogIdentity.js";
@@ -435,6 +436,7 @@ export const createServer = (
         binaryLayout,
         byteEntropy: createByteEntropyService(artifactResources),
         fileStrings: createFileStringsService(artifactResources),
+        rawInventory: createRawInventoryService(artifactResources),
         fileBytes: createFileBytesService(artifactResources),
         peResources,
         uniffiLibrary,

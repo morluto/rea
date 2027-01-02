@@ -7,19 +7,14 @@ import { ANDROID_SUPER_RECOGNITION_BYTES } from "../../domain/firmware/androidSu
 import { DFUSE_SUFFIX_BYTES } from "../../domain/firmware/dfuse.js";
 import { computeBlockEntropy } from "../../domain/native/byteEntropy.js";
 import {
-  computePeOverlay,
+  computePeImageOverlay,
   PE_OVERLAY_ENTROPY_WINDOW_BYTES,
   PE_OVERLAY_PREFIX_BYTES,
   type PeOverlay,
-  type PeOverlayHeaderFacts,
   type PeOverlayLayoutRange,
   type PeOverlayLeadingFormat,
-  type PeOverlaySectionInput,
 } from "../../domain/native/peOverlay.js";
-import {
-  readPeImage,
-  type PeImageSection,
-} from "../../domain/native/peImage.js";
+import { readPeImage } from "../../domain/native/peImage.js";
 import { requirePeExtent } from "../../domain/pe/peImageHeaders.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
@@ -39,19 +34,6 @@ const recognizeLeadingFormat = (bytes: Buffer): PeOverlayLeadingFormat => {
   // ISO 9660 requires a sector 16 probe beyond the recognition prefix.
   return format === "iso9660" ? "unrecognized" : (format ?? "unrecognized");
 };
-
-function* overlaySections(
-  sections: readonly PeImageSection[],
-): Generator<PeOverlaySectionInput, void, undefined> {
-  for (const [index, section] of sections.entries())
-    yield {
-      index,
-      name: section.name,
-      pointerToRawData: section.raw_offset,
-      sizeOfRawData: section.raw_size,
-      characteristics: section.characteristics,
-    };
-}
 
 const describeRange = (
   bytes: Buffer,
@@ -93,17 +75,7 @@ export const parsePeOverlay = (
   artifact: PeOverlay["artifact"],
 ): PeOverlay => {
   const image = readPeImage(bytes, "headers");
-  const facts: PeOverlayHeaderFacts = {
-    sizeOfHeaders: image.pe_size_of_headers,
-    sectionAlignment: image.pe_section_alignment,
-    fileAlignment: image.pe_file_alignment,
-    sections: overlaySections(image.sections),
-  };
-  const layout = computePeOverlay(
-    facts,
-    bytes.length,
-    image.pe_data_directories[4],
-  );
+  const layout = computePeImageOverlay(image, bytes.length);
   return {
     artifact,
     format: image.bits === 64 ? "pe32-plus" : "pe32",

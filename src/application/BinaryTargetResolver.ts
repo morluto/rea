@@ -145,7 +145,7 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 const XML_PLIST_PROBE_CHUNK_BYTES = 64 * 1024;
 const UNRECOGNIZED_FORMAT_REMEDIATION =
-  'No supported format recognizes this file. See details.leading_bytes in hex. In MCP, check tools/list first. For a byte range, use read_file_bytes or run rea read-file-bytes PATH --offset N --length N. inspect_byte_entropy gives SHA-256 and entropy, inspect_file_strings gives printable strings with offsets, and inspect_yara_matches takes your rules. For a device update, extract_firmware searches the whole file for embedded file systems and programs. It needs Linux and Unblob. Use format "raw-binary", architecture and entry_point only for headerless machine code.';
+  'No supported format recognizes this file. See details.leading_bytes in hex. In MCP, check tools/list first. For a byte range, use read_file_bytes or run rea read-file-bytes PATH --offset N --length N. inspect_byte_entropy gives SHA-256 and entropy, inspect_file_strings gives printable strings with offsets, inspect_raw_inventory maps embedded signatures and unexplained ranges, and inspect_yara_matches takes your rules. For a device update, extract_firmware searches the whole file for embedded file systems and programs. It needs Linux and Unblob. Use format "raw-binary", architecture and entry_point only for headerless machine code.';
 
 export interface BinaryTargetResolverOptions {
   readonly cwd?: string;

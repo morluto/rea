@@ -33,6 +33,7 @@ it("reports an unrecognized file's leading bytes and the tools that accept any f
       "rea read-file-bytes PATH --offset N --length N",
       "inspect_byte_entropy",
       "inspect_file_strings",
+      "inspect_raw_inventory",
       "inspect_yara_matches",
       "extract_firmware",
       "Linux and Unblob",
@@ -45,6 +46,8 @@ it("reports an unrecognized file's leading bytes and the tools that accept any f
   expect(entropy.isError, JSON.stringify(entropy.content)).not.toBe(true);
   const strings = await call("inspect_file_strings", { path });
   expect(strings.isError, JSON.stringify(strings.content)).not.toBe(true);
+  const inventory = await call("inspect_raw_inventory", { path });
+  expect(inventory.isError, JSON.stringify(inventory.content)).not.toBe(true);
   const bytes = await call("read_file_bytes", { path, offset: 0, length: 16 });
   expect(bytes.isError, JSON.stringify(bytes.content)).not.toBe(true);
   expect(bytes.structuredContent).toMatchObject({

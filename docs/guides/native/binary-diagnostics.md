@@ -592,6 +592,92 @@ its whole-file SHA-256, took 1.28 s with `utf-8`, 1.43 s with the defaults and
 process. The defaults found 31,926 strings; complete Evidence serialized to
 2,587,295 bytes and the summary to 8,941 bytes.
 
+## Raw inventory
+
+`inspect_raw_inventory` / `inspect-raw-inventory` maps any local regular file,
+including one no format route recognizes, without a provider session, an
+analysis engine, execution, extraction or network access. Use it to find what a
+blob holds before you choose the next tool.
+
+```sh
+rea inspect-raw-inventory ./blob.bin --json
+rea inspect-raw-inventory ./blob.bin --offset 1048576 --length 65536 --json
+```
+
+```json
+{
+  "name": "inspect_raw_inventory",
+  "arguments": { "path": "/artifacts/blob.bin" }
+}
+```
+
+Complete Evidence includes `artifact` (original path, byte size and SHA-256),
+`window`, `leading_bytes` (the first 16 bytes of the file), an `identity` verdict
+(`recognised`, `refused` with a reason, or `unrecognised`), `examined`,
+`candidates`, `ranges`, `next_probes` and `limitations`.
+
+- `candidates` are signature matches for PE, ELF, thin Mach-O, DXBC, SPIR-V,
+  PNG, DDS, Ogg, gzip, zstd and LZ4 at any file offset. They are not
+  identifications. `length` is set only when the header declares one that fits
+  the file (`extent: "declared"`). A PE length covers its sections and, when
+  listed, its certificate table.
+- `ranges` partition the examined range into `candidate`, `zero` (runs of at
+  least `minimum_zero_run` zero bytes, default 16) and `unexplained` ranges,
+  each unexplained range with the entropy of all its bytes.
+- `next_probes` names the follow-up calls. No native tool opens an image at an
+  offset, so copy an embedded PE, ELF or Mach-O range to its own file first.
+  A suggested window always fits the limits of the tool it names at that tool's
+  default settings.
+
+`unrecognised` means only that the header checks matched nothing.
+`inspect_artifact` also checks for UEFI firmware volumes, ESP flash partition
+layouts, embedded Godot PCK and appended ZIP archives, large JVM classes and
+formats selected by file name, so `next_probes` names it for the whole file.
+
+zlib is not searched, because its two-byte header matches random data, and raw
+deflate has no signature. A PE header more than `max_pe_header_distance` bytes
+after its `MZ` (default 65,536, at most 16,777,216) is not searched, and
+`limitations` states the distance used. `offset` and `length` select a byte window as for byte entropy; the
+whole file is still read, and signatures crossing a window edge are not
+reported. One call records at most 4,096 candidates, and stops early when more
+than 65,536 `MZ` starts are waiting for a distant PE header, which only a raised
+`max_pe_header_distance` can cause. When it stops, `examined.next_offset` gives
+the `offset` for the next call. When a window holds
+more than 4,096 zero runs, `minimum_zero_run` doubles until they fit and shorter
+runs stay in the surrounding ranges; a smaller window reports them.
+
+With `detail` omitted, complete Evidence is returned when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget);
+a larger result can return the summary instead, with `candidate_count`,
+`range_count` and the first 32 candidates and ranges. `inspect_analysis_view`
+pages either collection without rereading the file:
+
+```json
+{
+  "source": { "kind": "retained-evidence", "evidence_id": "ev_…" },
+  "view": {
+    "kind": "raw-inventory",
+    "collection": "ranges",
+    "offset": 32,
+    "limit": 256
+  }
+}
+```
+
+`collection` is `candidates` or `ranges`; `limit` defaults to 256. Continue with
+`coverage.next_offset`. On the CLI, add `--evidence_output PATH` to keep the
+complete record and page it with an `evidence-file` source.
+
+Local measurement (Windows 11 x64, Node 24.24.0, file in the OS cache): mapping
+a generated 314,572,800-byte file of pseudo-random data with 30 zero runs took
+2.3 and 2.0 s in two runs, at 192 and 193 MiB peak RSS for the process, and
+produced 6,762 bytes of Evidence. A file of the same size with 4,096 16-byte
+zero runs took 2.1 s at 187 MiB and produced 475,039 bytes. `inspect_byte_entropy`
+with 65,536-byte blocks took 0.6 s and 89 MiB on the first file. Unexplained
+ranges are read a second time for their entropy. Three gzip candidates in the
+random data were coincidental matches. Cold disk reads and token counts were not
+measured.
+
 ## Raw bytes at an offset
 
 `read_file_bytes` / `read-file-bytes` returns the exact bytes of one window of

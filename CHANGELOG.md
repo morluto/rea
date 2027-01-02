@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Map any local file, including one REA does not recognize, with `inspect_raw_inventory` (`rea inspect-raw-inventory`). It reports embedded PE, ELF, Mach-O, DXBC, SPIR-V, PNG, DDS, Ogg, gzip, zstd and LZ4 candidates with their offsets, zero padding and the entropy of every unexplained range. [#14151](https://github.com/morluto/rea/issues/14151).
+
 - Let a cancelled JVM member page read return while a previous file close is retried. [#26916](https://github.com/morluto/rea/pull/26916) Thanks @XiaoBinGan.
 
 - Let cancelled ELF note, dependency, unwind, build-config and kernel-module inspections return while a previous file close finishes. [#26897](https://github.com/morluto/rea/pull/26897) Thanks @XiaoBinGan.

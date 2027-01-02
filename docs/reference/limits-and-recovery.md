@@ -142,6 +142,12 @@ call. The full total is unknown because collection stops at the first excess.
 zero-based `offset`. `page.total` counts every record and `page.next_offset`
 continues; see the [event log guide](../guides/data/evtx-archives.md#page-through-the-records).
 
+`inspect_raw_inventory` accepts `max_pe_header_distance` (default 65,536 bytes,
+at most 16,777,216), the farthest a PE header may be from its `MZ`. A farther
+header does not refuse the call; `limitations` states the distance searched.
+A call stops early once more than 65,536 `MZ` starts wait for a distant header.
+Continue from `examined.next_offset` with the same distance, or lower it.
+
 `inspect_nettrace` counts every event but lists at most `max_events` (default
 and maximum 20,000, which bounds retained Evidence) from the zero-based
 `offset`. `page.next_offset` continues. It lists at most 10,000 event types,
