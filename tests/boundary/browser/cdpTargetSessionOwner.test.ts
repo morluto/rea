@@ -1,6 +1,7 @@
 import { listenOnLoopback } from "../../support/listenOnLoopback.js";
 import { createServer } from "node:http";
 import type { Duplex } from "node:stream";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
 import { WebSocket } from "ws";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -653,5 +654,76 @@ it.each(["upgrade rejection", "last waiter cancellation"] as const)(
     for (const failure of failures)
       expect(failure.cleanupIncomplete).toBe(false);
     await waitFor(() => expect(sockets.size).toBe(0));
+  },
+);
+
+it.each(["connect", "acquireBrowserSocket"] as const)(
+  "cancels %s waiting for a retained transport close to settle",
+  async (method) => {
+    const browser = await startFakeCdpBrowser();
+    const owner = new CdpTargetSessionOwner();
+    onTestFinished(async () => {
+      await owner.close();
+      await browser.close();
+    });
+    const failed = await owner.connect(
+      browser.browserWebSocketUrl,
+      "inspect_web_page",
+      {},
+      "retained-session",
+    );
+    const close = vi
+      .spyOn(WebSocket.prototype, "close")
+      .mockImplementationOnce(() => {
+        throw new Error("controlled close failure");
+      });
+    const forced = phaseArrival();
+    const terminate = vi
+      .spyOn(WebSocket.prototype, "terminate")
+      .mockImplementation(() => forced.arrive());
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const finishing = settledCause(owner.finish(failed));
+    try {
+      await forced.reached(finishing, "forced close attempt");
+      const controller = new AbortController();
+      const reason = new Error(
+        "cancelled while retained transport cleanup is retried",
+      );
+      const operation =
+        method === "connect" ? "inspect_web_page" : "list_browser_targets";
+      const running =
+        method === "connect"
+          ? owner.connect(
+              browser.browserWebSocketUrl,
+              operation,
+              { signal: controller.signal },
+              "next-session",
+            )
+          : owner.acquireBrowserSocket(
+              browser.browserWebSocketUrl,
+              operation,
+              { signal: controller.signal },
+              5_000,
+            );
+      const outcome = running.catch((cause: unknown) => cause);
+      controller.abort(reason);
+      const failure = await Promise.race([
+        outcome,
+        nextTurn("waiting for the retained transport close" as const),
+      ]);
+      if (typeof failure === "string") throw new Error(failure);
+      expect(failure).toBeInstanceOf(AnalysisCancelledError);
+      expect(failure).toMatchObject({ operation, cause: reason });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await outcome).toBe(failure);
+    } finally {
+      await vi.advanceTimersByTimeAsync(1_000);
+      close.mockRestore();
+      terminate.mockRestore();
+      vi.useRealTimers();
+      await finishing;
+      await owner.retryPending();
+      await owner.close();
+    }
   },
 );

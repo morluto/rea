@@ -24,6 +24,7 @@ import { CdpConnection } from "./CdpConnection.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { RetryableClose } from "../kernel/RetryableClose.js";
+import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 
 class CdpTransportCleanupFailure extends ProviderCleanupError {
   readonly transportCause: unknown;
@@ -151,7 +152,8 @@ export class CdpTargetSessionOwner {
     commandTimeoutMs: number,
   ): Promise<CdpConnection> {
     this.#assertOpen(operation);
-    await this.retryPending();
+    const pending = await waitForAbortable(this.retryPending(), options.signal);
+    if (pending instanceof AbortedWait) throw cancelledBy(operation, pending);
     while (true) {
       this.#assertOpen(operation);
       if (options.signal?.aborted === true)
@@ -393,7 +395,8 @@ export class CdpTargetSessionOwner {
     },
   ): Promise<CdpConnection> {
     this.#assertOpen(operation);
-    await this.retryPending();
+    const pending = await waitForAbortable(this.retryPending(), options.signal);
+    if (pending instanceof AbortedWait) throw cancelledBy(operation, pending);
     this.#assertOpen(operation);
     if (options.signal?.aborted === true)
       throw cancelledBy(operation, options.signal);
