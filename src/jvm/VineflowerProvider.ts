@@ -38,8 +38,11 @@ import type {
 import {
   AnalysisCapabilityUnavailableError,
   AnalysisOutputError,
+  cancelledBy,
+  carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import {
   VINEFLOWER_DIAGNOSTIC_BYTES,
   jvmResultSchemas,
@@ -165,7 +168,11 @@ export class VineflowerProvider implements RequestAnalysisPort<JvmRequest> {
     request: JvmRequest,
     options?: ExecutionOptions,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
-    const previous = await this.#retire();
+    const previous = await waitForAbortable(this.#retire(), options?.signal);
+    if (previous instanceof AbortedWait)
+      return err(
+        cancelledBy(request.operation, carriedReason(previous.carried)),
+      );
     if (previous !== undefined) return err(previous);
     const resources: Resources = {
       operation: request.operation,
