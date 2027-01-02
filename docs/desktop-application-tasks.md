@@ -107,6 +107,36 @@ operation `describe_desktop_application_task` and predicate type
   its exact count. For example, two identical expenses in a CSV file must
   both be present. When the ten-check limit leaves too little room for
   individual counts, the remaining lines share a presence check.
+  Clearing a text file gives `file_present` and a single `line_count` with
+  `contains: ""` and `equals: 0`, even when more than ten lines were removed.
+  Every line contains the empty string, so even a blank line fails this check.
+  When more than ten distinct lines disappear and the file gets shorter,
+  the draft also uses the empty string to count the remaining lines if
+  both views are complete. This catches a leftover line or an extra deletion.
+  If a file gains more than ten distinct lines, the draft checks the total
+  when both views are complete and a check slot remains. For example,
+  replacing 20 pending rows with 11 orders should leave 12 lines including
+  the header. Removing the pending rows alone fails. When the total stays
+  the same, the draft includes it only alongside a check for a change,
+  such as the removal of the pending rows.
+  With more than ten distinct new lines, the total alone can accept a
+  different batch of the same size. When both views are complete and no
+  shared line supplies a count check, the draft samples up to nine new
+  lines, leaving room for the total. It samples up to eight when it also
+  needs a file presence or removal check. This applies to new files,
+  additions and replacements. The sample spans the first eligible line
+  through the last, skipping blank lines and lines over 2,000 characters.
+  For example, exporting 250 orders checks selected orders as well as
+  the row count. Changes outside the sample and reordered rows can still
+  pass. Add checks for any other rows that matter.
+  If the file grows or shrinks by more than ten lines, the draft also
+  checks the total when both views are complete and a check slot remains.
+  Unless the shorter view is empty, this rule requires at least one shared
+  line and matches every occurrence of shared lines from the shorter view
+  in order in the longer one. Repeated lines count across separate groups.
+  For example, an import that adds 250 identical readings and updates a
+  CSV footer must add 250 lines. Updating just the footer fails.
+  The total alone cannot detect a different reading substituted for one line.
   A new line holding an XML attribute
   REA recognizes as generated, such as a named epoch time or `ID_329023692`, gets a
   `line_count` of the lines `contains` its text up to that value, as
@@ -540,8 +570,9 @@ did; drop the ones that only follow from how the app saves its file. Read
 `values` for what changed and its pointers, and `refers_to` for what a number
 stands for, before writing the prompt and any check of your own. A LibreCAD
 capture that added four holes to a drawing rewrote it from DXF R12 to DXF 2007,
-so most of its lines changed; the draft suggests counts of `SECTION`, `ENDSEC`
-and `CIRCLE`, and only `CIRCLE` going from 5 to 9 is the user's change.
+so most of its lines changed. The draft suggests counts of `SECTION`, `ENDSEC`
+and `CIRCLE` and may also suggest a file total. Keep the `CIRCLE` count going
+from 5 to 9 to check the user's change.
 
 ## The task file
 
