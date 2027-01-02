@@ -403,6 +403,7 @@ export const ghidraMipsUnsupportedReason = (
     return "MIPS ABI flags declare the MSA ASE together with soft-float; MSA vector registers overlay the floating-point registers, so the declarations contradict each other.";
   if (
     abi.isaExtension !== 0 ||
+    (shared && (abi.ases & AFL_ASE_MIPS16) === 0) ||
     (abi.ases & ~((shared ? AFL_ASE_MIPS16 : 0) | AFL_ASE_MSA)) !== 0
   )
     return "MIPS ABI flags declare an ISA extension or ASE outside this profile's verified instruction declarations.";
