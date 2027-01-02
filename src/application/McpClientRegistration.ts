@@ -243,7 +243,15 @@ export const registerMcpClient = async (
       );
       if (!refreshed.ok) {
         if (baseline.value.status === "configured")
-          refreshed.error.retainPrimaryDiagnostics({ configured: true });
+          refreshed.error.retainPrimaryDiagnostics({
+            configured: true,
+            partial_write: {
+              path: baseline.value.configPath,
+              ...(baseline.value.backupPath === undefined
+                ? {}
+                : { backup_path: baseline.value.backupPath }),
+            },
+          });
         return refreshed;
       }
       return ok({

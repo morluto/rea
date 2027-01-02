@@ -1885,6 +1885,24 @@ export const mimoCodeEarlierUserOverrideEntry = (
     : effectiveClientServer(merged, PRODUCT_IDENTITY.mcpServerKey);
 };
 
+const mimoCodeSelectedRemoteRefusal = (
+  writePath: string,
+  sources: readonly ClientConfigurationSource[],
+): string | undefined => {
+  const target = sources.find(({ sourcePath }) => sourcePath === writePath);
+  const entry =
+    target === undefined
+      ? undefined
+      : effectiveClientServer(target, PRODUCT_IDENTITY.mcpServerKey);
+  if (
+    !isRecord(entry) ||
+    (!Object.hasOwn(entry, "url") &&
+      (entry.type === undefined || entry.type === "local"))
+  )
+    return undefined;
+  return `MiMo Code user configuration in ${writePath} defines the "${PRODUCT_IDENTITY.mcpServerKey}" registration with a non-local transport, so writing it would replace that registration instead of repairing REA's local entry. Rename or remove the "${PRODUCT_IDENTITY.mcpServerKey}" registration in ${writePath}, then rerun.`;
+};
+
 const mimoCodeEarlierOverrideRefusal = ({
   client,
   writePath,
@@ -1976,6 +1994,12 @@ export const mimoCodeBaselineWriteClient = async (
   );
   if (!files.ok) return files;
   const sources = files.value;
+  const selectedRemote = mimoCodeSelectedRemoteRefusal(
+    client.configPath,
+    sources,
+  );
+  if (selectedRemote !== undefined)
+    return ok({ client, refusal: selectedRemote });
   if (project.value === undefined) {
     const refusal = mimoCodeEarlierOverrideRefusal({
       client,
@@ -2256,6 +2280,8 @@ export const mimoCodePostProjectWriteBlocker = async ({
     target === undefined
       ? undefined
       : effectiveClientServer(target, PRODUCT_IDENTITY.mcpServerKey);
+  const selectedRemote = mimoCodeSelectedRemoteRefusal(writePath, sources);
+  if (selectedRemote !== undefined) return ok(selectedRemote);
   if (
     isRecord(targetEntry) &&
     (Object.hasOwn(targetEntry, "command") || Object.hasOwn(targetEntry, "url"))
