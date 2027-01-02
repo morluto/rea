@@ -22,4 +22,5 @@ export const EF_MIPS_ARCH_2 = 0x10000000;
 export const EF_MIPS_ARCH_32 = 0x50000000;
 export const EF_MIPS_ARCH_32R2 = 0x70000000;
 
+export const AFL_ASE_MSA = 0x00000200;
 export const AFL_ASE_MIPS16 = 0x00000400;

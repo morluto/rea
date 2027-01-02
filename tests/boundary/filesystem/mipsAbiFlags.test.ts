@@ -594,13 +594,34 @@ it("reconciles FP tags with ABI flags while treating FP ANY as no requirement", 
   );
 });
 
-it("retains unsupported MSA declarations but refuses provider selection", async () => {
-  const bytes = withGnuAttributes(fixture(), [attributeSection([8, 1])]);
+it("admits the standard 128-bit MSA declaration through the full target resolver", async () => {
+  const bytes = withGnuAttributes(fixture(), [attributeSection([4, 5, 8, 1])]);
   const resolved = await resolveFixture(bytes);
-  assert.deepEqual(resolved.mips.gnuAttributes, { fpAbi: null, msa: 1 });
+  assert.deepEqual(resolved.mips.gnuAttributes, { fpAbi: 5, msa: 1 });
+  assert.equal(ghidraMipsUnsupportedReason(resolved), null);
+  const profileParameters = jsonObjectSchema.parse(
+    ghidraMipsProfileParameters(resolved),
+  );
+  expect(profileParameters.mips_elf).toMatchObject({
+    gnu_attributes: { fp_abi: 5, msa: 1 },
+  });
+});
+
+it("admits an ABI flags record declaring the MSA ASE", async () => {
+  const bytes = withGnuAttributes(fixture(), [attributeSection([4, 5, 8, 1])]);
+  bytes.writeUInt32LE(0x200, abiOffset + 12);
+  const resolved = await resolveFixture(bytes);
+  assert.equal(resolved.mips.abiFlags?.ases, 0x200);
+  assert.equal(ghidraMipsUnsupportedReason(resolved), null);
+});
+
+it("retains unknown MSA declarations but refuses provider selection", async () => {
+  const bytes = withGnuAttributes(fixture(), [attributeSection([8, 2])]);
+  const resolved = await resolveFixture(bytes);
+  assert.deepEqual(resolved.mips.gnuAttributes, { fpAbi: null, msa: 2 });
   assert.match(
     ghidraMipsUnsupportedReason(resolved) ?? "",
-    /MSA ABI attribute declares an unsupported/u,
+    /MSA ABI attribute value 2 is unknown/u,
   );
 });
 

@@ -20,6 +20,7 @@ import { GhidraProvider } from "./GhidraProvider.js";
 import {
   ghidraMipsAnalysisThreads,
   ghidraMipsElfImageBase,
+  ghidraMipsMsaLimitations,
   ghidraMipsProfileMismatch,
   ghidraMipsProfileParameters,
 } from "./GhidraMipsProfile.js";
@@ -1527,12 +1528,78 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
     );
   });
 
+  it.each<[string, Partial<MipsElfMetadata>]>([
+    [
+      "recordless hard-float executable",
+      { abiFlags: null, gnuAttributes: { fpAbi: 1, msa: 1 } },
+    ],
+    [
+      "recordless FPXX executable",
+      { abiFlags: null, gnuAttributes: { fpAbi: 5, msa: 1 } },
+    ],
+    [
+      "ABI flags record declaring the MSA ASE",
+      {
+        ...abi({ ases: 0x200 }),
+        gnuAttributes: { fpAbi: 5, msa: 1 },
+      },
+    ],
+    [
+      "ABI flags record with the MSA ASE but no GNU MSA tag",
+      { ...abi({ ases: 0x200 }), gnuAttributes: { fpAbi: 5, msa: null } },
+    ],
+    [
+      "GNU MSA tag without the MSA ASE in the ABI flags record",
+      { gnuAttributes: { fpAbi: 5, msa: 1 } },
+    ],
+  ])("admits the 128-bit MSA declaration of a %s", (_label, change) => {
+    const ghidra = new GhidraProvider(config, silentLogger, {}, host);
+    const binary = target({ flags: 0x70001005, ...change });
+    expect(ghidra.inspectTargetSupport(binary)).toMatchObject({
+      status: "supported",
+    });
+    expect(ghidraMipsMsaLimitations(binary)).toEqual([
+      expect.stringContaining("128-bit MSA vector ABI"),
+    ]);
+  });
+
+  it.each<[string, Partial<MipsElfMetadata>, string]>([
+    [
+      "recordless soft-float",
+      { abiFlags: null, gnuAttributes: { fpAbi: 3, msa: 1 } },
+      "contradicts the soft-float declaration",
+    ],
+    [
+      "soft-float ABI flags record",
+      { ...softFloat, gnuAttributes: { fpAbi: 3, msa: 1 } },
+      "contradicts the soft-float declaration",
+    ],
+    [
+      "soft-float record declaring the MSA ASE",
+      { ...abi({ cpr1Size: 0, fpAbi: 3, ases: 0x200 }) },
+      "MSA ASE together with soft-float",
+    ],
+    [
+      "unknown MSA value",
+      { abiFlags: null, gnuAttributes: { fpAbi: 1, msa: 2 } },
+      "MSA ABI attribute value 2 is unknown",
+    ],
+  ])("refuses the MSA declaration of a %s", (_label, change, reason) => {
+    const ghidra = new GhidraProvider(config, silentLogger, {}, host);
+    expect(
+      ghidra.inspectTargetSupport(target({ flags: 0x70001005, ...change })),
+    ).toMatchObject({
+      status: "unsupported",
+      reason: expect.stringContaining(reason),
+    });
+  });
+
   it.each([
     [
       { gnuAttributes: { fpAbi: 6, msa: null } },
       "attribute value 6 is unsupported",
     ],
-    [{ gnuAttributes: { fpAbi: 1, msa: 1 } }, "GNU MIPS MSA"],
+    [{ gnuAttributes: { fpAbi: 1, msa: 2 } }, "MSA ABI attribute value 2"],
     [{ flags: 0x70001045 }, "option bits 0x40"],
     [{ flags: 0x70001105 }, "option bits 0x100"],
     [
