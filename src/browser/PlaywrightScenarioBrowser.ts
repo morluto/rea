@@ -1167,7 +1167,7 @@ interface OwnedPlaywrightBrowserLaunch {
   readonly commandTimeoutMs: number;
 }
 
-const abortableOperation = async <T>(
+export const abortableOperation = async <T>(
   signal: AbortSignal | undefined,
   operation: BrowserObservationOperation,
   work: Promise<T>,

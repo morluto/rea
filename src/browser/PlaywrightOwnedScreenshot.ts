@@ -26,6 +26,7 @@ import {
   type PlaywrightCdpSession,
 } from "./PlaywrightCdpSession.js";
 import {
+  abortableOperation,
   failBrowserOpen,
   launchOwnedPlaywrightBrowser,
   ownLateScenarioCommand,
@@ -85,33 +86,11 @@ const requireExecutable = (
   );
 };
 
-const abortable = async <T>(
+const abortable = <T>(
   signal: AbortSignal | undefined,
   work: () => Promise<T>,
-): Promise<T> => {
-  throwIfOperationCancelled(signal, OPERATION);
-  if (signal === undefined) return work();
-  return await new Promise<T>((resolve, reject) => {
-    const abort = (): void => {
-      try {
-        throwIfOperationCancelled(signal, OPERATION);
-      } catch (cause: unknown) {
-        reject(cause);
-      }
-    };
-    signal.addEventListener("abort", abort, { once: true });
-    work().then(
-      (value) => {
-        signal.removeEventListener("abort", abort);
-        resolve(value);
-      },
-      (cause: unknown) => {
-        signal.removeEventListener("abort", abort);
-        reject(cause);
-      },
-    );
-  });
-};
+): Promise<T> =>
+  abortableOperation(signal, OPERATION, Promise.resolve().then(work));
 
 const protocolError = (cause?: unknown): BrowserObservationError =>
   new BrowserObservationError(OPERATION, "protocol_error", { cause });
