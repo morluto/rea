@@ -1546,9 +1546,11 @@ it("does not enter worker observation for page-only bundle analysis", async () =
         ? { code: -32000, message: "Workers are unavailable" }
         : undefined,
   });
+  const { include_cache_storage_entries: _cacheEntries, ...bundleInput } =
+    input;
   const result = await provider.analyzeBundle(
     analyzeWebBundleInputSchema.parse({
-      ...input,
+      ...bundleInput,
       cdp_endpoint: browser.endpoint,
     }),
   );
