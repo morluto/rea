@@ -43,6 +43,10 @@ import { webModuleResolutionSchema } from "../../domain/webModuleTrace.js";
 import { ProviderStartupDeadline } from "../../process/ProviderDeadline.js";
 import { importMapForTrustedResolver } from "./importMapForTrustedResolver.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
+import {
+  AbortedWait,
+  waitForAbortable,
+} from "../../process/AbortablePromise.js";
 
 const OPERATION = "trace_web_module_imports";
 const TIMEOUT_MS = 20000;
@@ -125,7 +129,12 @@ export class NativeModuleResolver implements WebModuleResolutionPort {
   ): ReturnType<WebModuleResolutionPort["resolve"]> {
     if (options?.signal?.aborted === true)
       return err(cancelledBy(OPERATION, options.signal));
-    const pending = await this.#retryCleanup();
+    const pending = await waitForAbortable(
+      this.#retryCleanup(),
+      options?.signal,
+    );
+    if (pending instanceof AbortedWait)
+      return err(cancelledBy(OPERATION, pending));
     if (pending !== undefined) return err(pending);
     const executable = this.environment.REA_BROWSER_EXECUTABLE;
     if (executable === undefined || !isAbsolute(executable))
