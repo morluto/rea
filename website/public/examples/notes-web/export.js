@@ -1,6 +1,9 @@
 document.querySelector("#export").addEventListener("click", async (event) => {
   if (event.defaultPrevented) return;
+  const button = event.currentTarget;
+  if (button.getAttribute("aria-disabled") === "true") return;
   const status = document.querySelector("#status");
+  button.setAttribute("aria-disabled", "true");
   try {
     const response = await fetch("./notes.json");
     if (!response.ok)
@@ -21,5 +24,7 @@ document.querySelector("#export").addEventListener("click", async (event) => {
     status.textContent = `Exported ${notes.length} notes to notes.csv.`;
   } catch (error) {
     status.textContent = error.message;
+  } finally {
+    button.removeAttribute("aria-disabled");
   }
 });

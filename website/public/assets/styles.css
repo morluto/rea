@@ -1159,6 +1159,7 @@ pre code {
   margin-bottom: 0;
 }
 .aegis-demo .button:disabled,
+.example-app .button[aria-disabled="true"],
 [data-aegis-check]:disabled,
 [data-aegis-check][aria-disabled="true"] {
   opacity: 0.6;
