@@ -1,6 +1,14 @@
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { parseConfig } from "../config/parseConfig.js";
+import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
+import { silentLogger } from "../logger.js";
+import {
+  ghidraProfileInstallationHost as host,
+  simulatedInstallDirectory,
+} from "./GhidraInstallation.fixture.js";
+import { GhidraProvider } from "./GhidraProvider.js";
 
 const INSTALL = "/opt/ghidra_12.2_PUBLIC";
 const parseSetting = (setting: string, extra: Record<string, string> = {}) =>
@@ -129,5 +137,63 @@ describe("REA_GHIDRA_ANALYZER_OPTIONS", () => {
         },
       },
     });
+  });
+
+  it("keeps analyzer option overrides out of stock checkpoint mode", async () => {
+    const base = parseConfig({ GHIDRA_INSTALL_DIR: INSTALL });
+    if (!base.ok) throw base.error;
+    const analyzerOptions = configured(
+      '{"Stack":{"Create Local Variables":false}}',
+    );
+    if (analyzerOptions === undefined)
+      throw new Error("expected analyzer options");
+    const checkpointDir = join(
+      await simulatedInstallDirectory("rea-ghidra-analyzer-options-cp-"),
+      "checkpoints",
+    );
+    const target: BinaryTarget = {
+      path: "/fixtures/sample.elf",
+      sha256: "a".repeat(64),
+      kind: "executable",
+      format: "elf",
+      architecture: "x86_64",
+      availableArchitectures: ["x86_64"],
+    };
+    const checkpoints = new GhidraProvider(
+      {
+        ...base.value,
+        ghidraCheckpointDirectory: checkpointDir,
+        ghidraAnalyzerOptions: analyzerOptions,
+      },
+      silentLogger,
+      {},
+      host,
+    );
+    const stock = new GhidraProvider(
+      {
+        ...base.value,
+        ghidraCheckpointDirectory: checkpointDir,
+      },
+      silentLogger,
+      {},
+      host,
+    );
+    try {
+      expect(await checkpoints.resolveAnalysisProfile(target)).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "ConfigurationError",
+          settings: [{ setting: "REA_GHIDRA_CHECKPOINT_DIR" }],
+        },
+      });
+      const resolved = await stock.resolveAnalysisProfile(target);
+      if (!resolved.ok) throw resolved.error;
+      expect(resolved.value.profile?.parameters).toHaveProperty(
+        "owned_checkpoint",
+      );
+    } finally {
+      await checkpoints.closeOwnedResources();
+      await stock.closeOwnedResources();
+    }
   });
 });
