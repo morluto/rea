@@ -413,11 +413,9 @@ export const peImageRangeReader =
       return Promise.resolve(source.prefix.subarray(offset, offset + length));
     return source.readRange(offset, length);
   };
-export const readPeImageFromReader = async (
+export const readPeHeaderOffset = async (
   source: PeImageSource,
-  sections: PeSectionAdmission = "mapped",
-  structureBytes?: number,
-): Promise<PeImage> => {
+): Promise<number> => {
   const readBytes = peImageRangeReader(source);
   let evidence = parseMzHeaderEvidence(source.prefix, source.size);
   if (evidence.windowsHeader.state === "signature-needed") {
@@ -429,7 +427,16 @@ export const readPeImageFromReader = async (
       bytes: sigBytes,
     });
   }
-  const pe = admitPeHeaderEvidence(evidence, source.size);
+  return admitPeHeaderEvidence(evidence, source.size);
+};
+
+export const readPeImageAt = async (
+  pe: number,
+  source: PeImageSource,
+  sections: PeSectionAdmission = "mapped",
+  structureBytes?: number,
+): Promise<PeImage> => {
+  const readBytes = peImageRangeReader(source);
   const records = readPeImageRecords(pe, source.size, sections, structureBytes);
   let next = records.next();
   while (!next.done) {
@@ -438,6 +445,18 @@ export const readPeImageFromReader = async (
   }
   return next.value;
 };
+
+export const readPeImageFromReader = async (
+  source: PeImageSource,
+  sections?: PeSectionAdmission,
+  structureBytes?: number,
+): Promise<PeImage> =>
+  readPeImageAt(
+    await readPeHeaderOffset(source),
+    source,
+    sections,
+    structureBytes,
+  );
 
 const peImageSection = ({
   fileSize,

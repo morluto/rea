@@ -9,6 +9,7 @@ import {
   BYTE_ENTROPY_PROVIDER,
   FILE_BYTES_PROVIDER,
   FILE_STRINGS_PROVIDER,
+  RAW_INVENTORY_PROVIDER,
 } from "../domain/investigationProviders.js";
 import { MAX_FILE_BYTES_WINDOW } from "../domain/native/fileBytes.js";
 import { ok } from "../domain/result.js";
@@ -437,6 +438,42 @@ export const registerBinaryDiagnosticsCommands = (
           await import("../composition/binaryDiagnostics/fileStrings.js")
         ).createFileStringsService(),
       FILE_STRINGS_PROVIDER.id,
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_raw_inventory"),
+    {
+      description:
+        "Map embedded signatures, zero padding and unexplained ranges without executing the file",
+      ...singleCallerPath,
+      evidenceDelivery: true,
+      fields: {
+        path: { description: "Local file" },
+        offset: { description: "Window start as a decimal file byte offset" },
+        length: {
+          description: "Window length in bytes; omit to extend through EOF",
+        },
+        max_pe_header_distance: {
+          description: "Farthest PE header searched, in bytes after its MZ",
+        },
+        max_probe_encoded_bytes: {
+          description:
+            "Most bytes fed to stream decoders; 0 disables stream probing",
+        },
+        max_probe_decoded_bytes: {
+          description:
+            "Most decoded bytes counted while probing streams; 0 disables",
+        },
+      },
+    },
+    deliverWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/rawInventory.js")
+        ).createRawInventoryService(),
+      RAW_INVENTORY_PROVIDER.id,
     ),
   );
   registerContractCommand(

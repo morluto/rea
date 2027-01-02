@@ -8,6 +8,7 @@ import type { BinaryHardeningService } from "../application/binaryDiagnostics/Bi
 import type { ByteEntropyService } from "../application/binaryDiagnostics/ByteEntropyService.js";
 import type { FileBytesService } from "../application/binaryDiagnostics/FileBytesService.js";
 import type { FileStringsService } from "../application/binaryDiagnostics/FileStringsService.js";
+import type { RawInventoryService } from "../application/binaryDiagnostics/RawInventoryService.js";
 import type { DevicetreeService } from "../application/binaryDiagnostics/DevicetreeService.js";
 import type { EspNvsService } from "../application/binaryDiagnostics/EspNvsService.js";
 import type { FirmwareMmioService } from "../application/binaryDiagnostics/FirmwareMmioService.js";
@@ -99,6 +100,9 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       summary: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<FileStringsService>,
+  rawInventory: ((service) => ({
+    inspect_raw_inventory: applicationSummary(service),
+  })) satisfies Bind<RawInventoryService>,
   fileBytes: ((service) => ({
     read_file_bytes: {
       admission: "sdk",
