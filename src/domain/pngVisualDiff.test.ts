@@ -1,8 +1,9 @@
 import { crc32, deflateSync } from "node:zlib";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { z } from "zod";
 
+import { DiffImageWriter } from "./pngChangedRegions.js";
 import { readPngHeaderDimensions } from "./pngHeader.js";
 import {
   animatedPngFixture,
@@ -103,6 +104,417 @@ describe("PNG visual diff", () => {
         after: artifact(2, 1, [0, 0, 0, 255, 0, 0, 0, 255]),
       }),
     ).toMatchObject({ status: "dimension_mismatch", compared_pixels: 0 });
+  });
+
+  it.each([
+    [1, 9, [1, 0xaa, 0x55, 2, 0xab, 0x80]],
+    [2, 9, [1, 0x44, 0, 0x3b, 2, 0xcd, 0xcd, 0xc0]],
+    [4, 3, [1, 0x10, 15, 2, 0xf1, 0xf0]],
+    [8, 3, [1, 1, 255, 1, 2, 255, 1, 255]],
+  ] as const)(
+    "unfilters %i-bit palette bytes before skipping row padding",
+    (depth, width, rows) => {
+      const palette = Buffer.from([10, 20, 30, 60, 70, 80]);
+      const indexed = createWebScreenshotArtifact(
+        pngFromIdat(
+          width,
+          2,
+          3,
+          deflateSync(Buffer.from(rows)),
+          Buffer.of(0),
+          depth,
+          palette,
+        ),
+      );
+      const a = [10, 20, 30, 0];
+      const b = [60, 70, 80, 255];
+      const pixels = Array.from({ length: width * 2 }, (_, i) =>
+        i % 2 === 0 ? b : a,
+      );
+      const rgba = artifact(width, 2, pixels.flat());
+      for (const [before, after] of [
+        [indexed, rgba],
+        [rgba, indexed],
+        [indexed, indexed],
+      ] as const)
+        expect(compareFixture({ before, after })).toMatchObject({
+          status: "identical",
+          compared_pixels: width * 2,
+          maximum_channel_delta: 0,
+        });
+    },
+  );
+
+  it("shares indexed scanlines across different notes and IDAT boundaries", () => {
+    const width = 1024;
+    const data = deflateSync(Buffer.alloc(1 + width));
+    const frame = pngFromIdat(
+      width,
+      1,
+      3,
+      data.subarray(0, 2),
+      undefined,
+      8,
+      Buffer.alloc(6),
+    );
+    const annotated = (note: string, ...parts: Buffer[]) =>
+      createWebScreenshotArtifact(
+        Buffer.concat([
+          frame.subarray(0, -12),
+          ...parts.map((part) => pngChunk("IDAT", part)),
+          pngChunk("tEXt", Buffer.from("Comment\0" + note)),
+          frame.subarray(-12),
+        ]),
+      );
+    const before = annotated("first", data.subarray(2));
+    const after = annotated("second", data.subarray(2));
+    expect(before.sha256).not.toBe(after.sha256);
+    const pixels = vi.spyOn(globalThis, "Uint32Array");
+    onTestFinished(() => pixels.mockRestore());
+    const result = compareFixture({
+      before,
+      after,
+      include_diff_image: true,
+      regions: [{ x: 4, y: 0, width: 40, height: 1 }],
+    });
+    expect(result).toMatchObject({
+      status: "identical",
+      compared_pixels: width,
+      region_diffs: [{ compared_pixels: 40, maximum_channel_delta: 0 }],
+    });
+    expect(result).not.toHaveProperty("diff_image");
+    const empty = Buffer.alloc(0);
+    const split = annotated(
+      "split",
+      empty,
+      data.subarray(2, 5),
+      empty,
+      data.subarray(5),
+      empty,
+    );
+    const single = createWebScreenshotArtifact(
+      pngFromIdat(width, 1, 3, data, undefined, 8, Buffer.alloc(6)),
+    );
+    expect(compareFixture({ before: single, after: split }).status).toBe(
+      "identical",
+    );
+    expect(compareFixture({ before: split, after: single }).status).toBe(
+      "identical",
+    );
+    expect(pixels).not.toHaveBeenCalledWith(width);
+
+    const corrupt = Buffer.from(data.subarray(2));
+    corrupt[corrupt.length - 1] = corrupt[corrupt.length - 1]! ^ 1;
+    expect(() =>
+      compareFixture({ before: single, after: annotated("corrupt", corrupt) }),
+    ).toThrow(
+      expect.objectContaining({
+        field: "after",
+        message: "Invalid PNG image data",
+      }),
+    );
+    const truncated = data.subarray(2, -1);
+    const damaged = annotated("short", truncated);
+    for (const [first, field] of [
+      [before, "after"],
+      [annotated("also short", truncated), "before"],
+    ] as const)
+      expect(() => compareFixture({ before: first, after: damaged })).toThrow(
+        expect.objectContaining({ field, message: "Invalid PNG image data" }),
+      );
+  });
+
+  it("compares recompressed palette scanlines without expanding either frame", () => {
+    const width = 512;
+    const height = 256;
+    const rows = Buffer.alloc((width + 1) * height);
+    const palette = Buffer.alloc(768);
+    palette[3] = 200;
+    const frame = (level: number) =>
+      createWebScreenshotArtifact(
+        pngFromIdat(
+          width,
+          height,
+          3,
+          deflateSync(rows, { level }),
+          undefined,
+          8,
+          palette,
+        ),
+      );
+    const before = frame(1);
+    const after = frame(9);
+    expect(before.sha256).not.toBe(after.sha256);
+    const pixels = vi.spyOn(globalThis, "Uint32Array");
+    onTestFinished(() => pixels.mockRestore());
+    expect(
+      compareFixture({
+        before,
+        after,
+        include_diff_image: true,
+        regions: [{ x: 1, y: 0, width: 10, height: 1 }],
+      }),
+    ).toMatchObject({
+      status: "identical",
+      compared_pixels: width * height,
+      region_diffs: [{ compared_pixels: 10, maximum_channel_delta: 0 }],
+    });
+    expect(pixels).not.toHaveBeenCalledWith(width * height);
+
+    rows[rows.length - 1] = 1;
+    expect(compareFixture({ before, after: frame(9) })).toMatchObject({
+      changed_pixels: 1,
+      maximum_channel_delta: 200,
+    });
+  });
+
+  it.each([
+    ["full palette", 3, 1],
+    ["RGB", 2, 3],
+    ["grayscale", 0, 1],
+    ["grayscale with alpha", 4, 2],
+  ] as const)(
+    "skips RGBA expansion for refiltered %s rows",
+    (_, type, channels) => {
+      const width = 512;
+      const stride = 1 + width * channels;
+      const palette = Buffer.alloc(768);
+      palette[3] = 255;
+      const frame = (rows: Buffer) =>
+        createWebScreenshotArtifact(
+          pngFromIdat(
+            width,
+            2,
+            type,
+            deflateSync(rows),
+            undefined,
+            8,
+            type === 3 ? palette : undefined,
+          ),
+        );
+      const rows = Buffer.alloc(stride * 2, 1);
+      rows[0] = rows[stride] = 0;
+      const before = frame(rows);
+      rows[stride] = 2;
+      rows.fill(0, stride + 1);
+      const after = frame(rows);
+      const pixels = vi.spyOn(globalThis, "Uint32Array");
+      const bytes = vi.spyOn(Buffer, "alloc");
+      try {
+        expect(
+          compareFixture({ before, after, include_diff_image: true }).status,
+        ).toBe("identical");
+        expect(pixels).not.toHaveBeenCalledWith(width * 2);
+        expect(bytes).not.toHaveBeenCalledWith(width * 2 * 4);
+      } finally {
+        bytes.mockRestore();
+        pixels.mockRestore();
+      }
+      rows[rows.length - 1] = 255;
+      expect(
+        compareFixture({ before, after: frame(rows) }).changed_pixels,
+      ).toBe(1);
+    },
+  );
+
+  it("compares refiltered short palettes before expanding the frames", () => {
+    const width = 512;
+    const height = 256;
+    const palette = Buffer.of(0, 0, 0, 200, 0, 0);
+    const frame = (rows: Buffer) =>
+      createWebScreenshotArtifact(
+        pngFromIdat(width, height, 3, deflateSync(rows), undefined, 8, palette),
+      );
+    const plain = Buffer.alloc((width + 1) * height, 1);
+    const sub = Buffer.alloc(plain.length);
+    for (let i = 0; i < plain.length; i += width + 1) {
+      plain[i] = 0;
+      sub[i] = 1;
+      sub[i + 1] = 1;
+    }
+    const before = frame(plain);
+    const pixels = vi.spyOn(globalThis, "Uint32Array");
+    onTestFinished(() => pixels.mockRestore());
+    expect(compareFixture({ before, after: frame(sub) }).status).toBe(
+      "identical",
+    );
+    expect(pixels).not.toHaveBeenCalledWith(width * height);
+
+    sub[sub.length - 1] = 1;
+    expect(() => compareFixture({ before, after: frame(sub) })).toThrow(
+      expect.objectContaining({
+        field: "after",
+        message: "Invalid PNG palette index",
+      }),
+    );
+    sub[sub.length - 1] = 255;
+    expect(compareFixture({ before, after: frame(sub) })).toMatchObject({
+      changed_pixels: 1,
+      maximum_channel_delta: 200,
+    });
+  });
+
+  it("distinguishes palette, transparency and sample depth with identical IDAT bytes", () => {
+    const data = deflateSync(Buffer.of(0, 0x40));
+    const palette = Buffer.of(20, 0, 0, 90, 0, 0);
+    const frame = (colors: Buffer, depth = 1, alpha = 255) =>
+      createWebScreenshotArtifact(
+        pngFromIdat(1, 1, 3, data, Buffer.of(alpha), depth, colors),
+      );
+    const before = frame(palette);
+    for (const [after, delta] of [
+      [frame(Buffer.of(30, 0, 0, 90, 0, 0)), 10],
+      [frame(palette, 1, 200), 55],
+      [frame(palette, 2), 70],
+    ] as const)
+      expect(compareFixture({ before, after })).toMatchObject({
+        changed_pixels: 1,
+        maximum_channel_delta: delta,
+      });
+  });
+
+  it("checks color keys and channel counts before sharing PNG scanlines", () => {
+    const data = deflateSync(Buffer.of(0, 20));
+    const before = createWebScreenshotArtifact(pngFromIdat(1, 1, 0, data));
+    const keyed = createWebScreenshotArtifact(
+      pngFromIdat(1, 1, 0, data, Buffer.of(0, 20)),
+    );
+    expect(compareFixture({ before, after: keyed })).toMatchObject({
+      changed_pixels: 1,
+      maximum_channel_delta: 255,
+    });
+    const after = createWebScreenshotArtifact(pngFromIdat(1, 1, 2, data));
+    expect(() => compareFixture({ before, after })).toThrow(
+      expect.objectContaining({
+        field: "after",
+        message: "Unexpected PNG size",
+      }),
+    );
+  });
+
+  it.each([0, 2])(
+    "skips drawing a diff when an indexed screenshot matches within threshold %i",
+    (delta) => {
+      const palette = Buffer.alloc(256 * 3);
+      palette.set([255, 255, 255], 0);
+      palette.set([21, 130, 249], 254 * 3);
+      const alpha = Buffer.alloc(256, 255);
+      alpha[254] = 171;
+      alpha[255] = 0;
+      const before = createWebScreenshotArtifact(
+        pngFromIdat(
+          3,
+          1,
+          3,
+          deflateSync(Buffer.of(0, 255, 254, 0)),
+          alpha,
+          8,
+          palette,
+        ),
+      );
+      const middle = [21, 130, 249, 171 - delta];
+      const after = artifact(3, 1, [0, 0, 0, 0, ...middle, 255, 255, 255, 255]);
+      const pixel = vi.spyOn(DiffImageWriter.prototype, "pixel");
+      onTestFinished(() => pixel.mockRestore());
+      const region = { x: 1, y: 0, width: 2, height: 1 };
+      const result = compareFixture({
+        before,
+        after,
+        include_diff_image: true,
+        channel_threshold: delta,
+        regions: [region],
+      });
+      expect(result).toMatchObject({
+        status: "identical",
+        maximum_channel_delta: delta,
+        mean_absolute_channel_delta: delta / 12,
+        region_diffs: [
+          {
+            region,
+            compared_pixels: 2,
+            changed_pixels: 0,
+            maximum_channel_delta: delta,
+            mean_absolute_channel_delta: delta / 8,
+          },
+        ],
+      });
+      expect(result).not.toHaveProperty("diff_image");
+      expect(pixel).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    {
+      rows: Buffer.of(0, 0, 0, 5, 0, 0),
+      entries: 256,
+      depth: 8,
+      message: "Unsupported PNG filter",
+    },
+    {
+      rows: Buffer.of(0, 0x4f, 2, 0x40),
+      entries: 2,
+      depth: 2,
+      message: "Invalid PNG palette index",
+    },
+    {
+      rows: Buffer.of(0, 0, 0, 1, 1, 1),
+      entries: 2,
+      depth: 8,
+      message: "Invalid PNG palette index",
+    },
+  ])(
+    "rejects $message at $depth bits even for identical PNGs or mismatched dimensions",
+    ({ rows, entries, depth, message }) => {
+      const frame = (data: Buffer) =>
+        createWebScreenshotArtifact(
+          pngFromIdat(
+            2,
+            2,
+            3,
+            data,
+            undefined,
+            depth,
+            Buffer.alloc(entries * 3),
+          ),
+        );
+      const image = frame(deflateSync(rows));
+      const recompressed = frame(deflateSync(rows, { level: 0 }));
+      const corrupt = frame(Buffer.of(0));
+      for (const after of [{ ...image }, recompressed, corrupt])
+        expect(() => compareFixture({ before: image, after })).toThrow(
+          expect.objectContaining({ field: "before", message }),
+        );
+      const smaller = artifact(1, 1, [0, 0, 0, 255]);
+      expect(() => compareFixture({ before: image, after: smaller })).toThrow(
+        expect.objectContaining({ field: "before", message }),
+      );
+      expect(() => compareFixture({ before: smaller, after: image })).toThrow(
+        expect.objectContaining({ field: "after", message }),
+      );
+    },
+  );
+
+  it("rejects palette indexes outside the supplied entries", () => {
+    const image = createWebScreenshotArtifact(
+      pngFromIdat(
+        1,
+        1,
+        3,
+        deflateSync(Buffer.of(0, 0x80)),
+        undefined,
+        2,
+        Buffer.alloc(6),
+      ),
+    );
+    expect(() =>
+      compareFixture({ before: artifact(1, 1, [0, 0, 0, 255]), after: image }),
+    ).toThrow(
+      expect.objectContaining({
+        field: "after",
+        message: "Invalid PNG palette index",
+      }),
+    );
+    expect(isOneColourPng(image.data_base64)).toBeUndefined();
   });
 
   it("unfilters grayscale scanlines before applying a transparency key", () => {
@@ -247,6 +659,64 @@ describe("PNG visual diff", () => {
 });
 
 describe("isOneColourPng", () => {
+  it("checks indexed and RGB frames without a full RGBA allocation", () => {
+    const width = 1024;
+    const frame = (colorType: number, channels: number, palette?: Buffer) =>
+      pngFromIdat(
+        width,
+        1,
+        colorType,
+        deflateSync(Buffer.alloc(1 + width * channels)),
+        undefined,
+        8,
+        palette,
+      ).toString("base64");
+    const indexed = frame(3, 1, Buffer.alloc(6));
+    const rgb = frame(2, 3);
+    const pixels = vi.spyOn(globalThis, "Uint32Array");
+    const bytes = vi.spyOn(Buffer, "alloc");
+    try {
+      expect(isOneColourPng(indexed)).toBe(true);
+      expect(isOneColourPng(rgb)).toBe(true);
+      expect(pixels).not.toHaveBeenCalledWith(width);
+      expect(bytes).not.toHaveBeenCalledWith(width * 4);
+    } finally {
+      bytes.mockRestore();
+      pixels.mockRestore();
+    }
+  });
+
+  it("checks all used indexes even when the same packed byte ends a row", () => {
+    const frame = (...row: number[]) =>
+      pngFromIdat(
+        5,
+        1,
+        3,
+        deflateSync(Buffer.of(0, ...row)),
+        undefined,
+        4,
+        Buffer.of(0, 0, 0, 1, 1, 1, 2, 2, 2),
+      ).toString("base64");
+    expect(isOneColourPng(frame(0x11, 0x11, 0x13))).toBe(true);
+    expect(isOneColourPng(frame(0x12, 0x11, 0x12))).toBe(false);
+    expect(isOneColourPng(frame(0x12, 0x13, 0x13))).toBeUndefined();
+  });
+
+  it("compares palette colors and alpha even when their indexes differ", () => {
+    const frame = (alpha?: Buffer) =>
+      pngFromIdat(
+        2,
+        1,
+        3,
+        deflateSync(Buffer.of(0, 0x40)),
+        alpha,
+        1,
+        Buffer.alloc(6),
+      ).toString("base64");
+    expect(isOneColourPng(frame())).toBe(true);
+    expect(isOneColourPng(frame(Buffer.of(254)))).toBe(false);
+  });
+
   it("checks both intensity and alpha in grayscale frames", () => {
     const frame = (colorType: number, samples: number[]) =>
       pngFromIdat(
@@ -289,6 +759,42 @@ describe("isOneColourPng", () => {
 });
 
 describe("PNG comparison memory budget", () => {
+  it("charges one RGBA lookup table in the peak indexed decode", () => {
+    const data = deflateSync(Buffer.alloc(512 * 513));
+    const estimate = (palette?: Buffer) => {
+      const type = palette === undefined ? 0 : 3;
+      const image = createWebScreenshotArtifact(
+        pngFromIdat(512, 512, type, data, undefined, 8, palette),
+      );
+      try {
+        compareFixture({
+          before: image,
+          after: image,
+          max_working_memory_bytes: 1024 * 1024,
+        });
+      } catch (cause: unknown) {
+        if (!(cause instanceof AnalysisResourceConstraintError)) throw cause;
+        return (
+          Number(cause.reportedLimits?.estimated_working_memory_bytes) -
+          2 * image.bytes
+        );
+      }
+      throw new Error("expected PNG working-memory rejection");
+    };
+    const grayscale = estimate();
+    expect(estimate(Buffer.alloc(6))).toBe(grayscale + 8);
+    expect(estimate(Buffer.alloc(768))).toBe(grayscale + 1024);
+  });
+
+  it("reserves the expanded palette frames before inflating packed scanlines", () => {
+    const image = createWebScreenshotArtifact(
+      pngFromIdat(6000, 5500, 3, Buffer.of(0), undefined, 1, Buffer.alloc(3)),
+    );
+    expect(() => compareFixture({ before: image, after: image })).toThrow(
+      AnalysisResourceConstraintError,
+    );
+  });
+
   it("reserves the second grayscale expansion before inflating either image", () => {
     const image = createWebScreenshotArtifact(
       pngFromIdat(6000, 4900, 0, Buffer.from([0])),
@@ -631,19 +1137,25 @@ describe("PNG chunk ordering", () => {
     const indexedHeader = Buffer.from(header);
     indexedHeader[8] = 1;
     indexedHeader[9] = 3;
-    const emptyTransparency = image(
-      pngChunk("IHDR", indexedHeader),
-      pngChunk("PLTE", Buffer.from([10, 20, 30])),
-      pngChunk("tRNS", Buffer.alloc(0)),
-      pngChunk("IDAT", deflateSync(Buffer.from([0, 0]))),
-      iend,
-    );
+    const indexed = (...chunks: Buffer[]) =>
+      image(
+        pngChunk("IHDR", indexedHeader),
+        ...chunks,
+        pngChunk("IDAT", deflateSync(Buffer.from([0, 0]))),
+        iend,
+      );
     expect(() =>
-      compareFixture({
-        before: emptyTransparency,
-        after: original,
-      }),
-    ).toThrow("Unsupported PNG transparency");
+      compareFixture({ before: indexed(), after: original }),
+    ).toThrow("Missing PNG palette");
+    for (const invalid of [
+      indexed(palette, pngChunk("tRNS", Buffer.alloc(0))),
+      indexed(palette, pngChunk("tRNS", Buffer.alloc(2))),
+      indexed(pngChunk("tRNS", Buffer.of(0)), palette),
+    ]) {
+      expect(() =>
+        compareFixture({ before: invalid, after: original }),
+      ).toThrow("Unsupported PNG transparency");
+    }
     for (const valid of [
       image(ihdr, palette, idat, iend),
       image(ihdr, ancillary, idat, iend),

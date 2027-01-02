@@ -302,11 +302,17 @@ through public CLI/MCP comparisons at desktop/mobile sizes and device scale 2.
 
 ### Decoder admission
 
-`compare_web_screenshots` compares static, non-interlaced 8-bit grayscale
-and RGB PNGs with or without an alpha channel. Each grayscale sample
+`compare_web_screenshots` compares static, non-interlaced PNGs. It accepts
+8-bit grayscale and RGB with or without an alpha channel. Each grayscale sample
 supplies all three RGB components, so a grayscale image can be compared
 directly with its RGB equivalent. The comparison preserves alpha and
 honors a `tRNS` color key on images without an alpha channel.
+
+Indexed PNGs can use 1, 2, 4 or 8 bits per pixel. The comparison looks up
+each pixel in the image's palette and uses its `tRNS` alpha value when
+present. Other entries are opaque. Reordering a palette and updating the
+indexes to match leaves the comparison unchanged. A pixel that refers to a
+missing palette entry is invalid input.
 
 An animated PNG (APNG)
 can have a default image that never appears in the animation. The comparison
@@ -326,7 +332,20 @@ estimated and maximum working-set bytes. Invalid PNG structure remains
 malformed input; encodings outside supported pixel-comparison coverage remain
 unsupported-target errors.
 
-The estimate counts both decoded PNG inputs. The decoder reads a single
+The estimate counts both PNG inputs even when only a comment or timestamp
+differs. If dimensions, sample format, palette, transparency and compressed
+image data match, REA validates the shared scanlines once without building
+RGBA frames. IDAT chunk boundaries may differ. The two artifact digests
+stay separate. When dimensions differ, REA validates both sets of scanlines
+without building RGBA frames.
+When a palette has fewer entries than its bit depth allows, REA still
+reverses the row filters and checks each index against the palette,
+ignoring row padding. For indexed, grayscale, grayscale with alpha and RGB
+images with matching dimensions, sample format, palette and transparency,
+REA can skip both RGBA expansions when the reconstructed sample bytes match,
+even if the row filters differ.
+
+The decoder reads a single
 IDAT chunk directly from its input buffer. For split IDAT chunks, the
 estimate includes an extra buffer to join the data before inflation.
 
@@ -334,7 +353,10 @@ The estimate rounds zlib's retained output up to whole 16 KiB chunks. It
 also counts the combined inflate result while the chunks are still live,
 one possible extra chunk before zlib checks `maxOutputLength`, and any
 separate RGBA buffers.
-Grayscale, grayscale with alpha and RGB expand into separate RGBA frames.
+Grayscale, grayscale with alpha, RGB and indexed images expand into separate
+RGBA frames. Indexed scanlines stay packed until expansion. The decoder
+reserves four bytes per palette entry (at most 1,024 bytes) to look up
+each pixel's color and alpha together.
 The first RGBA frame uses exactly
 four bytes per pixel while the second image is decoded. Temporary scanlines
 are reconstructed in the inflated buffer, including the second RGBA frame.

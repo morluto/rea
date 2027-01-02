@@ -16,25 +16,6 @@ import {
 } from "./webScreenshot.js";
 
 describe("PNG spatial diff", () => {
-  it("observes every full-image pixel when both images share a buffer", () => {
-    const image = { width: 2, height: 1, rgba: Buffer.alloc(8) };
-    const visits: [number, number, boolean, number][] = [];
-    compareScreenshotRegions(
-      image,
-      image,
-      0,
-      [{ x: 0, y: 0, width: 1, height: 1 }],
-      {
-        includeUnchanged: true,
-        visit: (x, y, changed, offset) => visits.push([x, y, changed, offset]),
-      },
-    );
-    expect(visits).toEqual([
-      [0, 0, false, 0],
-      [1, 0, false, 4],
-    ]);
-  });
-
   it("preserves selected-row metrics and reports changed pixels in row order", () => {
     const before = { width: 4, height: 4, rgba: Buffer.alloc(64) };
     const after = { ...before, rgba: Buffer.from(before.rgba) };
@@ -42,14 +23,17 @@ describe("PNG spatial diff", () => {
     after.rgba[(2 * 4 + 3) * 4] = 20;
     after.rgba[(3 * 4 + 2) * 4 + 3] = 25;
     const region = { x: 1, y: 1, width: 2, height: 3 };
-    const visits: [number, number, boolean, number][] = [];
-    const result = compareScreenshotRegions(before, after, 10, [region], {
-      includeUnchanged: false,
-      visit: (x, y, changed, offset) => visits.push([x, y, changed, offset]),
-    });
+    const visits: [number, number][] = [];
+    const result = compareScreenshotRegions(
+      before,
+      after,
+      10,
+      [region],
+      (x, y) => visits.push([x, y]),
+    );
     expect(visits).toEqual([
-      [3, 2, true, 44],
-      [2, 3, true, 56],
+      [3, 2],
+      [2, 3],
     ]);
     expect(result).toMatchObject({
       changed_pixels: 2,
@@ -62,6 +46,44 @@ describe("PNG spatial diff", () => {
           maximum_channel_delta: 25,
           mean_absolute_channel_delta: 33 / 24,
           changed_bounds: { x: 2, y: 3, width: 1, height: 1 },
+        },
+      ],
+    });
+  });
+
+  it("keeps raw deltas and observer order across wide offset rows", () => {
+    const width = 515;
+    const before = { width, height: 2, rgba: Buffer.alloc(width * 8) };
+    const after = { ...before, rgba: Buffer.from(before.rgba) };
+    after.rgba[127 * 4 + 3] = 5;
+    after.rgba[128 * 4] = 11;
+    after.rgba[514 * 4 + 1] = 12;
+    after.rgba[(width + 129) * 4 + 2] = 13;
+    after.rgba[(width + 385) * 4 + 3] = 14;
+    const region = { x: 1, y: 0, width: 513, height: 2 };
+    const visits: number[][] = [];
+    const result = compareScreenshotRegions(
+      before,
+      after,
+      5,
+      [region],
+      (x, y) => visits.push([x, y]),
+    );
+    expect(visits).toEqual([
+      [128, 0],
+      [514, 0],
+      [129, 1],
+      [385, 1],
+    ]);
+    expect(result).toMatchObject({
+      changed_pixels: 4,
+      mean_absolute_channel_delta: 55 / (width * 8),
+      region_diffs: [
+        {
+          changed_pixels: 3,
+          changed_bounds: { x: 128, y: 0, width: 258, height: 2 },
+          maximum_channel_delta: 14,
+          mean_absolute_channel_delta: 43 / (513 * 8),
         },
       ],
     });

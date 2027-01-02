@@ -12,15 +12,7 @@ import { AnalysisInputError } from "./analysisErrorCore.js";
 import { decodeLimit } from "./parseFailure.js";
 import { parseLimitConstraint } from "./parseFailureAnalysisError.js";
 
-interface ScreenshotPixelObserver {
-  readonly includeUnchanged: boolean;
-  readonly visit: (
-    x: number,
-    y: number,
-    changed: boolean,
-    offset: number,
-  ) => void;
-}
+type ChangedPixelObserver = (x: number, y: number) => void;
 
 interface ScreenshotDimensions {
   readonly width: number;
@@ -95,20 +87,49 @@ export const admitScreenshotRegions = (
   }
 };
 
+const identicalMetrics = ({ width, height }: ScreenshotDimensions) => ({
+  status: "identical" as const,
+  compared_pixels: width * height,
+  maximum_channel_delta: 0,
+  mean_absolute_channel_delta: 0,
+  changed_pixels: 0 as const,
+  changed_ratio: 0 as const,
+  changed_bounds: null,
+});
+
+export const identicalScreenshotRegions = (
+  image: ScreenshotDimensions,
+  regions?: readonly WebScreenshotRegion[],
+) => ({
+  ...identicalMetrics(image),
+  ...(regions === undefined
+    ? {}
+    : {
+        region_diffs: regions.map((region) => ({
+          region,
+          ...identicalMetrics(region),
+        })),
+      }),
+});
+
 export const compareScreenshotRegions = (
   before: ScreenshotPixels,
   after: ScreenshotPixels,
   threshold: number,
   regions?: readonly WebScreenshotRegion[],
-  observePixel?: ScreenshotPixelObserver,
+  onChangedPixel?: ChangedPixelObserver,
 ) => {
+  if (before.rgba === after.rgba)
+    return identicalScreenshotRegions(before, regions);
   const full = compareRegion(
     before,
     after,
     threshold,
     fullImageRegion(before),
-    observePixel,
+    onChangedPixel,
   );
+  if (full.maximum_channel_delta === 0)
+    return identicalScreenshotRegions(before, regions);
   const { region: _region, ...metrics } = full;
   const context = {
     ...metrics,
@@ -135,12 +156,14 @@ export const compareScreenshotRegions = (
   };
 };
 
+const BLOCK_BYTES = 128 * 4;
+
 const compareRegion = (
   before: ScreenshotPixels,
   after: ScreenshotPixels,
   threshold: number,
   region: WebScreenshotRegion,
-  observePixel?: ScreenshotPixelObserver,
+  onChangedPixel?: ChangedPixelObserver,
 ): WebScreenshotRegionDiff => {
   let changedPixels = 0;
   let maximumDelta = 0;
@@ -151,18 +174,24 @@ const compareRegion = (
   let maxY = -1;
   const left = before.rgba;
   const right = after.rgba;
-  const includeUnchanged = observePixel?.includeUnchanged === true;
-  const visit = observePixel?.visit;
+  const matches = (start: number, end: number) =>
+    left.compare(right, start, end, start, end) === 0;
   const endX = region.x + region.width;
-  const endY =
-    region.y + (!includeUnchanged && left === right ? 0 : region.height);
+  const endY = region.y + region.height;
   for (let y = region.y; y < endY; y += 1) {
     const row = y * before.width;
-    const start = (row + region.x) * 4;
-    const end = (row + endX) * 4;
-    if (!includeUnchanged && left.compare(right, start, end, start, end) === 0)
-      continue;
-    for (let x = region.x, offset = start; x < endX; x += 1, offset += 4) {
+    let start = (row + region.x) * 4;
+    let end = (row + endX) * 4;
+    if (matches(start, end)) continue;
+    while (end - start > BLOCK_BYTES && matches(start, start + BLOCK_BYTES))
+      start += BLOCK_BYTES;
+    while (end - start > BLOCK_BYTES && matches(end - BLOCK_BYTES, end))
+      end -= BLOCK_BYTES;
+    for (
+      let x = start / 4 - row, offset = start;
+      offset < end;
+      x += 1, offset += 4
+    ) {
       const red = Math.abs(left[offset]! - right[offset]!);
       const green = Math.abs(left[offset + 1]! - right[offset + 1]!);
       const blue = Math.abs(left[offset + 2]! - right[offset + 2]!);
@@ -170,9 +199,8 @@ const compareRegion = (
       const delta = Math.max(red, green, blue, alpha);
       totalDelta += red + green + blue + alpha;
       maximumDelta = Math.max(maximumDelta, delta);
-      const changed = delta > threshold;
-      if (changed || includeUnchanged) visit?.(x, y, changed, offset);
-      if (changed) {
+      if (delta > threshold) {
+        onChangedPixel?.(x, y);
         changedPixels += 1;
         minX = Math.min(minX, x);
         minY = Math.min(minY, y);
