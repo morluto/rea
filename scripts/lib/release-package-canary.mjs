@@ -1,7 +1,7 @@
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { createVerifierMcpOwner } from "./verifier-mcp-owner.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
+import { createOwnedMcpStdioTransport } from "./owned-mcp-stdio.mjs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -76,21 +76,17 @@ export async function verifyCanaryMcp(
       ),
     ).filter(([, value]) => value !== undefined),
   );
-  const transport = new StdioClientTransport({
+  const transport = await createOwnedMcpStdioTransport({
     command: process.execPath,
-    args: [launcher, "mcp"],
+    arguments: [launcher, "mcp"],
     cwd: workspace,
-    env: targetFreeEnvironment,
-    stderr: "pipe",
+    hostEnvironment: targetFreeEnvironment,
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
   });
   const client = completeEvidenceClient(
     new Client({ name: "release-package-canary", version: "1" }),
   );
-  let stderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    if (stderr.length < 16_384)
-      stderr += chunk.toString("utf8").slice(0, 16_384 - stderr.length);
-  });
   const owner = createVerifierMcpOwner();
   commands.adopt(owner, "installed package MCP transport");
   return withVerifierCleanup(async () => {
@@ -104,6 +100,7 @@ export async function verifyCanaryMcp(
         canonicalMcpTools: TOOL_CONTRACTS.length,
       };
     } catch (cause) {
+      const stderr = transport.diagnostics()?.stderr ?? "";
       throw new Error(`Installed package MCP verification failed: ${stderr}`, {
         cause,
       });
