@@ -184,52 +184,68 @@ const keyedMembers = (
 
 type CountSamples = ReturnType<typeof countSamples>;
 
+const countPriority = ["list", "nested", "kind", "xmlKind"] as const;
+type CountSample = (typeof countPriority)[number];
+
 const countSamples = () => {
-  const lists: string[] = [];
-  const extraKinds: string[] = [];
-  const xmlKinds: string[] = [];
-  const remaining = () => MAX_LISTED - lists.length - extraKinds.length;
+  const samples: Record<CountSample, string[]> = {
+    list: [],
+    nested: [],
+    kind: [],
+    xmlKind: [],
+  };
+  let size = 0;
+  const lowestPriority = () =>
+    countPriority.findLast((key) => samples[key].length > 0)!;
   return {
-    full: (extraKind: boolean) =>
-      lists.length + (extraKind ? extraKinds.length : 0) >= MAX_LISTED,
-    add: (pointer: string, extraKind: boolean) => {
-      if (xmlKinds.length === remaining()) xmlKinds.pop();
-      if (extraKind) extraKinds.push(pointer);
-      else {
-        if (lists.length + extraKinds.length === MAX_LISTED) extraKinds.pop();
-        lists.push(pointer);
-      }
+    full: (sample: CountSample) =>
+      size === MAX_LISTED &&
+      countPriority.indexOf(sample) >= countPriority.indexOf(lowestPriority()),
+    add: (pointer: string, sample: CountSample) => {
+      if (size === MAX_LISTED) samples[lowestPriority()].pop();
+      else size += 1;
+      samples[sample].push(pointer);
     },
-    paths: () => [...lists, ...extraKinds],
-    xmlKinds,
-    xmlFull: () => xmlKinds.length >= remaining(),
+    paths: () => [...samples.list, ...samples.nested, ...samples.kind],
+    xmlKinds: samples.xmlKind,
   };
 };
 
 const sampleKind = (kind: { key: string; value: string } | undefined) =>
   kind ? `${kind.key}\u0000${kind.value}` : "";
 
-const sampleAddedArray = (into: Noting, list: string, value: JsonValue) => {
-  const added = into.unlisted?.added;
-  if (
-    into.older ||
-    !added ||
-    added.full(false) ||
-    !Array.isArray(value) ||
-    value.length < 2 ||
-    into.format?.(list, false) !== "json"
-  )
+const sampleAddedArrays = (
+  added: CountSamples,
+  list: string,
+  value: JsonValue,
+  source: "list" | "nested" = "list",
+): void => {
+  if (list.length >= MAX_LISTED_POINTER || added.full(source)) return;
+  if (isRecord(value)) {
+    for (const key of Object.keys(value)) {
+      if (added.full("nested")) break;
+      const child = value[key]!;
+      if (child !== null && typeof child === "object")
+        sampleAddedArrays(
+          added,
+          `${list}/${escapeJsonPointerToken(key)}`,
+          child,
+          "nested",
+        );
+    }
     return;
+  }
+  if (!Array.isArray(value) || value.length < 2) return;
   const seen = new Set<string>();
   for (const [index, item] of value.entries()) {
-    const extraKind = seen.size > 0;
-    if (added.full(extraKind)) break;
+    const sample = seen.size > 0 ? "kind" : source;
+    if (added.full(sample)) break;
     const group = sampleKind(jsonCountKind(item));
     if (seen.has(group)) continue;
     const pointer = `${list}/${String(index)}`;
     if (pointer.length > MAX_LISTED_POINTER) break;
     seen.add(group);
-    added.add(pointer, extraKind);
+    added.add(pointer, sample);
   }
 };
 
@@ -241,10 +257,7 @@ const walk = (
 ): void => {
   if (other === undefined) {
     note(into.missing, path);
-    if (into.outermost === true) {
-      sampleAddedArray(into, path.text, from);
-      return;
-    }
+    if (into.outermost === true) return;
   } else if (into.changed !== undefined && ownEntry(from) !== ownEntry(other))
     note(into.changed, path);
   const parent = path.text;
@@ -254,6 +267,16 @@ const walk = (
     const segment = escapeJsonPointerToken(key);
     path.text = `${parent}/${segment}`;
     path.length = parentLength + segment.length + 1;
+    if (
+      counterpart === undefined &&
+      into.unlisted &&
+      !into.older &&
+      !Array.isArray(from) &&
+      item !== null &&
+      typeof item === "object" &&
+      into.format?.(path.text, false) === "json"
+    )
+      sampleAddedArrays(into.unlisted.added, path.text, item);
     walk(item, counterpart, path, into);
   };
   if (Array.isArray(from) && into.keyed === true) {
@@ -278,9 +301,9 @@ const walk = (
       const element = format === "xml" && isXmlElement(item) ? item : undefined;
       const tag = element?.name ?? "";
       const kinds = seen?.get(tag);
-      const extraKind = kinds !== undefined;
-      const extraXmlKind = element !== undefined && extraKind;
-      if (extraXmlKind ? unlisted.xmlFull() : unlisted.full(extraKind)) return;
+      const sample =
+        kinds === undefined ? "list" : element ? "xmlKind" : "kind";
+      if (unlisted.full(sample)) return;
       const kind = sampleKind(
         element
           ? xmlCountKind(element.attributes)
@@ -294,9 +317,7 @@ const walk = (
       if (kinds) kinds.add(kind);
       else (seen ??= new Map()).set(tag, new Set([kind]));
       if (into.missing.listed.length < MAX_LISTED) return;
-      if (extraXmlKind) {
-        if (kind) unlisted.xmlKinds.push(pointer);
-      } else unlisted.add(pointer, extraKind);
+      if (sample !== "xmlKind" || kind) unlisted.add(pointer, sample);
     };
     from.forEach((item, index) => {
       const member = members[index];

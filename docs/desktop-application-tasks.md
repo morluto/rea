@@ -120,9 +120,13 @@ operation `describe_desktop_application_task` and predicate type
   a second list. For example, start with a JSON Canvas document with
   one node and no `edges` field. After importing 100 nodes and 100 edges,
   the draft checks for 101 nodes and 100 edges. It samples arrays added
-  directly to existing JSON objects, including those in readable ZIP
-  entries. The draft samples up to 100 additional paths per direction for
-  counts only. It prioritizes the first sample for each JSON list or XML
+  inside newly added JSON objects too, including those in readable ZIP
+  entries. For example, adding a whole board under a new `board` key
+  checks both lists even if the nodes fill the displayed paths. The
+  draft follows object keys down to each array without sampling inside
+  its rows. It samples up to 100 additional paths per direction for
+  counts only. It gives lists on existing objects priority over lists
+  inside new objects. It takes a first sample for each JSON list or XML
   tag before sampling more kinds in the same list or tag. Even 201 distinct
   card kinds leave room to check a second list. A single task after 100
   notes still gets a count. For XML, a kind beyond the displayed paths

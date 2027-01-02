@@ -74,6 +74,19 @@ it.each(["json", "zip"] as const)(
   },
 );
 
+it("preserves direct list counts when added settings contain over 100 arrays", () => {
+  const styles = Object.fromEntries(
+    Array.from({ length: 101 }, (_, i) => [String(i), [1, 2, 3]]),
+  );
+  const saved = { styles, nodes: ["a", "b", "c"], edges: ["ab", "bc"] };
+  const change = diffNamedMembers({}, saved, "json");
+  expect(change.added).toEqual(["/styles", "/nodes", "/edges"]);
+  expect(change.forCounts.added).toHaveLength(103);
+  expect(change.forCounts.added).toEqual(
+    expect.arrayContaining(["/nodes/0", "/edges/0"]),
+  );
+});
+
 it.each([false, true])(
   "keeps the XML total and checks late connectors in a free slot (typed boxes: %s)",
   (typed) => {
@@ -494,9 +507,14 @@ it.each(["json", "zip", "xml"] as const)(
   },
 );
 
-it.each(["json", "zip"] as const)(
-  "rejects a %s canvas import that saves the nodes but omits the new edges array",
-  (format) => {
+it.each([
+  ["json", "existing board"],
+  ["zip", "existing board"],
+  ["json", "new board"],
+  ["zip", "new board"],
+] as const)(
+  "checks the nodes and edges of a %s import into a %s",
+  (format, scenario) => {
     const file =
       format === "json" ? "Documents/board.canvas" : "Documents/board.zip";
     const nodes = Array.from({ length: 101 }, (_, i) => ({
@@ -518,13 +536,21 @@ it.each(["json", "zip"] as const)(
         nodes: items,
         ...(connections && { edges: connections }),
       };
-      return format === "json" ? board : jsonStateArchive(board);
+      const data =
+        scenario === "existing board"
+          ? board
+          : { "maps/active": { "~canvas": board } };
+      return format === "json" ? data : jsonStateArchive(data);
     };
     const after = view(nodes, edges);
     const { suggested, guards } = draftFile(
       file,
       format,
-      view(nodes.slice(0, 1)),
+      scenario === "existing board"
+        ? view(nodes.slice(0, 1))
+        : format === "json"
+          ? {}
+          : jsonStateArchive({}),
       after,
     );
     const accepts = (saved: typeof after) =>
@@ -533,6 +559,8 @@ it.each(["json", "zip"] as const)(
     expect(accepts(view(nodes))).toBe(false);
     expect(accepts(view(nodes, edges.slice(1)))).toBe(false);
     expect(accepts(view(nodes.slice(1), edges))).toBe(false);
+    expect(accepts(view(nodes, edges.slice(0, -1)))).toBe(false);
+    expect(accepts(view(nodes.slice(0, -1), edges))).toBe(false);
     expect(suggested.length).toBeLessThanOrEqual(10);
   },
 );
