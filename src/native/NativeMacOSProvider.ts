@@ -427,19 +427,22 @@ class NativeMacOSClient implements AnalysisClient {
           ),
         );
       try {
-        const result = await this.#dispatchResources.run(() =>
-          inspectAppleDispatchMetadata(
-            this.target,
-            input.data.max_records,
-            this.#dispatchResources,
-            {
-              signal: options?.signal,
-              objcClassImportAddresses: input.data.objc_class_import_addresses,
-              objcClassImportAddressesComplete:
-                input.data.objc_class_import_addresses_complete,
-              maxInputBytes: input.data.max_input_bytes,
-            },
-          ),
+        const result = await this.#dispatchResources.run(
+          () =>
+            inspectAppleDispatchMetadata(
+              this.target,
+              input.data.max_records,
+              this.#dispatchResources,
+              {
+                signal: options?.signal,
+                objcClassImportAddresses:
+                  input.data.objc_class_import_addresses,
+                objcClassImportAddressesComplete:
+                  input.data.objc_class_import_addresses_complete,
+                maxInputBytes: input.data.max_input_bytes,
+              },
+            ),
+          options?.signal,
         );
         return ok(
           createAnalysisExecution(result, result.provider, {
