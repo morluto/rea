@@ -131,10 +131,12 @@ export const PYTHON_WHEEL_RECORD_CHECKPOINT = Symbol(
   "Python wheel RECORD checkpoint",
 );
 
-function* csvRows(
-  text: string,
-): Generator<
-  | { readonly fields: string[]; readonly count: number }
+function* csvRows(text: string): Generator<
+  | {
+      readonly fields: string[];
+      readonly count: number;
+      readonly unterminatedQuote?: true;
+    }
   | typeof PYTHON_WHEEL_RECORD_CHECKPOINT,
   void
 > {
@@ -188,7 +190,9 @@ function* csvRows(
   }
   if (rowStarted) {
     endField();
-    yield { fields, count };
+    yield quoted
+      ? { fields, count, unterminatedQuote: true }
+      : { fields, count };
   }
 }
 
@@ -203,10 +207,11 @@ export function* pythonWheelRecordSteps(
       yield row;
       continue;
     }
-    const { fields, count } = row;
+    const { fields, count, unterminatedQuote } = row;
     const [path, hash, size] = fields;
     const equals = hash?.indexOf("=") ?? -1;
     if (
+      unterminatedQuote === true ||
       count !== RECORD_FIELDS ||
       path === undefined ||
       path === "" ||

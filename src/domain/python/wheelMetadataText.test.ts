@@ -124,6 +124,46 @@ const readRecord = (text: string) => {
   };
 };
 
+it("omits an unfinished final RECORD row with an unterminated quote at EOF", () => {
+  expect(
+    readRecord(
+      '"demo/a,b.py",sha256=AAAA,12\n' + 'demo_pkg-1.0.dist-info/RECORD,,"',
+    ),
+  ).toEqual({
+    rows: [
+      {
+        path: "demo/a,b.py",
+        algorithm: "sha256",
+        digest: "AAAA",
+        size: 12,
+      },
+    ],
+    malformedRows: 1,
+  });
+
+  expect(
+    readRecord(
+      '"demo/a,b.py",sha256=AAAA,12\n' + 'demo_pkg-1.0.dist-info/RECORD,,""',
+    ),
+  ).toEqual({
+    rows: [
+      {
+        path: "demo/a,b.py",
+        algorithm: "sha256",
+        digest: "AAAA",
+        size: 12,
+      },
+      {
+        path: "demo_pkg-1.0.dist-info/RECORD",
+        algorithm: null,
+        digest: null,
+        size: null,
+      },
+    ],
+    malformedRows: 0,
+  });
+});
+
 it("reads RECORD rows with quoted paths, empty hashes and padded digests", () => {
   expect(
     readRecord(
