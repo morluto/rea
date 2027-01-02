@@ -104,3 +104,36 @@ const SAFETENSORS_BITS: Readonly<Record<string, number>> = {
 
 export const safetensorsBits = (type: string): number | undefined =>
   Object.hasOwn(SAFETENSORS_BITS, type) ? SAFETENSORS_BITS[type] : undefined;
+
+type OnnxDataTypeInfo = readonly [name: string, bits: number | null];
+
+const ONNX_DATA_TYPES: Readonly<Record<number, OnnxDataTypeInfo>> = {
+  0: ["UNDEFINED", null],
+  1: ["FLOAT", 32],
+  2: ["UINT8", 8],
+  3: ["INT8", 8],
+  4: ["UINT16", 16],
+  5: ["INT16", 16],
+  6: ["INT32", 32],
+  7: ["INT64", 64],
+  8: ["STRING", null],
+  9: ["BOOL", 8],
+  10: ["FLOAT16", 16],
+  11: ["DOUBLE", 64],
+  12: ["UINT32", 32],
+  13: ["UINT64", 64],
+  14: ["COMPLEX64", 64],
+  15: ["COMPLEX128", 128],
+  16: ["BFLOAT16", 16],
+  17: ["FLOAT8E4M3FN", 8],
+  18: ["FLOAT8E4M3FNUZ", 8],
+  19: ["FLOAT8E5M2", 8],
+  20: ["FLOAT8E5M2FNUZ", 8],
+  21: ["UINT4", 4],
+  22: ["INT4", 4],
+  23: ["FLOAT4E2M1", 4],
+  24: ["FLOAT8E8M0", 8],
+};
+
+export const onnxDataType = (id: number): OnnxDataTypeInfo | undefined =>
+  Object.hasOwn(ONNX_DATA_TYPES, id) ? ONNX_DATA_TYPES[id] : undefined;

@@ -37,7 +37,7 @@ import {
   couldBeGitLfsPointer,
   parseGitLfsPointer,
 } from "../domain/gitLfsPointer.js";
-import { unsupportedInput } from "../domain/parseFailure.js";
+import { ParseFailureError, unsupportedInput } from "../domain/parseFailure.js";
 import { ModelHeaderReader } from "./ModelHeaderReader.js";
 import {
   readPickleFile,
@@ -54,6 +54,7 @@ import {
   readSafetensorsHeader,
   readSafetensorsIndex,
 } from "./SafetensorsHeader.js";
+import { readOnnxModel } from "./OnnxHeader.js";
 import {
   classifyModelPrefix,
   MODEL_FORMAT,
@@ -287,16 +288,13 @@ export class ModelArtifactProvider implements ModelArtifactPort {
             )),
             unindexed_bytes: 0,
           }
-        : {
-            ...(await this.#readHeader(
-              file,
-              container,
-              inspection,
-              size,
-              retainProgress,
-            )),
-            tensors_complete: true,
-          };
+        : await this.#readHeaderOrOnnx(
+            file,
+            container,
+            inspection,
+            size,
+            retainProgress,
+          );
     const { header_sha256, sha256, bytes_read, ...parsed } = parsedWithHashes;
     const hashes = { header_sha256, sha256, bytes_read };
     const after = await file.stat({ bigint: true });
@@ -412,7 +410,9 @@ export class ModelArtifactProvider implements ModelArtifactPort {
             "Facts are file declarations; model behavior, weight values and compatibility with an inference runtime were not verified.",
             parsed.format === "pytorch-zip"
               ? "Header SHA-256 commits only to the uncompressed data.pkl record; file size is a separate observation. Different weights may share these declarations."
-              : "Header SHA-256 commits only to the recorded prefix; file size is a separate observation. Different weights may share these declarations.",
+              : parsed.format === "onnx"
+                ? "Header SHA-256 commits only to ONNX declaration bytes in file order, excluding skipped initializer weight payloads; file size is a separate observation. Different weights may share these declarations."
+                : "Header SHA-256 commits only to the recorded prefix; file size is a separate observation. Different weights may share these declarations.",
             ...(input.hash === "header"
               ? [
                   "Full-file SHA-256 is unknown because tensor data was not read.",
@@ -494,6 +494,56 @@ export class ModelArtifactProvider implements ModelArtifactPort {
           signal,
           retain,
         );
+  }
+
+  async #readHeaderOrOnnx(
+    file: FileHandle,
+    container: "gguf" | "safetensors" | "safetensors-index",
+    inspection: ModelInspection,
+    size: number,
+    retainProgress: (progress: ModelArtifactPartial) => void,
+  ) {
+    try {
+      return {
+        ...(await this.#readHeader(
+          file,
+          container,
+          inspection,
+          size,
+          retainProgress,
+        )),
+        tensors_complete: true,
+      };
+    } catch (cause) {
+      if (
+        container === "safetensors" &&
+        cause instanceof ParseFailureError &&
+        cause.kind === "unrecognized"
+      ) {
+        try {
+          return {
+            ...(await readOnnxModel(
+              file,
+              size,
+              inspection.input.hash === "full",
+              inspection.reportBudget,
+              inspection.signal,
+            )),
+            tensors_complete: true,
+            unindexed_bytes: 0,
+          };
+        } catch (onnxCause) {
+          if (
+            onnxCause instanceof ParseFailureError &&
+            onnxCause.kind === "unrecognized"
+          ) {
+            throw cause;
+          }
+          throw onnxCause;
+        }
+      }
+      throw cause;
+    }
   }
 
   async #readHeader(
