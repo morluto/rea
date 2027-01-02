@@ -25,6 +25,7 @@ import {
   supportedClients,
 } from "../../../src/application/SupportedClients.js";
 import {
+  ClientConfigurationCleanupRollbackFailure,
   clientRefreshRefusal,
   configureClientConfiguration,
   inspectClientConfiguration,
@@ -4459,5 +4460,134 @@ it.skipIf(platform === "win32")(
       environment: { GHIDRA_INSTALL_DIR: "/chosen/ghidra" },
     });
     expect(await readFile(override, "utf8")).toBe(overrideText);
+  },
+);
+
+it.skipIf(platform === "win32")(
+  "retains restore and partial-write facts when the refresh readback cleanup and restore fail",
+  async () => {
+    const stale = {
+      type: "local",
+      command: ["npx", "-y", "rea-agents@1.0.0", "mcp"],
+      enabled: false,
+    };
+    const home = await createTestTempDirectory("rea-mimo-partial-rollback-");
+    const { project, override } = await writeMimoProjectRow(home, {
+      environment: { GHIDRA_INSTALL_DIR: "/project/ghidra" },
+    });
+    const overrideText = JSON.stringify({ mcp: { rea: stale } });
+    await writeFile(override, overrideText);
+    const global = join(home, ".config", "mimocode", "mimocode.jsonc");
+    await writeFile(global, "{}");
+    const sample = await open(override, "r");
+    const prototype = Object.getPrototypeOf(sample) as Pick<
+      FileHandle,
+      "stat" | "write"
+    >;
+    await sample.close();
+    const overrideIdentity = await statPath(override);
+    const originalStat = prototype.stat;
+    const originalWrite = prototype.write;
+    let armed = false;
+    let restoreClose = () => {};
+    const stat = vi.spyOn(prototype, "stat").mockImplementation(async function (
+      this: FileHandle,
+      ...args
+    ) {
+      const identity = await originalStat.call(this).catch(() => undefined);
+      if (
+        !armed &&
+        identity !== undefined &&
+        identity.ino !== overrideIdentity.ino
+      ) {
+        const published = await statPath(override).catch(() => undefined);
+        if (
+          published !== undefined &&
+          identity.dev === published.dev &&
+          identity.ino === published.ino &&
+          (await readFile(global, "utf8")).includes("/chosen/ghidra")
+        ) {
+          armed = true;
+          const close = vi
+            .spyOn(this, "close")
+            .mockRejectedValueOnce(new Error("descriptor close failed"));
+          restoreClose = () => close.mockRestore();
+        }
+      }
+      return originalStat.call(this, ...args);
+    });
+    const write = vi
+      .spyOn(prototype, "write")
+      .mockImplementation(async function (this: FileHandle, ...args: never[]) {
+        const [buffer] = args as unknown[];
+        if (
+          armed &&
+          Buffer.isBuffer(buffer) &&
+          buffer.toString("utf8") === overrideText
+        )
+          throw new Error("injected restore write failure");
+        return Reflect.apply(originalWrite, this, args);
+      } as typeof prototype.write);
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+    try {
+      const row = await mimoRow(home);
+      if (row === undefined) throw new Error("MiMo Code row is missing");
+      const clients: Record<string, unknown> = {};
+      const appliedActions: string[] = [];
+      const failure = await configureDetectedClients({
+        host: {
+          configureClient: (
+            client: typeof row,
+            environment: Record<string, string>,
+            registrationCommand: readonly string[],
+          ) =>
+            configureClientConfiguration(
+              client,
+              environment,
+              registrationCommand,
+            ),
+        } as never,
+        detectedClients: [row],
+        providerEnvironment: { GHIDRA_INSTALL_DIR: "/chosen/ghidra" },
+        command,
+        clients: clients as never,
+        appliedActions,
+      }).then(
+        () => undefined,
+        (cause: unknown) => cause,
+      );
+      expect(armed).toBe(true);
+      expect(failure).toBeInstanceOf(ClientConfigurationCleanupRollbackFailure);
+      expect(failure).toMatchObject({
+        configurationFailure: {
+          status: "failed",
+          reason: "rollback",
+          backupPath: `${override}.rea.backup`,
+          failure: {
+            kind: "restore",
+            path: override,
+            detail: "injected restore write failure",
+          },
+        },
+        partialWrite: {
+          path: global,
+          backupPath: `${global}.rea.backup`,
+        },
+      });
+      expect(appliedActions).toContain("configured_mimo_code");
+    } finally {
+      cwd.mockRestore();
+      stat.mockRestore();
+      write.mockRestore();
+      restoreClose();
+    }
+    const baseline = parseJsonc(await readFile(global, "utf8")) as {
+      mcp: { rea: Record<string, unknown> };
+    };
+    expect(baseline.mcp.rea).toMatchObject({
+      command,
+      environment: { GHIDRA_INSTALL_DIR: "/chosen/ghidra" },
+    });
+    expect(await readFile(override, "utf8")).not.toBe(overrideText);
   },
 );

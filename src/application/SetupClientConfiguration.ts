@@ -256,6 +256,10 @@ export const configureClientConfiguration = async (
       );
     } catch (cause: unknown) {
       if (partialWrite === undefined) throw cause;
+      if (cause instanceof ClientConfigurationCleanupRollbackFailure) {
+        Reflect.set(cause, "partialWrite", partialWrite);
+        throw cause;
+      }
       if (cause instanceof RegularFileCleanupFailure)
         throw new ClientConfigurationPartialWriteFailure(cause, partialWrite);
       if (
