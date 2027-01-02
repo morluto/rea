@@ -518,24 +518,63 @@ export class ModelArtifactProvider implements ModelArtifactPort {
       if (
         container === "safetensors" &&
         cause instanceof ParseFailureError &&
-        cause.kind === "unrecognized"
+        (cause.kind === "unrecognized" ||
+          cause.kind === "malformed" ||
+          cause.kind === "truncated")
       ) {
         try {
+          const parsed = await readOnnxModel(
+            file,
+            size,
+            inspection.input.hash === "full",
+            inspection.reportBudget,
+            inspection.signal,
+            (declarations) => {
+              retainProgress({
+                kind: "model-artifact-partial",
+                artifact: {
+                  path: inspection.input.path,
+                  observed_file_size: size,
+                  header_sha256: null,
+                  sha256: null,
+                  file_identity: "unverified",
+                },
+                format: "onnx",
+                version: declarations.version,
+                byte_order: null,
+                alignment: null,
+                declared_metadata_count: declarations.metadata.length,
+                declared_tensor_count: declarations.tensors.length,
+                metadata: declarations.metadata,
+                tensor_declarations: [],
+                tensors: declarations.tensors,
+                onnx: declarations.onnx,
+                coverage: {
+                  header: "complete",
+                  metadata: "complete",
+                  tensors: declarations.tensors_complete
+                    ? "complete"
+                    : "partial",
+                },
+                limitations: [
+                  "Full-file hashing did not complete; the full-file SHA-256 and final file identity are unknown.",
+                  "No model behavior or tensor payload values were interpreted.",
+                  ...declarations.limitations,
+                ],
+              });
+            },
+          );
+          const { tensors_complete, ...rest } = parsed;
           return {
-            ...(await readOnnxModel(
-              file,
-              size,
-              inspection.input.hash === "full",
-              inspection.reportBudget,
-              inspection.signal,
-            )),
-            tensors_complete: true,
+            ...rest,
+            tensors_complete,
             unindexed_bytes: 0,
           };
         } catch (onnxCause) {
           if (
-            onnxCause instanceof ParseFailureError &&
-            onnxCause.kind === "unrecognized"
+            cause.kind !== "unrecognized" ||
+            (onnxCause instanceof ParseFailureError &&
+              onnxCause.kind === "unrecognized")
           ) {
             throw cause;
           }

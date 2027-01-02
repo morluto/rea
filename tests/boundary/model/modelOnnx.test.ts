@@ -434,3 +434,86 @@ it("refuses malformed ONNX files with invalid UTF-8 as malformed", async () => {
   });
   void bytes;
 });
+
+it("recognizes valid ONNX files that have an opening brace at byte 8", async () => {
+  const braceAtEight = Buffer.concat([
+    fieldVarint(1, 8),
+    fieldString(2, "abcd{"),
+    fieldBytes(7, fieldString(2, "tiny")),
+    fieldBytes(8, opsetImport("", 17)),
+  ]);
+  expect(braceAtEight[8]).toBe(0x7b);
+  const { result } = await inspectBytes(braceAtEight, "header");
+  if (!result.ok) throw result.error;
+  expect(result.value.format).toBe("onnx");
+  expect(result.value.onnx?.producer_name).toBe("abcd{");
+});
+
+it("marks coverage partial and records a limitation when sparse_initializer is present", async () => {
+  const graphWithSparse = Buffer.concat([
+    fieldString(2, "sparse-graph"),
+    fieldBytes(15, Buffer.from([0x08, 0x01])),
+  ]);
+  const bytes = Buffer.concat([
+    fieldVarint(1, 8),
+    fieldBytes(7, graphWithSparse),
+    fieldBytes(8, opsetImport("", 17)),
+  ]);
+  const { result } = await inspectBytes(bytes, "header");
+  if (!result.ok) throw result.error;
+  expect(result.value.coverage.storage_sizes).toBe("partial");
+  expect(result.value.coverage.tensor_ranges).toBe("partial");
+  expect(
+    result.value.limitations.some((l) => l.includes("sparse_initializer")),
+  ).toBe(true);
+});
+
+it("rejects nested fields that exceed their containing message boundary and >64-bit varints", async () => {
+  const overlongOpset = Buffer.concat([
+    fieldVarint(1, 8),
+    fieldBytes(7, fieldString(2, "ok")),
+    fieldBytes(8, Buffer.from([0x0a, 0x05, 0x61, 0x62])),
+    fieldBytes(8, opsetImport("", 17)),
+  ]);
+  const boundaryRes = await inspectBytes(overlongOpset, "header");
+  if (boundaryRes.result.ok)
+    throw new Error("Overlong nested field was admitted");
+  expect(projectAnalysisError(boundaryRes.result.error)).toMatchObject({
+    code: "unsupported_target",
+    details: { failure_kind: "malformed" },
+  });
+
+  const oversizedVarint = Buffer.concat([
+    fieldVarint(1, 8),
+    fieldBytes(7, fieldString(2, "ok")),
+    fieldBytes(8, opsetImport("", 17)),
+    Buffer.from([
+      0x28, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02,
+    ]),
+  ]);
+  const varintRes = await inspectBytes(oversizedVarint, "header");
+  if (varintRes.result.ok) throw new Error("Over-64-bit varint was admitted");
+  expect(projectAnalysisError(varintRes.result.error)).toMatchObject({
+    code: "unsupported_target",
+    details: { failure_kind: "malformed" },
+  });
+});
+
+it("skips large raw_data weight payloads without reading them in header mode", async () => {
+  const largeWeights = Buffer.alloc(256 * 1024);
+  const graph = Buffer.concat([
+    fieldString(2, "big"),
+    fieldBytes(5, tensorRawProto("W", 1, [64, 1024], largeWeights)),
+    fieldBytes(11, valueInfo("x", 1, [64, 1024])),
+    fieldBytes(12, valueInfo("y", 1, [64, 1024])),
+  ]);
+  const bytes = Buffer.concat([
+    fieldVarint(1, 8),
+    fieldBytes(7, graph),
+    fieldBytes(8, opsetImport("", 17)),
+  ]);
+  const { result } = await inspectBytes(bytes, "header");
+  if (!result.ok) throw result.error;
+  expect(result.value.artifact.bytes_read).toBeLessThan(bytes.length / 2);
+  expect(result.value.tensors[0]?.byte_length).toBe(256 * 1024);
+});

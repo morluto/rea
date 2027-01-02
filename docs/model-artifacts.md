@@ -2,11 +2,20 @@
 
 Use `inspect_model_artifact` (CLI: `inspect-model-artifact`) to inspect a local
 GGUF v2/v3 file, a safetensors file or shard index, a PyTorch checkpoint (`.pt`, `.pth`, `.ckpt` or
-`.bin`, in the ZIP layout or the legacy `torch.save` layout) or a pickle stream.
+`.bin`, in the ZIP layout or the legacy `torch.save` layout), an ONNX `.onnx` file (`ModelProto`), or a pickle stream.
 Detection uses content, including GGUF byte order, rather than its extension.
 REA does not load a model, interpret weights, run inference, unpickle, import
 Python, open external-data references or use the network. See
 [PyTorch checkpoints and pickle streams](#pytorch-checkpoints-and-pickle-streams).
+
+ONNX files are parsed by streaming protobuf wire fields without interpreting
+initializer weight payloads (`raw_data`, `float_data`, `int32_data`, `int64_data`,
+`double_data`, `uint64_data`, `string_data`). `header_length` and `header_sha256`
+cover declaration bytes in file order (excluding skipped initializer payloads);
+`hash: "full"` streams the full file for `sha256`. Inline `raw_data` tensors
+report their exact `file_offset` and `byte_length`, `external_data` tensors
+report their declared location/offset/length without opening external files, and
+`sparse_initializer` entries mark tensor coverage as `partial` with a limitation.
 
 Little-endian GGUF v2/v3 and big-endian v3 are supported. Big-endian v2 is
 refused as "Big-endian GGUF requires version 3". Other versions are refused

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
+import { Budget } from "../domain/budget.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import {
   assertArtifactReadActive,
@@ -32,9 +33,10 @@ const WIRE_LENGTH_DELIMITED = 2;
 const WIRE_FIXED32 = 5;
 
 const MAX_VARINT_BYTES = 10;
-const READ_CHUNK_BYTES = 65_536;
+const READ_CHUNK_BYTES = 4096;
 const FULL_HASH_CHUNK_BYTES = 1024 * 1024;
 const ROWS_PER_YIELD = 128;
+const MAX_PARAMETER_COUNT = (1n << 128n) - 1n;
 
 const notRecognized = () =>
   unrecognizedInput(
@@ -44,7 +46,8 @@ const notRecognized = () =>
 
 class OnnxStream {
   position = 0;
-  headerLength = 0;
+  actualBytesRead = 0;
+  readonly #headerBudget = new Budget(MODEL_HEADER_BYTES);
   #buf = Buffer.alloc(0);
   #bufStart = 0;
   #bufEnd = 0;
@@ -56,18 +59,31 @@ class OnnxStream {
     readonly signal?: AbortSignal,
   ) {}
 
+  get headerLength(): number {
+    return this.#headerBudget.used;
+  }
+
   #chargeHeader(bytes: number): void {
-    this.headerLength += bytes;
-    if (this.headerLength > MODEL_HEADER_BYTES)
+    if (!this.#headerBudget.tryCharge(bytes))
       throw modelCapacityFailure(
         "header-bytes",
         "Model header exceeds 100,000,000 bytes. This release has no runtime override.",
       );
   }
 
-  async #ensure(needed: number, field: string): Promise<void> {
+  async #ensure(
+    needed: number,
+    field: string,
+    messageEnd = this.size,
+  ): Promise<void> {
     assertArtifactReadActive(this.signal);
-    if (this.position + needed > this.size) {
+    if (this.position + needed > messageEnd) {
+      if (messageEnd < this.size) {
+        rejectModel(
+          `ONNX nested field exceeds containing message boundary in ${field}`,
+          { offset: this.position, field },
+        );
+      }
       throw truncatedInput(
         MODEL_FORMAT,
         `${field} needs ${String(this.position + needed)} bytes; the file holds ${String(this.size)}`,
@@ -83,7 +99,7 @@ class OnnxStream {
     }
     if (this.position + needed <= this.#bufEnd) return;
     const toRead = Math.min(
-      this.size - this.position,
+      messageEnd - this.position,
       Math.max(needed, READ_CHUNK_BYTES),
     );
     const next = Buffer.allocUnsafe(toRead);
@@ -114,6 +130,7 @@ class OnnxStream {
           "Model header ended before its admitted file extent",
           { integrityCheck: "read-coverage" },
         );
+      this.actualBytesRead += bytesRead;
       filled += bytesRead;
     }
     this.#buf = next;
@@ -121,28 +138,28 @@ class OnnxStream {
     this.#bufEnd = this.position + filled;
   }
 
-  async readByte(field: string): Promise<number> {
-    await this.#ensure(1, field);
+  async readByte(field: string, messageEnd = this.size): Promise<number> {
+    await this.#ensure(1, field, messageEnd);
     this.#chargeHeader(1);
-    const byte = this.#buf[this.position - this.#bufStart]!;
-    this.#hash.update(
-      this.#buf.subarray(
-        this.position - this.#bufStart,
-        this.position - this.#bufStart + 1,
-      ),
-    );
+    const pos = this.position - this.#bufStart;
+    const byte = this.#buf[pos]!;
+    this.#hash.update(this.#buf.subarray(pos, pos + 1));
     this.position += 1;
     return byte;
   }
 
-  async readBytes(length: number, field: string): Promise<Buffer> {
+  async readBytes(
+    length: number,
+    field: string,
+    messageEnd = this.size,
+  ): Promise<Buffer> {
     if (!Number.isSafeInteger(length) || length < 0)
       rejectModel(`Invalid ONNX field length for ${field}`, {
         offset: this.position,
         field,
       });
     if (length === 0) return Buffer.alloc(0);
-    await this.#ensure(length, field);
+    await this.#ensure(length, field, messageEnd);
     this.#chargeHeader(length);
     const start = this.position - this.#bufStart;
     const slice = Buffer.from(this.#buf.subarray(start, start + length));
@@ -151,16 +168,23 @@ class OnnxStream {
     return slice;
   }
 
-  async skipDeclarationBytes(length: number, field: string): Promise<void> {
+  async skipDeclarationBytes(
+    length: number,
+    field: string,
+    messageEnd = this.size,
+  ): Promise<void> {
     if (!Number.isSafeInteger(length) || length < 0)
       rejectModel(`Invalid ONNX field length for ${field}`, {
         offset: this.position,
         field,
       });
+    if (this.position + length > messageEnd) {
+      await this.#ensure(length, field, messageEnd);
+    }
     let remaining = length;
     while (remaining > 0) {
       const chunk = Math.min(remaining, READ_CHUNK_BYTES);
-      await this.#ensure(chunk, field);
+      await this.#ensure(chunk, field, messageEnd);
       this.#chargeHeader(chunk);
       const start = this.position - this.#bufStart;
       this.#hash.update(this.#buf.subarray(start, start + chunk));
@@ -169,13 +193,19 @@ class OnnxStream {
     }
   }
 
-  skipPayload(length: number, field: string): void {
+  skipPayload(length: number, field: string, messageEnd = this.size): void {
     if (!Number.isSafeInteger(length) || length < 0)
       rejectModel(`Invalid ONNX payload length for ${field}`, {
         offset: this.position,
         field,
       });
-    if (this.position + length > this.size) {
+    if (this.position + length > messageEnd) {
+      if (messageEnd < this.size) {
+        rejectModel(
+          `ONNX nested payload exceeds containing message boundary in ${field}`,
+          { offset: this.position, field },
+        );
+      }
       throw truncatedInput(
         MODEL_FORMAT,
         `${field} needs ${String(this.position + length)} bytes; the file holds ${String(this.size)}`,
@@ -197,17 +227,27 @@ class OnnxStream {
     }
   }
 
-  async readVarint(field: string, hashBytes = true): Promise<bigint> {
+  async readVarint(
+    field: string,
+    hashBytes = true,
+    messageEnd = this.size,
+  ): Promise<bigint> {
     let result = 0n;
     let shift = 0n;
     for (let i = 0; i < MAX_VARINT_BYTES; i++) {
       let byte: number;
       if (hashBytes) {
-        byte = await this.readByte(field);
+        byte = await this.readByte(field, messageEnd);
       } else {
-        await this.#ensure(1, field);
+        await this.#ensure(1, field, messageEnd);
         byte = this.#buf[this.position - this.#bufStart]!;
         this.position += 1;
+      }
+      if (i === MAX_VARINT_BYTES - 1 && byte > 1) {
+        rejectModel(`ONNX varint exceeds 64 bits in ${field}`, {
+          offset: this.position,
+          field,
+        });
       }
       result |= BigInt(byte & 0x7f) << shift;
       if ((byte & 0x80) === 0) return result;
@@ -219,10 +259,17 @@ class OnnxStream {
     });
   }
 
-  async readLength(field: string): Promise<number> {
+  async readLength(field: string, messageEnd = this.size): Promise<number> {
     const start = this.position;
-    const raw = await this.readVarint(field);
-    if (raw > BigInt(this.size - this.position)) {
+    const raw = await this.readVarint(field, true, messageEnd);
+    const availableInMessage = messageEnd - this.position;
+    if (raw > BigInt(availableInMessage)) {
+      if (messageEnd < this.size) {
+        rejectModel(
+          `ONNX nested field exceeds containing message boundary in ${field}`,
+          { offset: start, field },
+        );
+      }
       throw truncatedInput(
         MODEL_FORMAT,
         `${field} needs ${String(BigInt(this.position) + raw)} bytes; the file holds ${String(this.size)}`,
@@ -247,7 +294,7 @@ class OnnxStream {
     field: string,
   ): Promise<{ fieldNumber: number; wireType: number } | undefined> {
     if (this.position >= end) return undefined;
-    const tag = await this.readVarint(field);
+    const tag = await this.readVarint(field, true, end);
     const wireType = Number(tag & 0x7n);
     const fieldNumber = Number(tag >> 3n);
     if (
@@ -259,10 +306,7 @@ class OnnxStream {
     ) {
       rejectModel(
         `Unsupported protobuf wire type ${String(wireType)} in ${field}`,
-        {
-          offset: this.position,
-          field,
-        },
+        { offset: this.position, field },
       );
     }
     return { fieldNumber, wireType };
@@ -272,30 +316,35 @@ class OnnxStream {
     wireType: number,
     field: string,
     hashBytes = true,
+    messageEnd = this.size,
   ): Promise<void> {
     if (wireType === WIRE_VARINT) {
-      await this.readVarint(field, hashBytes);
+      await this.readVarint(field, hashBytes, messageEnd);
       return;
     }
     if (wireType === WIRE_FIXED64) {
-      if (hashBytes) await this.skipDeclarationBytes(8, field);
-      else this.skipPayload(8, field);
+      if (hashBytes) await this.skipDeclarationBytes(8, field, messageEnd);
+      else this.skipPayload(8, field, messageEnd);
       return;
     }
     if (wireType === WIRE_FIXED32) {
-      if (hashBytes) await this.skipDeclarationBytes(4, field);
-      else this.skipPayload(4, field);
+      if (hashBytes) await this.skipDeclarationBytes(4, field, messageEnd);
+      else this.skipPayload(4, field, messageEnd);
       return;
     }
-    const len = await this.readLength(field);
-    if (hashBytes) await this.skipDeclarationBytes(len, field);
-    else this.skipPayload(len, field);
+    const len = await this.readLength(field, messageEnd);
+    if (hashBytes) await this.skipDeclarationBytes(len, field, messageEnd);
+    else this.skipPayload(len, field, messageEnd);
   }
 
-  async readString(field: string, budget: ModelReportBudget): Promise<string> {
-    const len = await this.readLength(field);
+  async readString(
+    field: string,
+    budget: ModelReportBudget,
+    messageEnd = this.size,
+  ): Promise<string> {
+    const len = await this.readLength(field, messageEnd);
     budget.charge(2 * len + 16);
-    const bytes = await this.readBytes(len, field);
+    const bytes = await this.readBytes(len, field, messageEnd);
     try {
       return decodeStrictUtf8(bytes, "preserve");
     } catch (cause) {
@@ -318,7 +367,7 @@ class OnnxStream {
       return {
         header_sha256,
         sha256: null,
-        bytes_read: this.headerLength,
+        bytes_read: this.actualBytesRead,
       };
     }
     const fullHash = createHash("sha256");
@@ -375,14 +424,14 @@ const parseStringStringEntry = async (
     const tag = await stream.readTag(end, field);
     if (tag === undefined) break;
     if (tag.fieldNumber === 1 && tag.wireType === WIRE_LENGTH_DELIMITED) {
-      key = await stream.readString(`${field}.key`, budget);
+      key = await stream.readString(`${field}.key`, budget, end);
     } else if (
       tag.fieldNumber === 2 &&
       tag.wireType === WIRE_LENGTH_DELIMITED
     ) {
-      value = await stream.readString(`${field}.value`, budget);
+      value = await stream.readString(`${field}.value`, budget, end);
     } else {
-      await stream.skipField(tag.wireType, field);
+      await stream.skipField(tag.wireType, field, true, end);
     }
   }
   if (stream.position !== end)
@@ -404,15 +453,15 @@ const parseOpsetImport = async (
     const tag = await stream.readTag(end, "opset_import");
     if (tag === undefined) break;
     if (tag.fieldNumber === 1 && tag.wireType === WIRE_LENGTH_DELIMITED) {
-      domain = await stream.readString("opset_import.domain", budget);
+      domain = await stream.readString("opset_import.domain", budget, end);
     } else if (tag.fieldNumber === 2 && tag.wireType === WIRE_VARINT) {
       version = toSafeCount(
-        asInt64(await stream.readVarint("opset_import.version")),
+        asInt64(await stream.readVarint("opset_import.version", true, end)),
         "opset_import.version",
         stream.position,
       );
     } else {
-      await stream.skipField(tag.wireType, "opset_import");
+      await stream.skipField(tag.wireType, "opset_import", true, end);
     }
   }
   if (stream.position !== end)
@@ -420,6 +469,7 @@ const parseOpsetImport = async (
       offset: stream.position,
       field: "opset_import",
     });
+  budget.charge(32);
   return { domain: domain === "" ? "ai.onnx" : domain, version };
 };
 
@@ -433,7 +483,7 @@ const parseTensorShape = async (
     const tag = await stream.readTag(end, "shape");
     if (tag === undefined) break;
     if (tag.fieldNumber === 1 && tag.wireType === WIRE_LENGTH_DELIMITED) {
-      const dimLen = await stream.readLength("shape.dim");
+      const dimLen = await stream.readLength("shape.dim", end);
       const dimEnd = stream.position + dimLen;
       let dimValue: string | null = null;
       let dimParam: string | null = null;
@@ -442,15 +492,19 @@ const parseTensorShape = async (
         if (dimTag === undefined) break;
         if (dimTag.fieldNumber === 1 && dimTag.wireType === WIRE_VARINT) {
           dimValue = asInt64(
-            await stream.readVarint("shape.dim.dim_value"),
+            await stream.readVarint("shape.dim.dim_value", true, dimEnd),
           ).toString();
         } else if (
           dimTag.fieldNumber === 2 &&
           dimTag.wireType === WIRE_LENGTH_DELIMITED
         ) {
-          dimParam = await stream.readString("shape.dim.dim_param", budget);
+          dimParam = await stream.readString(
+            "shape.dim.dim_param",
+            budget,
+            dimEnd,
+          );
         } else {
-          await stream.skipField(dimTag.wireType, "shape.dim");
+          await stream.skipField(dimTag.wireType, "shape.dim", true, dimEnd);
         }
       }
       if (stream.position !== dimEnd)
@@ -461,7 +515,7 @@ const parseTensorShape = async (
       budget.charge(24);
       dims.push(dimParam ?? dimValue);
     } else {
-      await stream.skipField(tag.wireType, "shape");
+      await stream.skipField(tag.wireType, "shape", true, end);
     }
   }
   if (stream.position !== end)
@@ -486,12 +540,12 @@ const parseValueInfo = async (
     const tag = await stream.readTag(end, field);
     if (tag === undefined) break;
     if (tag.fieldNumber === 1 && tag.wireType === WIRE_LENGTH_DELIMITED) {
-      name = await stream.readString(`${field}.name`, budget);
+      name = await stream.readString(`${field}.name`, budget, end);
     } else if (
       tag.fieldNumber === 2 &&
       tag.wireType === WIRE_LENGTH_DELIMITED
     ) {
-      const typeLen = await stream.readLength(`${field}.type`);
+      const typeLen = await stream.readLength(`${field}.type`, end);
       const typeEnd = stream.position + typeLen;
       while (stream.position < typeEnd) {
         const typeTag = await stream.readTag(typeEnd, `${field}.type`);
@@ -502,6 +556,7 @@ const parseValueInfo = async (
         ) {
           const tensorLen = await stream.readLength(
             `${field}.type.tensor_type`,
+            typeEnd,
           );
           const tensorEnd = stream.position + tensorLen;
           while (stream.position < tensorEnd) {
@@ -512,7 +567,11 @@ const parseValueInfo = async (
             if (ttTag === undefined) break;
             if (ttTag.fieldNumber === 1 && ttTag.wireType === WIRE_VARINT) {
               typeId = asInt32(
-                await stream.readVarint(`${field}.type.elem_type`),
+                await stream.readVarint(
+                  `${field}.type.elem_type`,
+                  true,
+                  tensorEnd,
+                ),
               );
               const info = onnxDataType(typeId);
               typeName =
@@ -521,7 +580,10 @@ const parseValueInfo = async (
               ttTag.fieldNumber === 2 &&
               ttTag.wireType === WIRE_LENGTH_DELIMITED
             ) {
-              const shapeLen = await stream.readLength(`${field}.type.shape`);
+              const shapeLen = await stream.readLength(
+                `${field}.type.shape`,
+                tensorEnd,
+              );
               shape = await parseTensorShape(
                 stream,
                 stream.position + shapeLen,
@@ -531,19 +593,23 @@ const parseValueInfo = async (
               await stream.skipField(
                 ttTag.wireType,
                 `${field}.type.tensor_type`,
+                true,
+                tensorEnd,
               );
             }
           }
           if (stream.position !== tensorEnd)
             rejectModel(
               `ONNX submessage length mismatch in ${field}.type.tensor_type`,
-              {
-                offset: stream.position,
-                field: `${field}.type.tensor_type`,
-              },
+              { offset: stream.position, field: `${field}.type.tensor_type` },
             );
         } else {
-          await stream.skipField(typeTag.wireType, `${field}.type`);
+          await stream.skipField(
+            typeTag.wireType,
+            `${field}.type`,
+            true,
+            typeEnd,
+          );
         }
       }
       if (stream.position !== typeEnd)
@@ -552,7 +618,7 @@ const parseValueInfo = async (
           field: `${field}.type`,
         });
     } else {
-      await stream.skipField(tag.wireType, field);
+      await stream.skipField(tag.wireType, field, true, end);
     }
   }
   if (stream.position !== end)
@@ -575,14 +641,14 @@ const parseNode = async (
     const tag = await stream.readTag(end, "graph.node");
     if (tag === undefined) break;
     if (tag.fieldNumber === 4 && tag.wireType === WIRE_LENGTH_DELIMITED) {
-      opType = await stream.readString("graph.node.op_type", budget);
+      opType = await stream.readString("graph.node.op_type", budget, end);
     } else if (
       tag.fieldNumber === 7 &&
       tag.wireType === WIRE_LENGTH_DELIMITED
     ) {
-      domain = await stream.readString("graph.node.domain", budget);
+      domain = await stream.readString("graph.node.domain", budget, end);
     } else {
-      await stream.skipField(tag.wireType, "graph.node");
+      await stream.skipField(tag.wireType, "graph.node", true, end);
     }
   }
   if (stream.position !== end)
@@ -629,19 +695,33 @@ const parseInitializer = async (
   let dataLocation = 0;
   const externalEntries: { key: string; value: string }[] = [];
   const typedFields = new Set<string>();
+  let fieldSteps = 0;
 
   while (stream.position < end) {
+    if (++fieldSteps % ROWS_PER_YIELD === 0)
+      await yieldArtifactRead(stream.signal);
     const tag = await stream.readTag(end, "graph.initializer");
     if (tag === undefined) break;
     const { fieldNumber, wireType } = tag;
     if (fieldNumber === 1) {
       if (wireType === WIRE_VARINT) {
-        dims.push(asInt64(await stream.readVarint("initializer.dims")));
+        const dim = asInt64(
+          await stream.readVarint("initializer.dims", true, end),
+        );
+        budget.charge(16);
+        dims.push(dim);
       } else if (wireType === WIRE_LENGTH_DELIMITED) {
-        const packedLen = await stream.readLength("initializer.dims");
+        const packedLen = await stream.readLength("initializer.dims", end);
         const packedEnd = stream.position + packedLen;
+        let dimSteps = 0;
         while (stream.position < packedEnd) {
-          dims.push(asInt64(await stream.readVarint("initializer.dims")));
+          if (++dimSteps % ROWS_PER_YIELD === 0)
+            await yieldArtifactRead(stream.signal);
+          const dim = asInt64(
+            await stream.readVarint("initializer.dims", true, packedEnd),
+          );
+          budget.charge(16);
+          dims.push(dim);
         }
         if (stream.position !== packedEnd)
           rejectModel("ONNX packed dims length mismatch", {
@@ -649,19 +729,25 @@ const parseInitializer = async (
             field: "initializer.dims",
           });
       } else {
-        await stream.skipField(wireType, "initializer.dims");
+        await stream.skipField(wireType, "initializer.dims", true, end);
       }
     } else if (fieldNumber === 2 && wireType === WIRE_VARINT) {
-      dataTypeId = asInt32(await stream.readVarint("initializer.data_type"));
+      dataTypeId = asInt32(
+        await stream.readVarint("initializer.data_type", true, end),
+      );
     } else if (fieldNumber === 8 && wireType === WIRE_LENGTH_DELIMITED) {
-      name = await stream.readString("initializer.name", budget);
+      name = await stream.readString("initializer.name", budget, end);
     } else if (fieldNumber === 9 && wireType === WIRE_LENGTH_DELIMITED) {
-      const len = await stream.readLength("initializer.raw_data");
+      const len = await stream.readLength("initializer.raw_data", end);
       rawDataOffset = stream.position;
       rawDataLength = len;
-      stream.skipPayload(len, "initializer.raw_data");
+      stream.skipPayload(len, "initializer.raw_data", end);
     } else if (fieldNumber === 13 && wireType === WIRE_LENGTH_DELIMITED) {
-      const entryLen = await stream.readLength("initializer.external_data");
+      const entryLen = await stream.readLength(
+        "initializer.external_data",
+        end,
+      );
+      budget.charge(32);
       externalEntries.push(
         await parseStringStringEntry(
           stream,
@@ -672,7 +758,7 @@ const parseInitializer = async (
       );
     } else if (fieldNumber === 14 && wireType === WIRE_VARINT) {
       dataLocation = asInt32(
-        await stream.readVarint("initializer.data_location"),
+        await stream.readVarint("initializer.data_location", true, end),
       );
     } else if (Object.hasOwn(TYPED_PAYLOAD_FIELDS, fieldNumber)) {
       typedFields.add(TYPED_PAYLOAD_FIELDS[fieldNumber]!);
@@ -680,9 +766,10 @@ const parseInitializer = async (
         wireType,
         `initializer.${TYPED_PAYLOAD_FIELDS[fieldNumber]!}`,
         false,
+        end,
       );
     } else {
-      await stream.skipField(wireType, "graph.initializer");
+      await stream.skipField(wireType, "graph.initializer", true, end);
     }
   }
   if (stream.position !== end)
@@ -691,17 +778,21 @@ const parseInitializer = async (
       field: "graph.initializer",
     });
 
+  let parameterCount = 1n;
   for (const dim of dims) {
     if (dim < 0n)
       rejectModel(
         `Negative dimension ${dim.toString()} in ONNX initializer ${name}`,
-        {
-          offset: sourceOffset,
-          field: "initializer.dims",
-        },
+        { offset: sourceOffset, field: "initializer.dims" },
       );
+    if (dim > 0n && parameterCount > MAX_PARAMETER_COUNT / dim)
+      rejectModel(
+        `Parameter count exceeds 128-bit bound in ONNX initializer ${name}`,
+        { offset: sourceOffset, field: "initializer.dims" },
+      );
+    parameterCount *= dim;
   }
-  const parameterCount = dims.reduce((acc, dim) => acc * dim, 1n);
+
   const typeInfo = onnxDataType(dataTypeId);
   const typeName =
     typeInfo === undefined ? `TYPE_${String(dataTypeId)}` : typeInfo[0];
@@ -777,7 +868,7 @@ const parseInitializer = async (
     storageValidation = "consistent";
   }
 
-  budget.charge(128 + name.length * 2 + dims.length * 16);
+  budget.charge(128 + name.length * 2);
   return {
     tensor: {
       index,
@@ -809,6 +900,7 @@ export interface OnnxParsedArtifact {
   readonly metadata: ModelMetadata[];
   readonly tensors: ModelTensor[];
   readonly onnx: OnnxFacts;
+  readonly tensors_complete: boolean;
   readonly limitations: string[];
   readonly header_length: number;
   readonly header_sha256: string;
@@ -823,6 +915,7 @@ interface ParsedGraph {
   readonly operators: OnnxFacts["operators"];
   readonly externalInitializers: OnnxFacts["external_initializers"];
   readonly tensors: ModelTensor[];
+  readonly sparseInitializerCount: number;
   readonly limitations: string[];
 }
 
@@ -861,6 +954,7 @@ const parseGraph = async (
   const tensors: ModelTensor[] = [];
   const seenTensorNames = new Set<string>();
   const limitations: string[] = [];
+  let sparseInitializerCount = 0;
   let rowStep = 0;
 
   while (stream.position < end) {
@@ -870,13 +964,13 @@ const parseGraph = async (
     if (gTag === undefined) break;
     const { fieldNumber, wireType } = gTag;
     if (fieldNumber === 1 && wireType === WIRE_LENGTH_DELIMITED) {
-      const nodeLen = await stream.readLength("GraphProto.node");
+      const nodeLen = await stream.readLength("GraphProto.node", end);
       const node = await parseNode(stream, stream.position + nodeLen, budget);
       recordOperator(operatorCounts, node.domain, node.opType, budget);
     } else if (fieldNumber === 2 && wireType === WIRE_LENGTH_DELIMITED) {
-      graphName = await stream.readString("GraphProto.name", budget);
+      graphName = await stream.readString("GraphProto.name", budget, end);
     } else if (fieldNumber === 5 && wireType === WIRE_LENGTH_DELIMITED) {
-      const initLen = await stream.readLength("GraphProto.initializer");
+      const initLen = await stream.readLength("GraphProto.initializer", end);
       const initEnd = stream.position + initLen;
       const parsed = await parseInitializer(
         stream,
@@ -898,7 +992,7 @@ const parseGraph = async (
         externalInitializers.push(parsed.external);
       limitations.push(...parsed.limitations);
     } else if (fieldNumber === 11 && wireType === WIRE_LENGTH_DELIMITED) {
-      const inLen = await stream.readLength("GraphProto.input");
+      const inLen = await stream.readLength("GraphProto.input", end);
       inputs.push(
         await parseValueInfo(
           stream,
@@ -908,7 +1002,7 @@ const parseGraph = async (
         ),
       );
     } else if (fieldNumber === 12 && wireType === WIRE_LENGTH_DELIMITED) {
-      const outLen = await stream.readLength("GraphProto.output");
+      const outLen = await stream.readLength("GraphProto.output", end);
       outputs.push(
         await parseValueInfo(
           stream,
@@ -917,8 +1011,16 @@ const parseGraph = async (
           budget,
         ),
       );
+    } else if (fieldNumber === 15 && wireType === WIRE_LENGTH_DELIMITED) {
+      sparseInitializerCount++;
+      await stream.skipField(
+        wireType,
+        "GraphProto.sparse_initializer",
+        true,
+        end,
+      );
     } else {
-      await stream.skipField(wireType, "GraphProto");
+      await stream.skipField(wireType, "GraphProto", true, end);
     }
   }
   if (stream.position !== end)
@@ -926,6 +1028,12 @@ const parseGraph = async (
       offset: stream.position,
       field: "ModelProto.graph",
     });
+
+  if (sparseInitializerCount > 0) {
+    limitations.push(
+      `Graph contains ${String(sparseInitializerCount)} sparse_initializer declaration(s); sparse tensor payloads and totals are not decoded.`,
+    );
+  }
 
   const operators: OnnxFacts["operators"] = [];
   for (const [opDomain, byOp] of operatorCounts) {
@@ -945,6 +1053,7 @@ const parseGraph = async (
     operators,
     externalInitializers,
     tensors,
+    sparseInitializerCount,
     limitations,
   };
 };
@@ -955,6 +1064,12 @@ export const readOnnxModel = async (
   full: boolean,
   budget: ModelReportBudget,
   signal?: AbortSignal,
+  onDeclarations?: (
+    declarations: Omit<
+      OnnxParsedArtifact,
+      "header_sha256" | "sha256" | "bytes_read"
+    >,
+  ) => void,
 ): Promise<OnnxParsedArtifact> => {
   if (size === 0) throw notRecognized();
   const stream = new OnnxStream(file, size, signal);
@@ -1077,10 +1192,8 @@ export const readOnnxModel = async (
     ...row,
     index,
   }));
-  const hashes = await stream.finish(full);
-
-  return {
-    format: "onnx",
+  const declarations = {
+    format: "onnx" as const,
     version,
     byte_order: null,
     alignment: null,
@@ -1100,8 +1213,15 @@ export const readOnnxModel = async (
       operators: graph.operators,
       external_initializers: graph.externalInitializers,
     },
+    tensors_complete: graph.sparseInitializerCount === 0,
     limitations: [...new Set(limitations)],
     header_length: stream.headerLength,
+  };
+  onDeclarations?.(declarations);
+  const hashes = await stream.finish(full);
+
+  return {
+    ...declarations,
     ...hashes,
   };
 };
