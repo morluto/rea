@@ -1167,6 +1167,34 @@ interface OwnedPlaywrightBrowserLaunch {
   readonly commandTimeoutMs: number;
 }
 
+const abortableOperation = async <T>(
+  signal: AbortSignal | undefined,
+  operation: BrowserObservationOperation,
+  work: Promise<T>,
+): Promise<T> => {
+  throwIfOperationCancelled(signal, operation);
+  if (signal === undefined) return await work;
+  return await new Promise<T>((resolve, reject) => {
+    const subscription = addAbortListener(signal, () => {
+      try {
+        throwIfOperationCancelled(signal, operation);
+      } catch (cause: unknown) {
+        reject(cause);
+      }
+    });
+    work.then(
+      (value) => {
+        subscription[Symbol.dispose]();
+        resolve(value);
+      },
+      (cause: unknown) => {
+        subscription[Symbol.dispose]();
+        reject(cause);
+      },
+    );
+  });
+};
+
 export const launchOwnedPlaywrightBrowser = async (
   launch: OwnedPlaywrightBrowserLaunch,
   environment: Readonly<Record<string, string | undefined>>,
@@ -1200,6 +1228,8 @@ export const launchOwnedPlaywrightBrowser = async (
   const executablePath = launch.executablePath;
   const chromiumSandbox = chromiumSandboxEnabled(environment, platform);
   let launchStarted = false;
+  let launchSettled = false;
+  let launchOperation: Promise<BrowserContext> | undefined;
   try {
     await chmod(profilePath, 0o700);
     await mkdir(artifactsDir, { mode: 0o700 });
@@ -1209,35 +1239,45 @@ export const launchOwnedPlaywrightBrowser = async (
     );
     throwIfOperationCancelled(options.signal, operation);
     launchStarted = true;
-    context = await withScenarioCommandDeadline(
-      () =>
-        launcher.launchPersistentContext(profilePath, {
-          executablePath,
-          headless: launch.headless,
-          acceptDownloads: false,
-          artifactsDir,
-          viewport: {
-            width: launch.viewport.width,
-            height: launch.viewport.height,
-          },
-          deviceScaleFactor: launch.viewport.deviceScaleFactor,
-          locale: launch.locale,
-          timezoneId: launch.timezoneId,
-          colorScheme: launch.colorScheme,
-          reducedMotion: launch.reducedMotion,
-          serviceWorkers: launch.serviceWorkers,
-          env: allowedBrowserEnvironment(environment, platform),
-          handleSIGHUP: false,
-          handleSIGINT: false,
-          handleSIGTERM: false,
-          timeout: launch.commandTimeoutMs,
-          chromiumSandbox,
-          args: [
-            ...(platform === "android"
-              ? ["--single-process", "--disable-dev-shm-usage"]
-              : []),
-          ],
-        }),
+    const launched = Promise.resolve().then(() =>
+      launcher.launchPersistentContext(profilePath, {
+        executablePath,
+        headless: launch.headless,
+        acceptDownloads: false,
+        artifactsDir,
+        viewport: {
+          width: launch.viewport.width,
+          height: launch.viewport.height,
+        },
+        deviceScaleFactor: launch.viewport.deviceScaleFactor,
+        locale: launch.locale,
+        timezoneId: launch.timezoneId,
+        colorScheme: launch.colorScheme,
+        reducedMotion: launch.reducedMotion,
+        serviceWorkers: launch.serviceWorkers,
+        env: allowedBrowserEnvironment(environment, platform),
+        handleSIGHUP: false,
+        handleSIGINT: false,
+        handleSIGTERM: false,
+        timeout: launch.commandTimeoutMs,
+        chromiumSandbox,
+        args:
+          platform === "android"
+            ? ["--single-process", "--disable-dev-shm-usage"]
+            : [],
+      }),
+    );
+    launchOperation = launched;
+    void launched.then(
+      () => {
+        launchSettled = true;
+      },
+      () => {
+        launchSettled = true;
+      },
+    );
+    const launching = withScenarioCommandDeadline(
+      () => launched,
       launch.commandTimeoutMs,
       "launch",
       undefined,
@@ -1245,7 +1285,19 @@ export const launchOwnedPlaywrightBrowser = async (
       { profile_preparation_elapsed_ms: profilePreparationElapsedMs },
       operation,
     );
+    context = await abortableOperation(options.signal, operation, launching);
   } catch (cause: unknown) {
+    if (
+      launchOperation !== undefined &&
+      !launchSettled &&
+      scenarioCommandPending(cause) === undefined
+    )
+      ownLateScenarioCommand(
+        cause,
+        options.retainCleanup,
+        "browser_process",
+        launchOperation,
+      );
     const cleanup = new AnalysisCleanupLease(async () => {
       await releaseLateScenarioCommand(cause);
       await removeDirectory(profilePath);

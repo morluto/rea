@@ -409,6 +409,52 @@ describe("captureOwnedPlaywrightScreenshot", () => {
     });
   });
 
+  it("cancels a pending launch and closes the browser that starts after cancellation", async () => {
+    const controller = new AbortController();
+    const retained: AnalysisCleanupLease[] = [];
+    const close = vi.fn(async () => {});
+    let profilePath = "";
+    let settleLaunch!: (context: BrowserContext) => void;
+    const launch = vi.fn<ScenarioBrowserLauncher["launchPersistentContext"]>(
+      (profile) => {
+        profilePath = profile;
+        return new Promise<BrowserContext>((resolve) => {
+          settleLaunch = resolve;
+        });
+      },
+    );
+    const capture = captureOwnedPlaywrightScreenshot(
+      captureWebScreenshotInputSchema.parse({
+        url: "https://app.example.test/",
+        command_timeout_ms: 50,
+      }),
+      environment,
+      {
+        launcher: { launchPersistentContext: launch },
+        platform: "linux",
+        signal: controller.signal,
+        retainCleanup: (lease) => retained.push(lease),
+        removeDirectory: (path) => rm(path, { recursive: true, force: true }),
+      },
+    ).catch((cause: unknown) => cause);
+    await waitFor(() => expect(launch).toHaveBeenCalledOnce());
+    controller.abort("caller cancelled");
+    await expect(capture).resolves.toMatchObject({
+      reason: "cancelled",
+      operation: "capture_web_screenshot",
+    });
+    await waitFor(() => expect(retained).toHaveLength(1));
+    expect(retained[0]!.cleanupResources).toEqual(["browser_process"]);
+    expect(close).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    settleLaunch({ close } as unknown as BrowserContext);
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    await waitFor(() => expect(retained[0]!.released).toBe(true));
+    await expect(access(profilePath)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
   it("refuses a main-frame navigation outside allowed_origins during screenshot capture", async () => {
     const fake = fakeContext();
     vi.mocked(fake.page.screenshot).mockImplementationOnce(async () => {
