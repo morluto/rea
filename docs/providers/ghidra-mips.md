@@ -97,8 +97,9 @@ format](https://sourceware.org/binutils/docs/as/Object-Attributes-v1.html) and
 [GNU MIPS tag definitions](https://sourceware.org/binutils/docs/as/GNU-Object-Attributes.html)
 are the format references. The MSA tag describes the vector
 argument ABI, while the ABI flags ASE field describes instruction-set
-extensions; REA does not treat those as interchangeable. The 128-bit MSA
-argument ABI and unknown nonzero MSA values remain unsupported. Without a
+extensions; REA does not treat those as interchangeable. The absent, `ANY`
+(0) and `128-bit MSA` (1) argument ABI attributes are admitted; unknown
+nonzero MSA values remain unsupported. Without a
 separate ABI flags record, the legacy executable profiles accept absent, `ANY`
 (0), double precision (1), or FPXX (5) attributes. The GNU-attribute-backed
 profiles below use the explicit declaration to select the storage model. Parsed

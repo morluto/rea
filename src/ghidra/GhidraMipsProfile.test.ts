@@ -1532,7 +1532,7 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
       { gnuAttributes: { fpAbi: 6, msa: null } },
       "attribute value 6 is unsupported",
     ],
-    [{ gnuAttributes: { fpAbi: 1, msa: 1 } }, "GNU MIPS MSA"],
+    [{ gnuAttributes: { fpAbi: 1, msa: 2 } }, "GNU MIPS MSA"],
     [{ flags: 0x70001045 }, "option bits 0x40"],
     [{ flags: 0x70001105 }, "option bits 0x100"],
     [
@@ -1570,6 +1570,31 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
     },
   );
 
+  it("admits the 128-bit MSA argument ABI and still refuses unknown MSA values", () => {
+    const ghidra = new GhidraProvider(config, silentLogger, {}, host);
+    expect(
+      ghidra.inspectTargetSupport(
+        target({
+          flags: 0x70001005,
+          abiFlags: null,
+          gnuAttributes: { fpAbi: 1, msa: 1 },
+        }),
+      ).status,
+    ).toBe("supported");
+    expect(
+      ghidra.inspectTargetSupport(
+        target({
+          flags: 0x70001005,
+          abiFlags: null,
+          gnuAttributes: { fpAbi: 1, msa: 2 },
+        }),
+      ),
+    ).toMatchObject({
+      status: "unsupported",
+      reason: expect.stringContaining("GNU MIPS MSA"),
+    });
+  });
+
   it.each([
     [{ gnuAttributes: null }, "requires a GNU soft-float attribute"],
     [
@@ -1580,7 +1605,7 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
       { gnuAttributes: { fpAbi: 5, msa: null } },
       "requires a GNU soft-float attribute",
     ],
-    [{ gnuAttributes: { fpAbi: 3, msa: 1 } }, "GNU MIPS MSA"],
+    [{ gnuAttributes: { fpAbi: 3, msa: 2 } }, "GNU MIPS MSA"],
     [abi({ isaRevision: 1, cpr1Size: 0, fpAbi: 3 }), "record-bearing objects"],
     [{ type: 3 }, "complete dynamic relocation inspection"],
     [{ flags: 0x50000001 }, "GNU soft-float declaration"],
