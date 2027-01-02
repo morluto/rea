@@ -33,6 +33,7 @@ import {
 import type { BrowserObservationOperation } from "../domain/browserObservationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { delayWithCancellation } from "../browser/CdpCaptureValues.js";
+import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import type { CdpScriptParsedFacts } from "../browser/CdpScriptContextFacts.js";
 import type { CdpRegisteredEventOf } from "../browser/protocol/CdpEvents.js";
 import type {
@@ -212,7 +213,12 @@ export class V8InspectorProvider implements JavaScriptRuntimeObservationPort {
         options.signal,
         "list_javascript_runtime_targets",
       );
-      await this.#admission.files.retryCleanup();
+      const files = await waitForAbortable(
+        this.#admission.files.retryCleanup(),
+        options.signal,
+      );
+      if (files instanceof AbortedWait)
+        throw cancelledBy("list_javascript_runtime_targets", files);
       discovery = await discoverV8Inspector(
         input.inspector_endpoint,
         "list_javascript_runtime_targets",
@@ -352,8 +358,18 @@ export class V8InspectorProvider implements JavaScriptRuntimeObservationPort {
     };
     try {
       throwIfRuntimeObservationCancelled(options.signal);
-      await this.#admission.connections.retryPending();
-      await this.#admission.files.retryCleanup();
+      const transports = await waitForAbortable(
+        this.#admission.connections.retryPending(),
+        options.signal,
+      );
+      if (transports instanceof AbortedWait)
+        throw cancelledBy("observe_javascript_runtime", transports);
+      const files = await waitForAbortable(
+        this.#admission.files.retryCleanup(),
+        options.signal,
+      );
+      if (files instanceof AbortedWait)
+        throw cancelledBy("observe_javascript_runtime", files);
       discovery = await discoverV8Inspector(
         input.inspector_endpoint,
         "observe_javascript_runtime",
