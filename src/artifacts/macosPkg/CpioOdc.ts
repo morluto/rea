@@ -338,11 +338,20 @@ export const parseCpioOdcPrefix = (
     if (!uid.ok) return finish(uid.error);
     const gid = octalField(header, 30, 6, "gid");
     if (!gid.ok) return finish(gid.error);
-    const namesize = octalField(header, 59, 6, "namesize");
+    const namesizeOffset = 59;
+    const namesize = octalField(header, namesizeOffset, 6, "namesize");
     if (!namesize.ok) return finish(namesize.error);
     const filesize = octalField(header, 65, 11, "filesize");
     if (!filesize.ok) return finish(filesize.error);
-    if (namesize.value < 1 || namesize.value > MACOS_PKG_MAX_CPIO_NAME_BYTES)
+    if (namesize.value === 0)
+      return finish(
+        malformedInput(
+          MACOS_PKG_FORMAT,
+          "cpio odc namesize 0 leaves no room for the terminating NUL",
+          { field: "namesize", offset: cursor + namesizeOffset },
+        ),
+      );
+    if (namesize.value > MACOS_PKG_MAX_CPIO_NAME_BYTES)
       return finish(
         macosPkgLimitFailure(
           `cpio odc namesize ${String(namesize.value)} is outside the ${String(MACOS_PKG_MAX_CPIO_NAME_BYTES)}-byte allowance`,

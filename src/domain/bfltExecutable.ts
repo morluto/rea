@@ -188,7 +188,7 @@ export const parseBflt = (
   const flags = readUint32At(bytes, 36, false);
   const buildDate = readUint32At(bytes, 40, false);
   const limitations: string[] = [];
-  let complete = true;
+  let layoutComplete = true;
 
   const recognizedRevision = KNOWN_REVISIONS.has(revision);
   if (!recognizedRevision)
@@ -234,7 +234,7 @@ export const parseBflt = (
     storedEnd = inflation.storedEnd ?? storedEnd;
     if (inflation.limitation !== undefined) {
       limitations.push(inflation.limitation);
-      complete = false;
+      layoutComplete = false;
     }
   }
 
@@ -244,13 +244,15 @@ export const parseBflt = (
     limitations.push(
       `Header segment offsets are inconsistent: data_start ${hex(dataStart)} and data_end ${hex(dataEnd)} must satisfy ${hex(BFLT_HEADER_SIZE)} <= data_start <= data_end; text and data are not served.`,
     );
-    complete = false;
+    layoutComplete = false;
   }
-  if (bssEnd < dataEnd)
+  const bssSize = bssEnd >= dataEnd ? bssEnd - dataEnd : null;
+  const entryInText = entry >= BFLT_HEADER_SIZE && entry < dataStart;
+  if (bssSize === null)
     limitations.push(
       `bss_end ${hex(bssEnd)} precedes data_end ${hex(dataEnd)}; the bss size is unknown.`,
     );
-  if (segmentsConsistent && (entry < BFLT_HEADER_SIZE || entry >= dataStart))
+  if (segmentsConsistent && !entryInText)
     limitations.push(
       `The entry point ${hex(entry)} lies outside the text segment [${hex(BFLT_HEADER_SIZE)}, ${hex(dataStart)}).`,
     );
@@ -287,7 +289,7 @@ export const parseBflt = (
       limitations.push(
         `The data segment ends at ${hex(dataEnd)}, past the ${String(image.length)}-byte ${compressedFrom === undefined ? "file" : "inflated image"}; ${omitted} not served.`,
       );
-      complete = false;
+      layoutComplete = false;
     }
   }
   if (image === null && compressedFrom !== undefined) {
@@ -322,10 +324,7 @@ export const parseBflt = (
   }
 
   const relocLimit =
-    !oldFormat &&
-    dataStart >= BFLT_HEADER_SIZE &&
-    dataEnd >= dataStart &&
-    bssEnd >= dataEnd
+    !oldFormat && segmentsConsistent && bssSize !== null
       ? bssEnd - BFLT_HEADER_SIZE
       : null;
   const relocations: number[] = [];
@@ -337,12 +336,12 @@ export const parseBflt = (
       limitations.push(
         `The relocation table starts before the end of the data segment at ${hex(relocStart)}; relocations are not listed.`,
       );
-      complete = false;
+      layoutComplete = false;
     } else if (relocEnd > image.length) {
       limitations.push(
         `The relocation table [${hex(relocStart)}, ${hex(relocEnd)}) runs past the ${String(image.length)}-byte ${compressedFrom === undefined ? "file" : "inflated image"}; relocations are not listed.`,
       );
-      complete = false;
+      layoutComplete = false;
     } else {
       const table = image.range(relocStart, relocEnd);
       tableRead = true;
@@ -371,16 +370,14 @@ export const parseBflt = (
     limitations.push(
       `${String(to - from)} unmapped byte(s) at offset ${hex(from)} in the ${source} are not exposed as entries.`,
     );
-    complete = false;
+    layoutComplete = false;
   };
-  if (complete && image !== null) {
+  if (layoutComplete && image !== null) {
     const source = compressedFrom === undefined ? "file" : "inflated image";
     if (tableRead) reportUnmapped(dataEnd, relocStart, source);
     reportUnmapped(tableRead ? relocEnd : dataEnd, image.length, source);
   }
   reportUnmapped(storedEnd, bytes.length, "file");
-  if (!recognizedRevision || (!oldFormat && unknownFlags !== 0))
-    complete = false;
   const truncated = relocations.length < relocCount && tableRead;
   if (truncated)
     limitations.push(
@@ -409,7 +406,7 @@ export const parseBflt = (
       compression,
       text_size: segmentsConsistent ? dataStart : null,
       data_size: segmentsConsistent ? dataEnd - dataStart : null,
-      bss_size: bssEnd >= dataEnd ? bssEnd - dataEnd : null,
+      bss_size: bssSize,
       inflated_bytes: inflatedBytes,
       relocations,
       relocations_truncated: truncated,
@@ -417,6 +414,11 @@ export const parseBflt = (
     },
     segments,
     limitations,
-    complete,
+    complete:
+      layoutComplete &&
+      recognizedRevision &&
+      (oldFormat || unknownFlags === 0) &&
+      bssSize !== null &&
+      entryInText,
   });
 };

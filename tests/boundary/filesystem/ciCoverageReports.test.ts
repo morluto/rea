@@ -1,3 +1,5 @@
+import { hash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 
 import { expect, it } from "vitest";
@@ -82,9 +84,37 @@ it("preserves Istanbul's fallback for non-numeric scalar counts on either side",
   expect(results).toEqual([statement, statement, fn, fn]);
 });
 
+it("drops unmatched trailing locations when both indexed shards have short hit tables", async () => {
+  const { provider } = await packedCoverage();
+  const encode = (value: unknown) =>
+    zstdCompressSync(JSON.stringify(value)).toString("base64");
+  const paths = ["empty.ts", "partial.ts"];
+  const empty = [[], []];
+  const locations = encode([paths, [[101], [101, 101]], empty, empty]);
+  const counters = encode([
+    hash("sha256", JSON.stringify(paths)),
+    [0, 1],
+    [
+      [[], [], []],
+      [[3], [], []],
+    ],
+  ]);
+  const report = `v20:${locations}:${counters}`;
+  provider.generateReports = async (map) => {
+    expect(map.fileCoverageFor("empty.ts").statementMap).toEqual({});
+    const partial = map.fileCoverageFor("partial.ts");
+    expect(Object.keys(partial.statementMap)).toEqual(["0"]);
+    expect(partial.getLineCoverage()).toEqual({ 1: 6 });
+  };
+  await provider.mergeReports([report, report]);
+});
+
 it("shares merged line hits and threshold summaries only during read-only reporting", async () => {
   const { provider, combined: valid } = await packedCoverage();
-  const reporters = [["text"]];
+  const files = fileURLToPath(
+    new URL("../../../scripts/ci/coverage-files-reporter.mjs", import.meta.url),
+  );
+  const reporters = [["text"], [files], ["text-summary"]];
   Object.assign(provider, { resolveOptions: () => ({ reporter: reporters }) });
   const failure = new Error("report failed");
   const retained: Array<() => number | undefined> = [];

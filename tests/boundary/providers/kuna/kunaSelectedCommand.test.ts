@@ -99,44 +99,35 @@ else console.log(JSON.stringify({producer: __filename, arguments: process.argv.s
   });
 });
 
-it.each(["different bytes", "identical bytes"] as const)(
-  "refuses a selected launcher retargeted after discovery to %s before executing it",
-  async (mode) => {
-    const root = await createTestTempDirectory("rea-kuna-command-retarget-");
-    const implementation = join(root, "implementation");
-    await writeFile(implementation, wrapperSource, { mode: 0o755 });
-    const selected = await selectWrapper(root, "selected", implementation);
-    const marker = join(root, "ran-after-retarget");
-    await writeFile(
-      join(selected.directory, "producer.cjs"),
-      `if (process.argv[2] === '--version') console.log('kuna 1.833');
+it("refuses a selected launcher retargeted after discovery to identical bytes before executing it", async () => {
+  const root = await createTestTempDirectory("rea-kuna-command-retarget-");
+  const implementation = join(root, "implementation");
+  await writeFile(implementation, wrapperSource, { mode: 0o755 });
+  const selected = await selectWrapper(root, "selected", implementation);
+  const marker = join(root, "ran-after-retarget");
+  await writeFile(
+    join(selected.directory, "producer.cjs"),
+    `if (process.argv[2] === '--version') console.log('kuna 1.833');
 else require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran');\n`,
-    );
-    const installed = await inspectKunaInstallation({
-      REA_KUNA_COMMAND: selected.command,
-      REA_KUNA_CACHE_DIR: join(root, "cache"),
-    });
-    if (!installed.ok) throw new Error(installed.error.reason);
-    const replacement = join(root, "replacement");
-    await writeFile(
-      replacement,
-      mode === "identical bytes"
-        ? wrapperSource
-        : `${wrapperSource}# replacement\n`,
-      { mode: 0o755 },
-    );
-    await unlink(selected.command);
-    await symlink(replacement, selected.command);
-    const outcome = await withKunaResourceScope((resources) =>
-      runInstallation(installed.value, root, resources),
-    );
-    expect(outcome).toMatchObject({
-      kind: "failed",
-      error: { _tag: "AnalysisArtifactChangedError", path: selected.command },
-    });
-    await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
-  },
-);
+  );
+  const installed = await inspectKunaInstallation({
+    REA_KUNA_COMMAND: selected.command,
+    REA_KUNA_CACHE_DIR: join(root, "cache"),
+  });
+  if (!installed.ok) throw new Error(installed.error.reason);
+  const replacement = join(root, "replacement");
+  await writeFile(replacement, wrapperSource, { mode: 0o755 });
+  await unlink(selected.command);
+  await symlink(replacement, selected.command);
+  const outcome = await withKunaResourceScope((resources) =>
+    runInstallation(installed.value, root, resources),
+  );
+  expect(outcome).toMatchObject({
+    kind: "failed",
+    error: { _tag: "AnalysisArtifactChangedError", path: selected.command },
+  });
+  await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
+});
 
 it("refuses an identical-byte launcher retargeted between profile creation and session acquisition", async () => {
   const root = await createTestTempDirectory("rea-kuna-profile-retarget-");

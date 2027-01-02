@@ -312,12 +312,13 @@ it("keeps JSON archive edits whose keys resemble XML attributes", () => {
     expect.arrayContaining([
       expect.objectContaining({
         kind: "value_equals",
-        pointer: "/entries/[name=state.json]/view/title",
+        pointer: "/entries/[name=state.json][format=json]/view/title",
         value: "new",
       }),
       expect.objectContaining({
         kind: "value_equals",
-        pointer: "/entries/[name=state.json]/view/attributes/history",
+        pointer:
+          "/entries/[name=state.json][format=json]/view/attributes/history",
         value: "second",
       }),
     ]),

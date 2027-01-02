@@ -1,4 +1,4 @@
-import { fixtureArtifact } from "../../../tests/fixtures/artifactEvidence.js";
+import { fixtureArtifact } from "../../../tests/fixtures/artifactMetadata.js";
 import { expect, it } from "vitest";
 
 import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";

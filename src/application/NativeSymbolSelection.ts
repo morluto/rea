@@ -390,11 +390,10 @@ const executeProcedure = async (
       : resolved;
   const resolution = resolved.value;
   if (resolution.status === "resolved") {
-    const answers = await answersSymbolByAddress(
-      analysis,
-      resolution.address,
-      options,
-    );
+    const answers =
+      resolution.match === "import_slot"
+        ? ok(true)
+        : await answersSymbolByAddress(analysis, resolution.address, options);
     if (!answers.ok) return answers;
     if (answers.value)
       return answeredByAddress(

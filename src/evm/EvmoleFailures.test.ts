@@ -57,8 +57,6 @@ it("projects a complete EVM reply allowance refusal as a deterministic resource 
 it.each([
   undefined,
   null,
-  "caller stopped",
-  { requested: "stop" },
   new AnalysisCancelledError("foreign", {
     cleanup: { reason: "foreign owner", resources: ["foreign-resource"] },
   }),

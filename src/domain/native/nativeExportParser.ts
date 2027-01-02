@@ -706,11 +706,21 @@ function* parsePeExportSteps(
   const ordinalBase = headerReader.u32(16);
   const functionCount = headerReader.u32(20);
   const nameCount = headerReader.u32(24);
-  const functionsRva = headerReader.u32(28);
-  const namesRva = headerReader.u32(32);
-  const ordinalsRva = headerReader.u32(36);
   rowBudget(functionCount, "PE export address table", budgets.rows);
   rowBudget(nameCount, "PE export name table", budgets.rows);
+  const tableRva = (offset: number, field: string, count: number) => {
+    const rva = headerReader.u32(offset);
+    if (count > 0 && rva === 0)
+      throw new BinaryFormatFailure(
+        "malformed",
+        `PE export directory ${field} is zero for a table with ${String(count)} entries`,
+        { format: "pe", field, offset: headerOffset + offset },
+      );
+    return rva;
+  };
+  const functionsRva = tableRva(28, "AddressOfFunctions", functionCount);
+  const namesRva = tableRva(32, "AddressOfNames", nameCount);
+  const ordinalsRva = tableRva(36, "AddressOfNameOrdinals", nameCount);
   const functionsOffset =
     functionCount === 0 ? 0 : map(functionsRva, functionCount * 4);
   const namesOffset = nameCount === 0 ? 0 : map(namesRva, nameCount * 4);

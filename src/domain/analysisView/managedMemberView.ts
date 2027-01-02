@@ -8,7 +8,7 @@ import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
   filterSet,
   pickSourceOrderedFields,
-  selectViewRows,
+  selectViewRowsSteps,
 } from "./selectViewRows.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
@@ -20,14 +20,17 @@ import {
   type ManagedMemberInspection,
 } from "../managed/managedArtifact.js";
 import { ok } from "../result.js";
-import type { SummaryAnalysisView } from "./analysisViewShape.js";
+import {
+  ownedView,
+  type AdmittedView,
+  type SummaryAnalysisView,
+} from "./analysisViewShape.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 import { z } from "zod";
-import { managedMembersViewRequestSchema } from "./managedMemberViewSchemas.js";
 import { managedViewIdentityUnknowns } from "./managedArtifactView.js";
 import {
   type AnalysisViewParent,
-  createReportProjector,
+  createAnalysisViewResultReader,
   validateAnalysisViewSubject,
 } from "./analysisViewParent.js";
 import { validateManagedTokenScope } from "../managed/managedInspectionEvidence.js";
@@ -69,11 +72,12 @@ const managedViewIndexes = new WeakMap<
   Map<PropertyKey, CollectionFilterIndex>
 >();
 
-const getCollectionFilterIndex = <T extends Row>(
+function* collectionFilterIndexSteps<T extends Row>(
   cacheOwner: object,
   rows: readonly T[],
   key: keyof T,
-): CollectionFilterIndex | undefined => {
+  rowsPerStep: number,
+): Generator<void, CollectionFilterIndex | undefined> {
   if (!isImmutableJsonSnapshot(cacheOwner)) return undefined;
   let indexes = managedViewIndexes.get(rows);
   if (indexes === undefined) {
@@ -85,6 +89,7 @@ const getCollectionFilterIndex = <T extends Row>(
   const byValue = new Map<string, number[]>();
   let unresolved = 0;
   for (const [index, row] of rows.entries()) {
+    if (index > 0 && index % rowsPerStep === 0) yield;
     const value = row[key];
     if (typeof value !== "string") unresolved += 1;
     else {
@@ -94,20 +99,21 @@ const getCollectionFilterIndex = <T extends Row>(
   const built = { byValue, unresolved };
   indexes.set(key, built);
   return built;
-};
+}
 
-const collectionPage = (
+function* collectionPageSteps(
   report: ManagedMemberInspection,
   view: ManagedMembersViewRequest,
-) => {
+  rowsPerStep: number,
+) {
   const { collection } = view;
   const select = <C extends MemberCollection, T extends Row, K extends keyof T>(
     source: Selection<C, T, K>,
-  ) => selectRows(source, view, report);
+  ) => selectRowsSteps(source, view, report, rowsPerStep);
   switch (collection) {
     case "types":
     case "exported_types":
-      return select<
+      return yield* select<
         typeof collection,
         NonNullable<ManagedMemberInspection[typeof collection]>[number],
         "token" | "row_offset"
@@ -120,7 +126,7 @@ const collectionPage = (
       });
     case "fields":
     case "methods":
-      return select<
+      return yield* select<
         typeof collection,
         ManagedMemberInspection[typeof collection][number],
         "token" | "row_offset" | "declaring_type_token"
@@ -132,7 +138,7 @@ const collectionPage = (
         declaringType: "declaring_type",
       });
     case "member_refs":
-      return select({
+      return yield* select({
         collection,
         rows: report.member_refs,
         identity: ["token", "row_offset", "parent_token"],
@@ -140,7 +146,7 @@ const collectionPage = (
         declaringType: "parent_name",
       });
     case "call_edges":
-      return select({
+      return yield* select({
         collection,
         rows: report.call_edges,
         identity: ["caller_token", "il_offset", "target_token", "opcode"],
@@ -148,7 +154,7 @@ const collectionPage = (
         declaringType: "target_declaring_type",
       });
     case "field_accesses":
-      return select({
+      return yield* select({
         collection,
         rows: report.field_accesses,
         identity: ["method_token", "il_offset", "field_token", "opcode"],
@@ -160,7 +166,7 @@ const collectionPage = (
     case "user_string_lengths":
       return managedMemberCountPage(report, view);
     case "user_strings":
-      return select({
+      return yield* select({
         collection,
         rows: report.user_strings?.literals,
         identity: ["token", "offset"],
@@ -172,7 +178,7 @@ const collectionPage = (
         view,
       );
   }
-};
+}
 
 const sliceMemberRows = <C extends MemberCollection, T extends Row>(
   collection: C,
@@ -233,7 +239,7 @@ const matchesMember = <T extends Row>(
   return known ? true : null;
 };
 
-const selectRows = <
+function* selectRowsSteps<
   C extends MemberCollection,
   T extends Row,
   K extends keyof T,
@@ -241,7 +247,8 @@ const selectRows = <
   source: Selection<C, T, K>,
   view: ManagedMembersViewRequest,
   cacheOwner: ManagedMemberInspection,
-) => {
+  rowsPerStep: number,
+) {
   const rows = source.rows;
   if (rows == null) return null;
   const filters = memberFilters(source, view);
@@ -278,11 +285,16 @@ const selectRows = <
     typeof only.match !== "string" &&
     only.match.size === 1
   ) {
-    const index = getCollectionFilterIndex(cacheOwner, rows, only.key);
+    const index = yield* collectionFilterIndexSteps(
+      cacheOwner,
+      rows,
+      only.key,
+      rowsPerStep,
+    );
     const value = only.match.values().next().value;
     if (index !== undefined && value !== undefined)
       return page(
-        selectViewRows(
+        yield* selectViewRowsSteps(
           rows,
           view,
           undefined,
@@ -302,8 +314,16 @@ const selectRows = <
         return false;
       }
     : undefined;
-  return page(selectViewRows(rows, view, matches, project), unresolved);
-};
+  const selected = yield* selectViewRowsSteps(
+    rows,
+    view,
+    matches,
+    project,
+    undefined,
+    rowsPerStep,
+  );
+  return page(selected, unresolved);
+}
 
 const summarizeMembers = (
   report: ManagedMemberInspection,
@@ -386,106 +406,138 @@ const validateMemberParent = (
   return validateManagedTokenScope(report, parent.operation, parent.evidenceId);
 };
 
-export const projectManagedMemberView = createReportProjector(
+const readManagedMemberReport = createAnalysisViewResultReader(
   managedMemberInspectionSchema,
-  ["summary", "managed-members"],
-  "Managed member inspection supports summary and managed-members views.",
-  (
-    parent,
-    view:
-      | SummaryAnalysisView
-      | z.output<typeof managedMembersViewRequestSchema>,
-    report,
-  ) => {
-    const identity = validateMemberParent(parent, report);
-    if (!identity.ok) return identity;
-    const coordinates = report.unresolved_definitions;
-    const shared = {
-      ...viewParentIdentity(parent, "inspect_managed_members"),
-      artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-      limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
-      unknowns: [
-        "Collection counts and pages cover producer-returned rows; member completeness remains the original coverage, not an absence claim about unreturned rows.",
-        ...(report.selection === null
-          ? []
-          : [MANAGED_MEMBER_SCOPE_GUIDANCE.selectedNominalRows]),
-        ...(coordinates === undefined
-          ? []
-          : [
-              MANAGED_MEMBER_SCOPE_GUIDANCE.unresolvedTypeRows,
-              coordinates.method_names_examined
-                ? MANAGED_MEMBER_SCOPE_GUIDANCE.unresolvedMethodRows
-                : MANAGED_MEMBER_SCOPE_GUIDANCE.unexaminedMethodRows,
-            ]),
-        ...managedViewIdentityUnknowns(
-          parent,
-          report.identity_scope.requires_mvid,
-        ),
-      ],
-    };
-    if (view.kind === "summary") {
-      const summary = summarizeMembers(report);
-      const total = Object.values(summary.reported_counts).reduce<number>(
-        (sum, count) => sum + (count ?? 0),
-        0,
-      );
-      return completeSummaryView(shared, view, summary, total);
-    }
-    const selected = collectionPage(report, view);
-    if (selected === null)
-      return invalidAnalysisView(
-        view.collection === "unresolved_definitions"
-          ? "The parent Evidence did not record unresolved_definitions. Repeat inspect_managed_members to obtain checked coordinates."
-          : `The parent Evidence did not examine ${view.collection}; repeat inspect_managed_members with the current runtime to record it.`,
-        "collection",
-      );
-    const { page, total } = selected;
-    if (
-      "unresolved_filter_rows" in page &&
-      page.unresolved_filter_rows !== undefined &&
-      page.unresolved_filter_rows > 0
-    )
-      shared.unknowns.push(
-        `${page.unresolved_filter_rows} source rows have unknown requested names or declaring types and may match the filters; the matched total excludes them.`,
-      );
-    const envelope = {
-      kind: "managed-members" as const,
-      view,
-      ...shared,
-      ...memberPageContext(report, view.collection),
-      source_coverage:
-        (view.collection === "user_strings" ||
-          view.collection === "user_string_lengths") &&
-        report.user_strings !== null
-          ? {
-              state: report.user_strings.state,
-              issues: report.user_strings.issues,
-            }
-          : report.coverage,
-    };
-    type PageRow = (typeof page.rows)[number];
-    const bounded = selectByteBoundedViewRowsWithSingleRowFallback<
-      PageRow,
-      PageRow
-    >(
-      page.rows,
-      { offset: 0, limit: page.rows.length },
-      { matches: undefined, project: (row) => row },
-      {
-        parentEvidenceId: parent.evidenceId,
-        envelope: {
-          ...envelope,
-          page: { ...page, rows: [] },
-          coverage: PLACEHOLDER_COVERAGE,
-        } as unknown as JsonValue,
-        facet: `managed ${view.collection}`,
-      },
-    );
-    page.rows.length = bounded.rows.length;
-    return ok({
-      ...envelope,
-      page,
-      coverage: pageViewCoverage(view.offset, page.rows.length, total),
-    });
-  },
 );
+const MANAGED_MEMBER_ROWS_PER_STEP = 128;
+
+function* projectManagedMemberViewSteps(
+  parent: AnalysisViewParent,
+  admitted: AdmittedView,
+  rowsPerStep = Infinity,
+) {
+  const view = ownedView<SummaryAnalysisView | ManagedMembersViewRequest>(
+    admitted,
+    "summary",
+    "managed-members",
+  );
+  if (view === undefined)
+    return invalidAnalysisView(
+      "Managed member inspection supports summary and managed-members views.",
+    );
+  const parsed = readManagedMemberReport(parent);
+  if (!parsed.ok) return parsed;
+  const report = parsed.value;
+  const identity = validateMemberParent(parent, report);
+  if (!identity.ok) return identity;
+  const coordinates = report.unresolved_definitions;
+  const shared = {
+    ...viewParentIdentity(parent, "inspect_managed_members"),
+    artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
+    limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
+    unknowns: [
+      "Collection counts and pages cover producer-returned rows; member completeness remains the original coverage, not an absence claim about unreturned rows.",
+      ...(report.selection === null
+        ? []
+        : [MANAGED_MEMBER_SCOPE_GUIDANCE.selectedNominalRows]),
+      ...(coordinates === undefined
+        ? []
+        : [
+            MANAGED_MEMBER_SCOPE_GUIDANCE.unresolvedTypeRows,
+            coordinates.method_names_examined
+              ? MANAGED_MEMBER_SCOPE_GUIDANCE.unresolvedMethodRows
+              : MANAGED_MEMBER_SCOPE_GUIDANCE.unexaminedMethodRows,
+          ]),
+      ...managedViewIdentityUnknowns(
+        parent,
+        report.identity_scope.requires_mvid,
+      ),
+    ],
+  };
+  if (view.kind === "summary") {
+    const summary = summarizeMembers(report);
+    const total = Object.values(summary.reported_counts).reduce<number>(
+      (sum, count) => sum + (count ?? 0),
+      0,
+    );
+    return completeSummaryView(shared, view, summary, total);
+  }
+  const selected = yield* collectionPageSteps(report, view, rowsPerStep);
+  if (selected === null)
+    return invalidAnalysisView(
+      view.collection === "unresolved_definitions"
+        ? "The parent Evidence did not record unresolved_definitions. Repeat inspect_managed_members to obtain checked coordinates."
+        : `The parent Evidence did not examine ${view.collection}; repeat inspect_managed_members with the current runtime to record it.`,
+      "collection",
+    );
+  const { page, total } = selected;
+  if (
+    "unresolved_filter_rows" in page &&
+    page.unresolved_filter_rows !== undefined &&
+    page.unresolved_filter_rows > 0
+  )
+    shared.unknowns.push(
+      `${page.unresolved_filter_rows} source rows have unknown requested names or declaring types and may match the filters; the matched total excludes them.`,
+    );
+  const envelope = {
+    kind: "managed-members" as const,
+    view,
+    ...shared,
+    ...memberPageContext(report, view.collection),
+    source_coverage:
+      (view.collection === "user_strings" ||
+        view.collection === "user_string_lengths") &&
+      report.user_strings !== null
+        ? {
+            state: report.user_strings.state,
+            issues: report.user_strings.issues,
+          }
+        : report.coverage,
+  };
+  type PageRow = (typeof page.rows)[number];
+  const bounded = selectByteBoundedViewRowsWithSingleRowFallback<
+    PageRow,
+    PageRow
+  >(
+    page.rows,
+    { offset: 0, limit: page.rows.length },
+    { matches: undefined, project: (row) => row },
+    {
+      parentEvidenceId: parent.evidenceId,
+      envelope: {
+        ...envelope,
+        page: { ...page, rows: [] },
+        coverage: PLACEHOLDER_COVERAGE,
+      } as unknown as JsonValue,
+      facet: `managed ${view.collection}`,
+    },
+  );
+  page.rows.length = bounded.rows.length;
+  return ok({
+    ...envelope,
+    page,
+    coverage: pageViewCoverage(view.offset, page.rows.length, total),
+  });
+}
+
+export const projectManagedMemberView = (
+  parent: AnalysisViewParent,
+  view: AdmittedView,
+) => {
+  const result = projectManagedMemberViewSteps(parent, view).next();
+  if (!result.done)
+    throw new Error("Synchronous managed member projection yielded");
+  return result.value;
+};
+
+export function* prepareManagedMemberProjector(
+  parent: AnalysisViewParent,
+  view: ManagedMembersViewRequest,
+) {
+  const result = yield* projectManagedMemberViewSteps(
+    parent,
+    view,
+    MANAGED_MEMBER_ROWS_PER_STEP,
+  );
+  return () => result;
+}

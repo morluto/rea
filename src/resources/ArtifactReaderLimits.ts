@@ -9,13 +9,14 @@ import { ArtifactReaderFailure } from "./ArtifactReader.js";
 import {
   artifactReaderLimitMaximum,
   type ArtifactMemberCount,
+  type ArtifactReaderLimitFact,
   type ArtifactReaderLimitParameter,
 } from "../domain/artifactReaderLimits.js";
 
 export const artifactReaderLimitFailure = (
   parameter: ArtifactReaderLimitParameter,
   effectiveValue: number,
-  unit: "bytes" | "count",
+  unit: ArtifactReaderLimitFact["unit"],
   requirement?: number | bigint | { readonly lowerBound: number | bigint },
   boundary: ArtifactLimitBoundary = "capacity",
 ): ArtifactReaderFailure => {
@@ -54,8 +55,8 @@ export const artifactReaderLimitFailure = (
       applies_at: "next_operation",
       agent_editable: true,
       can_increase: canIncrease,
-      update_mode: "parameter" as const,
-      pending_restart: false as const,
+      update_mode: "parameter",
+      pending_restart: false,
     },
   });
 };

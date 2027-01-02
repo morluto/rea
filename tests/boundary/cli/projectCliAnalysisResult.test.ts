@@ -30,12 +30,33 @@ import {
   projectCliInputFields,
 } from "../../../src/cli/projectCliAnalysisResult.js";
 
+const cli = createCli();
+
 const commandProjectionContext = (name: string) => {
-  const cli = createCli();
   const entry = cliCommand(cli, name);
   if (entry === undefined) throw new Error(`Expected ${name}`);
   return { operations: entry.operations, commands: cliCommands(cli) };
 };
+
+it("spells controls using the command named by the recovery", () => {
+  const extract = cliRefusalSpelling(
+    commandProjectionContext("extract-artifact"),
+  );
+  expect(extract.control("detail", "inspect_artifact")).toBe("--detail");
+  expect(extract.control("evidence_output", "inspect_artifact")).toBe(
+    "--evidence_output",
+  );
+  expect(extract.control("detail", "unregistered_operation")).toBe("detail");
+  const inspect = cliRefusalSpelling(
+    commandProjectionContext("inspect-artifact"),
+  );
+  expect(inspect.control("occurrence_ids", "extract_artifact")).toBe(
+    "--occurrence-id",
+  );
+  expect(inspect.control("occurrence_ids", "inspect_artifact")).toBe(
+    "occurrence_ids",
+  );
+});
 
 const binding = {
   operation: "inspect_keyed_archive",
@@ -293,7 +314,6 @@ it("spells an input refusal with the CLI command and drops the MCP catalog claus
 });
 
 it("renders related_cli_flags and related_cli_commands from the CLI command registry across command shapes", () => {
-  const cli = createCli();
   const entries = cliCommands(cli);
   const inspectEntry = cliCommand(cli, "inspect");
   const compareEntry = cliCommand(cli, "compare");
@@ -385,7 +405,6 @@ it("renders related_cli_flags and related_cli_commands from the CLI command regi
 });
 
 it("names a flattened member flag or the JSON flag for its containing group", () => {
-  const cli = createCli();
   const commands = cliCommands(cli);
   const project = (command: string, limit: Record<string, string>) => {
     const entry = cliCommand(cli, command);

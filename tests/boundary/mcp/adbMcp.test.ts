@@ -1,3 +1,4 @@
+import { providerlessMcp } from "../../support/mcp/providerlessMcp.js";
 import { availableFixtureProvider } from "../../fixtures/analysisExecution.js";
 import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
 import type { AdbRequest } from "../../../src/domain/adb/adbDeviceAnalysis.js";
@@ -321,19 +322,7 @@ it("advertises exact valid ADB schemas and records inline evidence through MCP",
       return ok(createAnalysisExecution(results[request.operation], identity));
     },
   };
-  const session = createTestBinarySession(() => {
-    throw new Error("deep provider must not start");
-  });
-  const server = createServer(
-    { kind: "session", session },
-    { adbDeviceAnalysis: provider },
-  );
-  onTestFinished(() => server.close());
-  const client = await linkFixtureClient(server, {
-    name: "adb-boundary",
-    version: "0.0.0",
-  });
-  onTestFinished(() => client.close());
+  const { client } = await providerlessMcp({ adbDeviceAnalysis: provider });
 
   const { tools } = await client.listTools();
   const operationNames = ADB_TOOL_CONTRACTS.map(({ name }) => name);

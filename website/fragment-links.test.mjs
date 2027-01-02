@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
+import { closePagesAfter, launchBrowser } from "./page-fixture.mjs";
+
+const browser = await launchBrowser();
 
 async function openFragmentPage(browser, body, locale) {
   const page = await browser.newPage({ reducedMotion: "reduce", locale });
@@ -23,10 +25,7 @@ async function openFragmentPage(browser, body, locale) {
 }
 
 await test("modified fragment clicks leave the current page in place", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openFragmentPage(
     browser,
     `<!doctype html><head><link rel="stylesheet" href="styles.css"></head>
@@ -89,10 +88,7 @@ await test("modified fragment clicks leave the current page in place", async (t)
 });
 
 await test("literal fragment targets take precedence over decoded targets", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openFragmentPage(
     browser,
     `<!doctype html>
@@ -125,10 +121,7 @@ await test("literal fragment targets take precedence over decoded targets", asyn
 });
 
 await test("modified home navigation clicks keep the menu and focus in place", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage({ reducedMotion: "reduce" });
   await page.route("https://rea.tools/", (route) =>
     route.fulfill({
@@ -203,10 +196,7 @@ await test("modified home navigation clicks keep the menu and focus in place", a
 });
 
 await test("home navigation resolves fragment targets in browser order", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openFragmentPage(
     browser,
     `<!doctype html>
@@ -249,10 +239,7 @@ await test("home navigation resolves fragment targets in browser order", async (
 });
 
 await test("home navigation follows encoded fragments at the bottom of the page", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openFragmentPage(
     browser,
     `<!doctype html>
@@ -290,10 +277,7 @@ await test("home navigation follows encoded fragments at the bottom of the page"
 });
 
 await test("tabbing out closes the home navigation overlay but keeps the sidebar open", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openFragmentPage(
     browser,
     `<!doctype html><link rel="stylesheet" href="styles.css">
@@ -344,10 +328,7 @@ await test("tabbing out closes the home navigation overlay but keeps the sidebar
 });
 
 await test("a focused home navigation summary hands focus to the current sidebar link", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openFragmentPage(
     browser,
     `<!doctype html><link rel="stylesheet" href="styles.css">
@@ -393,10 +374,7 @@ await test("a focused home navigation summary hands focus to the current sidebar
 });
 
 await test("new-tab fragment links leave disclosures closed in the current tab", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openFragmentPage(
     browser,
     `<!doctype html>
@@ -439,10 +417,7 @@ await test("new-tab fragment links leave disclosures closed in the current tab",
 });
 
 await test("home navigation focuses the hero heading before the nested setup instructions", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openFragmentPage(
     browser,
     `<!doctype html>
@@ -471,10 +446,7 @@ await test("home navigation focuses the hero heading before the nested setup ins
 });
 
 await test("home navigation preserves the tab order of focusable destinations", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openFragmentPage(
     browser,
     `<!doctype html>
@@ -504,10 +476,7 @@ for (const [kind, markup] of [
   ["inherited", '<base target="_blank" /><a href="#entry">Entry</a>'],
 ]) {
   await test(`new-tab home navigation (${kind} target) keeps the overlay and focus in place`, async (t) => {
-    const browser = await chromium.launch({
-      executablePath: process.env.REA_BROWSER_EXECUTABLE,
-    });
-    t.after(() => browser.close());
+    closePagesAfter(t, browser);
     const page = await openFragmentPage(
       browser,
       `<!doctype html><head>${kind === "inherited" ? '<base target="_blank" />' : ""}</head>
@@ -551,10 +520,7 @@ for (const [kind, markup] of [
 }
 
 await test("language links honor cancellation and carry the fragment on a middle click", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openFragmentPage(
     browser,
     `<!doctype html>
@@ -633,10 +599,7 @@ for (const [kind, base, link] of [
   ["named base target", '<base target="docs" />', '<a href="#entry">Entry</a>'],
 ]) {
   await test(`home navigation stays put for ${kind}`, async (t) => {
-    const browser = await chromium.launch({
-      executablePath: process.env.REA_BROWSER_EXECUTABLE,
-    });
-    t.after(() => browser.close());
+    closePagesAfter(t, browser);
     const page = await openFragmentPage(
       browser,
       `<!doctype html><head>${base}</head>
@@ -680,10 +643,7 @@ for (const [kind, base, link] of [
 }
 
 await test("translated labels and manual language links work without Intl.Locale", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openFragmentPage(
     browser,
     `<!doctype html><html lang="fr"><meta charset="utf-8">
@@ -714,10 +674,7 @@ await test("translated labels and manual language links work without Intl.Locale
 });
 
 await test("home navigation tracks section reflow without scrolling", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openFragmentPage(
     browser,
     `<!doctype html><html style="overflow-anchor:none"><body>
@@ -763,10 +720,7 @@ await test("home navigation tracks section reflow without scrolling", async (t) 
 });
 
 await test("removing a focused language suggestion preserves the reading position", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openFragmentPage(
     browser,
     `<!doctype html><base target="_blank"><link rel="alternate" hreflang="en" href="/en/">
@@ -829,10 +783,7 @@ await test("removing a focused language suggestion preserves the reading positio
 });
 
 await test("downloading a fragment link leaves the reading page in place", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openFragmentPage(
     browser,
     `<!doctype html>
@@ -863,10 +814,7 @@ await test("downloading a fragment link leaves the reading page in place", async
 });
 
 await test("a short home page starts navigation at its first section", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openFragmentPage(
     browser,
     `<!doctype html>
@@ -900,10 +848,7 @@ await test("a short home page starts navigation at its first section", async (t)
 });
 
 await test("navigation menus leave a canceled Escape to the active control", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openFragmentPage(
     browser,
     `<!doctype html>
@@ -940,10 +885,7 @@ await test("navigation menus leave a canceled Escape to the active control", asy
 });
 
 await test("back-to-top clears the old section before changing editions", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openFragmentPage(
     browser,
     `<!doctype html><link rel="stylesheet" href="styles.css">
@@ -975,10 +917,7 @@ await test("back-to-top clears the old section before changing editions", async 
 });
 
 await test("back-to-top follows a fragment resolved against another document", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openFragmentPage(
     browser,
     `<!doctype html><head><base href="/other/"></head>
@@ -998,10 +937,7 @@ await test("back-to-top follows a fragment resolved against another document", a
 });
 
 await test("back-to-top preserves scroll for other windows and focuses the brand for self", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openFragmentPage(
     browser,
     `<!doctype html><head><base target="_blank"></head>
@@ -1043,10 +979,7 @@ await test("back-to-top preserves scroll for other windows and focuses the brand
 });
 
 await test("home navigation ignores fragments resolved to another document", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await openFragmentPage(
     browser,
     `<!doctype html><head><base href="/other/"></head>
@@ -1065,3 +998,5 @@ await test("home navigation ignores fragments resolved to another document", asy
     null,
   );
 });
+
+await browser.close();

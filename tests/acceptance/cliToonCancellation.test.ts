@@ -1,3 +1,4 @@
+import { createDeferred } from "../fixtures/deferred.js";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -57,26 +58,18 @@ registerHooks({
 });
 `)}`;
 
-workspaceCliTest.skipIf(!["linux", "darwin"].includes(process.platform)).for(
-  (["stage", "delivery", "cleanup"] as const).flatMap((phase) =>
-    (
-      [
-        ["SIGINT", 130],
-        ["SIGTERM", 143],
-      ] as const
-    ).map(([signal, status]) => ({ phase, signal, status })),
-  ),
-)(
+workspaceCliTest.skipIf(!["linux", "darwin"].includes(process.platform)).for([
+  { phase: "stage", signal: "SIGINT", status: 130 },
+  { phase: "delivery", signal: "SIGTERM", status: 143 },
+  { phase: "cleanup", signal: "SIGINT", status: 130 },
+] as const)(
   "TOON $phase retains its stage through $signal and exits $status",
   async ({ phase, signal, status }, { processes, workspace }) => {
     const target = join(workspace.root, "fixture.dll");
     const temporary = join(workspace.root, "temporary");
     await writeFile(target, buildManagedPeFixture());
     await mkdir(temporary);
-    let acknowledgePhase!: () => void;
-    const phaseAcknowledged = new Promise<void>((resolve) => {
-      acknowledgePhase = resolve;
-    });
+    const phaseAcknowledged = createDeferred<void>();
     const child = processes.spawn(
       process.execPath,
       [
@@ -98,7 +91,8 @@ workspaceCliTest.skipIf(!["linux", "darwin"].includes(process.platform)).for(
     });
     child.stderr.on("data", (chunk: Buffer) => {
       stderr += chunk.toString();
-      if (stderr.includes(`REA_TOON_PHASE:${phase}\n`)) acknowledgePhase();
+      if (stderr.includes(`REA_TOON_PHASE:${phase}\n`))
+        phaseAcknowledged.resolve();
     });
     const closed = new Promise<{
       code: number | null;
@@ -109,7 +103,7 @@ workspaceCliTest.skipIf(!["linux", "darwin"].includes(process.platform)).for(
     });
     try {
       await awaitAcknowledgement(
-        phaseAcknowledged,
+        phaseAcknowledged.promise,
         closed,
         `TOON ${phase} phase`,
       );

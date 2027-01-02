@@ -11,6 +11,8 @@ import type { AdbRequest } from "../../../src/domain/adb/adbDeviceAnalysis.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
+import * as evidenceModule from "../../../src/domain/evidence.js";
+import { OwnedStagedOutput } from "../../../src/filesystem/OwnedStagedOutput.js";
 import { ProcessCaptureResourceScope } from "../../../src/process/capture/ProcessCaptureLifecycle.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createHash } from "node:crypto";
@@ -77,6 +79,189 @@ afterEach(async () => {
 });
 
 describe("MCP snapshot lifecycle ordering", () => {
+  async function cancelSnapshotEvidence(cache: "cold" | "warm") {
+    directory = await createTestTempDirectory(
+      "rea-mcp-snapshot-evidence-cancel-",
+    );
+    const { mcp, session, first, closed } = await createSessionMcpHarness(
+      directory,
+      provider,
+      resources,
+    );
+    await callOk(mcp, "open_binary", { path: first });
+    const target = session.activeTarget();
+    if (target === undefined) throw new Error("Missing fixture target");
+    const fixtureProvider = createFixtureProviderIdentity();
+    const unrelated = unknownTarget("not-observed");
+    const records = Array.from({ length: 768 }, (_, index) =>
+      createEvidence(cache === "cold" ? target : unrelated, fixtureProvider, {
+        operation: "fixture_observation",
+        parameters: { index },
+        result: { index },
+      }),
+    );
+    for (const record of records)
+      expect(session.recordEvidence(record).ok).toBe(true);
+    if (cache === "warm") {
+      const source = createEvidence(unrelated, fixtureProvider, {
+        operation: "fixture_linked_source",
+        parameters: {},
+        result: "source",
+      });
+      const intermediate = createEvidence(unrelated, fixtureProvider, {
+        operation: "fixture_linked_intermediate",
+        parameters: {},
+        result: "intermediate",
+        evidenceLinks: [source.evidence_id],
+      });
+      const root = createEvidence(target, fixtureProvider, {
+        operation: "fixture_linked_root",
+        parameters: {},
+        result: "root",
+        evidenceLinks: [intermediate.evidence_id],
+      });
+      for (const record of [source, intermediate, root])
+        expect(session.recordEvidence(record).ok).toBe(true);
+      expect(session.immutableEvidenceBundle()).toBe(
+        session.immutableEvidenceBundle(),
+      );
+    }
+    const ids = records.map(({ evidence_id }) => evidence_id).sort();
+    const [early] = ids;
+    const late = ids.at(-1);
+    const path = join(directory, "analysis.json");
+    await writeFile(path, "original snapshot");
+    const request = {
+      name: "close_binary",
+      arguments: { snapshot_path: path, overwrite: true },
+    };
+    const controller = new AbortController();
+    const readTarget = evidenceModule.evidenceFileTarget;
+    const readLate = vi.fn();
+    let queued = false;
+    const manifest = vi
+      .spyOn(evidenceModule, "evidenceFileTarget")
+      .mockImplementation((evidence) => {
+        const id = "evidence_id" in evidence ? evidence.evidence_id : undefined;
+        if (!queued && id === early) {
+          queued = true;
+          setImmediate(() =>
+            controller.abort(new Error("cancel snapshot Evidence preparation")),
+          );
+        }
+        if (id === late) readLate();
+        return readTarget(evidence);
+      });
+    onTestFinished(() => {
+      controller.abort();
+      manifest.mockRestore();
+    });
+
+    await expect(
+      mcp.callTool(request, { signal: controller.signal }),
+    ).rejects.toThrow("cancel snapshot Evidence preparation");
+    const activeDocument = await mcp.callTool({
+      name: "current_document",
+      arguments: {},
+    });
+    expect(queued).toBe(true);
+    expect.soft(readLate).not.toHaveBeenCalled();
+    expect(await readFile(path, "utf8")).toBe("original snapshot");
+    expect(activeDocument.isError).not.toBe(true);
+    expect(text(activeDocument)).toContain("first.hop");
+    expect(closed).toEqual([]);
+    const retainedIds = session
+      .recordsForAnalysis()
+      .map(({ evidence_id }) => evidence_id)
+      .sort();
+    expect(retainedIds).toEqual(expect.arrayContaining(ids));
+
+    readLate.mockClear();
+    const saved = await mcp.callTool(request);
+    expect(saved.isError, JSON.stringify(saved)).not.toBe(true);
+    expect(readLate).toHaveBeenCalled();
+    const snapshot = parseAnalysisSnapshot(
+      JSON.parse(await readFile(path, "utf8")),
+    );
+    expect(
+      snapshot.evidence_bundle.records.map(({ evidence_id }) => evidence_id),
+    ).toEqual(
+      cache === "cold"
+        ? retainedIds
+        : retainedIds.filter((id) => !ids.includes(id)),
+    );
+    expect(closed).toEqual([await realpath(first)]);
+  }
+
+  it.for(["cold", "warm"] as const)(
+    "cancels %s snapshot Evidence before close",
+    cancelSnapshotEvidence,
+  );
+
+  it("keeps the destination and active document when a snapshot close is cancelled before publication", async () => {
+    directory = await createTestTempDirectory("rea-mcp-cancel-snapshot-");
+    const { mcp, first, closed } = await createSessionMcpHarness(
+      directory,
+      provider,
+      resources,
+    );
+    await callOk(mcp, "open_binary", { path: first });
+    await callOk(mcp, "current_document", {});
+    const snapshotPath = join(directory, "analysis.json");
+    await writeFile(snapshotPath, "original snapshot");
+
+    const publication = phaseGate();
+    const verify = OwnedStagedOutput.prototype.assertReadyForPublication;
+    const verification = vi
+      .spyOn(OwnedStagedOutput.prototype, "assertReadyForPublication")
+      .mockImplementationOnce(async function (this: OwnedStagedOutput, path) {
+        await verify.call(this, path);
+        await publication.hold();
+      });
+    const controller = new AbortController();
+    onTestFinished(() => {
+      controller.abort();
+      publication.release();
+      verification.mockRestore();
+    });
+
+    const request = {
+      name: "close_binary",
+      arguments: { snapshot_path: snapshotPath, overwrite: true },
+    };
+    const closing = mcp.callTool(request, { signal: controller.signal });
+    await publication.reached(closing, "snapshot ready for publication");
+    const rejected = expect(closing).rejects.toMatchObject({
+      message: expect.stringContaining("cancel snapshot publication"),
+    });
+    controller.abort(new Error("cancel snapshot publication"));
+    await rejected;
+    await mcp.ping();
+    publication.release();
+
+    const activeDocument = await mcp.callTool({
+      name: "current_document",
+      arguments: {},
+    });
+    expect.soft(await readFile(snapshotPath, "utf8")).toBe("original snapshot");
+    expect.soft(activeDocument.isError).not.toBe(true);
+    expect.soft(text(activeDocument)).toContain("first.hop");
+    expect.soft(closed).toEqual([]);
+
+    const saved = await mcp.callTool(request);
+    expect(saved.isError).not.toBe(true);
+    expect(structured(saved).result).toMatchObject({ path: snapshotPath });
+    const snapshot = parseAnalysisSnapshot(
+      JSON.parse(await readFile(snapshotPath, "utf8")),
+    );
+    expect(snapshot.target.identity.sha256).toBe(
+      createHash("sha256")
+        .update(await readFile(first))
+        .digest("hex"),
+    );
+    expect(closed).toEqual([await realpath(first)]);
+  });
+
   it("saves earlier in-flight observations, blocks later calls, and preserves the session on write failure", async () => {
     directory = await createTestTempDirectory("rea-mcp-snapshot-order-");
     const sessionObservation = phaseGate<void, ReturnType<typeof ok>>();

@@ -4,13 +4,7 @@ import { once } from "node:events";
 import { writeFileSync } from "node:fs";
 import { buffer } from "node:stream/consumers";
 import { createReader } from "./inventory/reader.js";
-import {
-  open,
-  readFile,
-  stat,
-  writeFile,
-  type FileHandle,
-} from "node:fs/promises";
+import { open, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setImmediate } from "node:timers";
 
@@ -58,6 +52,7 @@ import {
   DEFAULT_NODE_SEA_READER_LIMITS,
   resolveArtifactReaderLimits,
 } from "../domain/artifactReaderLimits.js";
+import { interceptFileHandles } from "../../tests/support/interceptFileHandles.js";
 
 const writeCarrier = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-node-sea-", name, bytes);
@@ -1239,9 +1234,51 @@ it("rejects missing Mach-O load commands after a confirmed SEA section", async (
   const handle = closedAfterTest(await open(path, "r"));
   await expect(locateNodeSea(handle, bytes.length)).rejects.toMatchObject({
     reason: "truncated",
+    parseFailure: {
+      offset: 184,
+      field: "load_command",
+      extent: { availableBytes: 0, requiredBytes: 8 },
+    },
     message: expect.stringMatching(/Mach-O.*load commands.*truncated/iu),
   });
 });
+
+it("bounds a missing SEA load command header to the universal slice's command table", async () => {
+  const bytes = nodeSeaUniversal();
+  const base = bytes.readUInt32BE(16);
+  bytes.writeUInt32LE(2, base + 16);
+  bytes.writeUInt32LE(156, base + 20);
+  const handle = closedAfterTest(
+    await open(await writeCarrier("partial-command", bytes), "r"),
+  );
+  await expect(locateNodeSea(handle, bytes.length)).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      field: "load_command",
+      offset: base + 184,
+      extent: { availableBytes: 4, requiredBytes: 8 },
+    },
+  });
+});
+
+it.each([1, 2])(
+  "reports inconsistent Mach-O framing after a SEA section as malformed (%i commands)",
+  async (count) => {
+    const bytes = nodeSeaMachO();
+    bytes.writeUInt32LE(count, 16);
+    bytes.writeUInt32LE(160, 20);
+    bytes.writeUInt32LE(0, 188);
+    const handle = closedAfterTest(
+      await open(await writeCarrier("bad-command", bytes), "r"),
+    );
+    await expect(locateNodeSea(handle, bytes.length)).rejects.toMatchObject({
+      reason: "malformed",
+      message: expect.stringContaining(
+        count === 1 ? "sizeofcmds" : "invalid cmdsize 0",
+      ),
+    });
+  },
+);
 
 it("rejects forged entries and changed carrier identity, then closes idempotently", async () => {
   const path = await writeCarrier("identity", nodeSeaElf());
@@ -1489,16 +1526,10 @@ it("allows an uncancelled inventory sharing a SEA preparation cancelled during t
   const reader = new NodeSeaArtifactReader(path);
   const controller = new AbortController();
   const reason = { stop: "first inventory" };
-  const observed = await open(path, "r");
-  const prototype = Object.getPrototypeOf(observed) as FileHandle;
-  const original = prototype.read;
   let stopped = false;
   let other: Promise<IteratorResult<unknown>> | undefined;
-  const spy = vi.spyOn(prototype, "read").mockImplementation(async function (
-    this: FileHandle,
-    ...args: Parameters<typeof original>
-  ) {
-    const result = await original.apply(this, args);
+  const spy = interceptFileHandles("read", async ({ args, run }) => {
+    const result = await run(...args);
     const [destination] = args;
     if (
       !stopped &&
@@ -1526,7 +1557,6 @@ it("allows an uncancelled inventory sharing a SEA preparation cancelled during t
     await expect(other).resolves.toMatchObject({ done: false });
   } finally {
     spy.mockRestore();
-    await observed.close();
     await reader.close();
   }
 });

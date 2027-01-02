@@ -14,6 +14,10 @@ import {
   denoElf,
 } from "../../src/artifacts/deno/DenoStandalone.fixture.js";
 import { dotnetBundleFixture } from "../../src/artifacts/dotnet/DotnetBundle.fixture.js";
+import {
+  dotnetResourcesFile,
+  NET_FRAMEWORK_RESOURCE_READER,
+} from "../fixtures/dotnetResources.js";
 import { tarFixture } from "../fixtures/tar.js";
 import { twoVolumeUbiImage } from "../../src/domain/firmware/ubiImage.fixture.js";
 import { nodeSeaElf } from "../../src/artifacts/nodeSea/NodeSea.fixture.js";
@@ -31,6 +35,7 @@ import { parseEvidence } from "../../src/domain/evidence.js";
 import { buildErofsImage } from "../fixtures/erofsImage.js";
 import { buildExt4Image } from "../fixtures/ext4Image.js";
 import { buildGodotPck } from "../fixtures/godotPck.js";
+import { buildRcc } from "../fixtures/qtResources.js";
 import { buildJimage } from "../fixtures/jimage.js";
 import { buildWxapkg } from "../fixtures/wxapkg.js";
 import { workspaceCliTest as test } from "../support/cli/workspaceCliFixture.js";
@@ -106,6 +111,7 @@ const readers: readonly ReaderCase[] = [
   },
   {
     format: "dotnet-bundle",
+    expansionBytes: 11,
     create: () =>
       dotnetBundleFixture([
         { path: "first.txt", bytes: Buffer.from("first") },
@@ -138,6 +144,19 @@ const readers: readonly ReaderCase[] = [
     lower: { godot: { directory_bytes: 1 } },
     raised: { godot: { directory_bytes: 4096 } },
     parameter: "artifact_limits.godot.directory_bytes",
+    value: 1,
+  },
+  {
+    format: "qt-rcc",
+    expansionBytes: 12,
+    create: () =>
+      buildRcc([
+        { path: "app/Main.qml", data: "Item {}", compression: "zstd" },
+        { path: "app/note", data: "hello" },
+      ]),
+    lower: { qt_rcc: { directory_bytes: 1 } },
+    raised: { qt_rcc: { directory_bytes: 4096 } },
+    parameter: "artifact_limits.qt_rcc.directory_bytes",
     value: 1,
   },
   {
@@ -260,6 +279,7 @@ const readers: readonly ReaderCase[] = [
   },
   {
     format: "zip",
+    expansionBytes: 11,
     create: async () => {
       const writer = new ZipWriter(new Uint8ArrayWriter());
       await writer.add("first.txt", new TextReader("first"));
@@ -300,6 +320,10 @@ for (const { format, create, expansionBytes } of expansionCases) {
   }) => {
     const path = workspace.path("carrier.bin");
     await writeFile(path, await create());
+    const bundle = format === "dotnet-bundle";
+    const parameter = bundle
+      ? "artifact_limits.dotnet_bundle.expanded_bytes"
+      : "artifact_limits.expanded_bytes";
     const inspect = (expanded_bytes: number) =>
       cli.run({
         arguments: [
@@ -307,28 +331,45 @@ for (const { format, create, expansionBytes } of expansionCases) {
           path,
           "--json",
           "--artifact-limits",
-          JSON.stringify({ expanded_bytes }),
+          JSON.stringify(
+            bundle
+              ? { expanded_bytes: 1, dotnet_bundle: { expanded_bytes } }
+              : { expanded_bytes },
+          ),
         ],
       });
+    if (bundle) {
+      const partial = await inspect(1);
+      expect(partial.exitCode).toBe(1);
+      expect(partial.json).toMatchObject({
+        code: "resource_constraint",
+        details: {
+          boundary: "capacity",
+          reader_limit: { parameter, effective_value: 1, lower_bound: 5 },
+        },
+      });
+      expect(partial.json).not.toHaveProperty(
+        "details.reader_limit.required_value",
+      );
+    }
     const refused = await inspect(expansionBytes - 1);
     expect(refused.exitCode).toBe(1);
     expect(refused.json).toMatchObject({
       code: "resource_constraint",
       remediation: {
-        action: expect.stringContaining(
-          "artifact_limits.expanded_bytes (in --artifact-limits)",
-        ),
+        action: expect.stringContaining(`${parameter} (in --artifact-limits)`),
       },
       details: {
         boundary: "capacity",
         reader_limit: {
-          parameter: "artifact_limits.expanded_bytes",
+          parameter,
           effective_value: expansionBytes - 1,
           required_value: expansionBytes,
           can_increase: true,
         },
       },
     });
+    expect(refused.json).not.toHaveProperty("details.reader_limit.lower_bound");
     const recovered = await inspect(expansionBytes);
     expect(recovered.exitCode, recovered.stderr).toBe(0);
     expect(readInspection(recovered.json).inventory.manifest.root_format).toBe(
@@ -650,6 +691,35 @@ test("names artifact.member_count and both routes when the launch seed refuses a
     dotnet_bundle: { entry_count: 2 },
     bun: { module_count: 2 },
   });
+});
+
+test("reports the same truncated .resources extent with a smaller header read", async ({
+  cli,
+  workspace,
+}) => {
+  const path = workspace.path("Strings.resources");
+  const bytes = dotnetResourcesFile({}).subarray(0, 100);
+  await writeFile(path, bytes);
+  for (const options of [
+    [],
+    ["--artifact-limits", '{"dotnet_resources":{"header_bytes":32}}'],
+  ]) {
+    const result = await cli.run({
+      arguments: ["inspect-artifact", path, "--json", ...options],
+    });
+    expect(result.exitCode, result.stderr).toBe(1);
+    expect(result.json).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        format: "dotnet-resources",
+        failure_kind: "truncated",
+        field: "Resource reader type",
+        offset: 13,
+        available_bytes: bytes.length,
+        required_bytes: 13 + Buffer.byteLength(NET_FRAMEWORK_RESOURCE_READER),
+      },
+    });
+  }
 });
 
 test("admits explicit member counts without reading an invalid artifact.member_count seed", async ({

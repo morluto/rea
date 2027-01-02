@@ -388,7 +388,7 @@ export class ApkSignatureProvider implements ApkSignaturePort {
         } finally {
           release();
         }
-      });
+      }, options?.signal);
     } catch (cause: unknown) {
       return err(
         apkSignatureFailure(

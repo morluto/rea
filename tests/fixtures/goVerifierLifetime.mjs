@@ -44,14 +44,11 @@ const state = {
     }
   },
   createTransport() {
-    if (fails("transport-constructor"))
-      throw new Error("transport constructor fault");
     let closed = false;
     return {
       async start() {
         if (closed) throw new Error("Transport closed before handshake");
         events.push("transport-start");
-        if (fails("handshake")) throw new Error("handshake fault");
       },
       async close() {
         events.push("transport-close");

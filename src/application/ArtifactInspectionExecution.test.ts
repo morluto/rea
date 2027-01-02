@@ -74,7 +74,15 @@ it("rejects relative paths, NUL paths and extra arguments before the provider ru
     "/artifacts/\0app",
   ));
 
-it.each([null, { caller: "selected task" }])(
+it.each([
+  null,
+  new AnalysisOutputError("caller_operation", "caller-owned cleanup", {
+    cleanup: {
+      reason: "unresolved caller resource",
+      resources: ["caller resource"],
+    },
+  }),
+])(
   "preserves early cancellation cause %j before validating input",
   async (reason) => {
     const inspect = vi.fn(async () => ok(report));
@@ -84,6 +92,7 @@ it.each([null, { caller: "selected task" }])(
     if (result.ok) throw new Error("Expected early cancellation");
     expect(result.error).toBeInstanceOf(AnalysisCancelledError);
     expect(result.error.cause).toBe(reason);
+    expect(result.error.cleanupIncomplete).toBe(false);
     expect(result.error.partialObservation).toBeUndefined();
     expect(inspect).not.toHaveBeenCalled();
   },

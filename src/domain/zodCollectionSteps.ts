@@ -37,6 +37,60 @@ export type SafeParseSteps<Value> = (
 
 const ELEMENTS_PER_STEP = 64;
 
+type IssuePath = readonly PropertyKey[];
+type Issues = z.core.$ZodIssue[];
+type CheckRow = (
+  value: unknown,
+  path: IssuePath,
+) => void | Generator<void, void>;
+
+export const checkValueAtPath = <Value>(
+  schema: z.ZodType<Value>,
+  value: unknown,
+  path: IssuePath,
+  issues: Issues,
+): Value | undefined => {
+  const parsed = schema.safeParse(value);
+  if (parsed.success) return parsed.data;
+  for (const issue of parsed.error.issues)
+    issues.push({ ...issue, path: [...path, ...issue.path] });
+  return undefined;
+};
+
+export const createCollectionCheckpoint = (): (() => boolean) => {
+  let visited = 0;
+  return () => {
+    const count = visited++;
+    return count > 0 && count % ELEMENTS_PER_STEP === 0;
+  };
+};
+
+export function* checkRowsSteps(
+  schema: z.ZodArray<z.ZodType>,
+  value: unknown,
+  path: IssuePath,
+  issues: Issues,
+  checkRow?: CheckRow,
+  checkpoint = createCollectionCheckpoint(),
+): Generator<void, number> {
+  if (!Array.isArray(value)) {
+    checkValueAtPath(schema, value, path, issues);
+    return 0;
+  }
+  let index = 0;
+  for (const row of value) {
+    if (checkpoint()) yield;
+    const rowPath = [...path, index++];
+    if (checkRow === undefined)
+      checkValueAtPath(schema.element, row, rowPath, issues);
+    else {
+      const steps = checkRow(row, rowPath);
+      if (steps !== undefined) yield* steps;
+    }
+  }
+  return index;
+}
+
 export function* parseElementSteps<Value>(
   element: z.ZodType<Value> | SafeParseSteps<Value>,
   values: readonly unknown[],

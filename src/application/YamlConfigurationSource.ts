@@ -20,6 +20,11 @@ import { countValues } from "../domain/valueCounts.js";
 import { preserveYamlAliasValues } from "./YamlConfigurationAliases.js";
 import { retainYamlSequenceAnnotations } from "./YamlSequenceAnnotations.js";
 
+export const yamlConfigurationStringOptions = {
+  lineWidth: 0,
+  doubleQuotedAsJSON: true,
+};
+
 export const yamlNumericValuesEqual = (
   left: bigint | number,
   right: bigint | number,

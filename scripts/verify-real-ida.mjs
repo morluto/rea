@@ -4,6 +4,10 @@ import {
   assertFeatureTrace,
   findMappedNonFunction,
 } from "./lib/ida-feature-trace.mjs";
+import {
+  assertIdaToolValue,
+  assertSettledIdaDossier,
+} from "./lib/ida-tool-values.mjs";
 import { privateIdaInput } from "./lib/ida-private-input.mjs";
 import { requireMcpToolError } from "./lib/mcp-verifier-results.mjs";
 import {
@@ -334,9 +338,13 @@ const mcp = async (cliDossier) => {
         }),
       ),
     );
-    assert.equal(settled.procedure.address, dossier.procedure.address);
-    assert.equal(settled.procedure.name, dossier.procedure.name);
-    assert.equal(settled.pseudocode, dossier.pseudocode);
+    assertSettledIdaDossier(settled, dossier);
+    const expected = {
+      dossier,
+      settled,
+      expectedString: values["expected-string"],
+      expectedXref,
+    };
     for (const [name, args] of [
       ["list_procedures", {}],
       ["list_strings", {}],
@@ -358,55 +366,7 @@ const mcp = async (cliDossier) => {
     ]) {
       const result = await call(name, args);
       const value = observe(result);
-      switch (name) {
-        case "list_procedures":
-        case "search_procedures":
-          assert.ok(
-            value.some(
-              (item) =>
-                item.address === dossier.procedure.address &&
-                item.value === dossier.procedure.name,
-            ),
-            `${name} omitted the resolved procedure.`,
-          );
-          break;
-        case "procedure_address":
-          assert.equal(value, dossier.procedure.address);
-          break;
-        case "procedure_assembly":
-          assert.equal(value, settled.assembly.join("\n"));
-          break;
-        case "procedure_pseudo_code":
-          assert.equal(value, dossier.pseudocode);
-          break;
-        case "procedure_callees":
-          assert.deepEqual(
-            [...value].sort(),
-            dossier.callees.map((item) => item.address).sort(),
-          );
-          break;
-        case "read_function_instructions":
-          assert.deepEqual(value.procedure.address, dossier.procedure.address);
-          assert.deepEqual(value.instructions, settled.assembly);
-          break;
-        case "list_strings":
-        case "search_strings":
-          if (values["expected-string"] !== undefined)
-            assert.ok(
-              value.some((item) =>
-                item.value.includes(values["expected-string"]),
-              ),
-              `${name} omitted the expected literal.`,
-            );
-          break;
-        case "xrefs":
-          if (expectedXref !== undefined)
-            assert.ok(
-              value.includes(expectedXref),
-              "xrefs omitted the expected source address.",
-            );
-          break;
-      }
+      assertIdaToolValue(name, value, expected);
     }
     if (config.mode === "headless") {
       const documents = observe(await call("list_documents", {}));
@@ -470,7 +430,7 @@ const mcp = async (cliDossier) => {
         "headless containing procedures, the admitted program as the document, address context, and the procedure match and references of feature tracing",
       );
     }
-    if (values["expected-string"] === undefined)
+    if (expected.expectedString === undefined)
       report.unverified.push(
         "String inventory/search correctness: no independent expected literal supplied.",
       );
@@ -478,7 +438,7 @@ const mcp = async (cliDossier) => {
       report.checks.push(
         "string inventory and literal search contain the expected literal",
       );
-    if (expectedXref === undefined)
+    if (expected.expectedXref === undefined)
       report.unverified.push(
         "Xref correctness: no independent expected source address supplied.",
       );

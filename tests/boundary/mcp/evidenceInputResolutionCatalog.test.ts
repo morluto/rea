@@ -1,8 +1,11 @@
 import { expect, it } from "vitest";
+import { z } from "zod";
 
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
+import { createEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { getEvidenceInputContract } from "../../../src/domain/evidenceInputContract.js";
 import { ok } from "../../../src/domain/result.js";
+import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 
@@ -86,4 +89,117 @@ it("resolves every declared Evidence input through the shared resolver", async (
       failures.push(`${contract.name}: ${error.code} ${error.message}`);
   }
   expect(failures).toEqual([]);
+});
+
+const isInlineEvidence = (source: unknown): source is Evidence =>
+  typeof source === "object" &&
+  source !== null &&
+  "evidence_id" in source &&
+  "normalized_result" in source;
+
+const pathTo = (
+  value: unknown,
+  selected: unknown,
+): readonly (string | number)[] | undefined => {
+  if (value === selected) return [];
+  if (typeof value !== "object" || value === null) return undefined;
+  for (const [key, member] of Object.entries(value)) {
+    const rest = pathTo(member, selected);
+    if (rest !== undefined)
+      return [Array.isArray(value) ? Number(key) : key, ...rest];
+  }
+  return undefined;
+};
+
+const withFirstSource = (
+  contract: (typeof TOOL_CONTRACTS)[number],
+  substitute: (source: Evidence) => unknown,
+) => {
+  const evidence = getEvidenceInputContract(contract.inputSchema);
+  for (const { input } of contract.examples) {
+    const framed = evidence.frameSchema.safeParse(input);
+    if (!framed.success) continue;
+    let substituted: unknown;
+    const replaced = evidence.resolve(framed.data, (source) => {
+      if (substituted !== undefined || !isInlineEvidence(source))
+        return ok(source);
+      substituted = substitute(source);
+      return ok(substituted);
+    });
+    if (replaced.ok && substituted !== undefined)
+      return {
+        arguments: replaced.value as Record<string, unknown>,
+        selection: pathTo(replaced.value, substituted),
+      };
+  }
+  return undefined;
+};
+
+const TOOLS_WITHOUT_INLINE_EXAMPLES = [
+  "cluster_artifacts",
+  "compare_wasm_interfaces",
+  "export_web_scripts",
+  "find_changed_behavior",
+  "match_native_functions",
+];
+
+const issuePaths = z.object({
+  issues: z.array(
+    z.object({ path: z.array(z.union([z.string(), z.number()])) }),
+  ),
+});
+
+const unrelated = createEvidence(
+  unknownTarget("not-observed"),
+  { id: "fixture", name: "Fixture", version: "1" },
+  { operation: "observe", parameters: {}, result: {} },
+);
+
+it("refuses altered and unrelated inline Evidence before any tool records a result", async () => {
+  const { client, session } = await createApplicationMcpHarness();
+  const unchecked: string[] = [];
+  for (const contract of TOOL_CONTRACTS) {
+    if (!getEvidenceInputContract(contract.inputSchema).hasEvidence) continue;
+    const { name } = contract;
+    const altered = withFirstSource(contract, (source) => ({
+      ...source,
+      normalized_result: { altered: true },
+    }));
+    const foreign = withFirstSource(contract, () => unrelated);
+    if (altered === undefined || foreign?.selection === undefined) {
+      unchecked.push(name);
+      continue;
+    }
+    const integrity = parseMcpToolError(
+      await client.callTool({ name, arguments: altered.arguments }),
+    ).error;
+    if (name === "reconcile_javascript_runtime")
+      expect(integrity, name).toMatchObject({
+        code: "invalid_request",
+        details: {
+          issues: [{ path: [...(altered.selection ?? []), "evidence_id"] }],
+        },
+      });
+    else
+      expect(integrity, name).toMatchObject({
+        code: "evidence_integrity_mismatch",
+        details: { issue_path: ["evidence_id"] },
+      });
+    const request = parseMcpToolError(
+      await client.callTool({ name, arguments: foreign.arguments }),
+    ).error;
+    expect(request, name).toMatchObject({
+      code: "invalid_request",
+      details: { operation: name },
+    });
+    const { issues } = issuePaths.parse(request.details);
+    expect(issues[0]?.path.slice(0, foreign.selection.length), name).toEqual(
+      foreign.selection,
+    );
+  }
+  expect(unchecked.sort()).toEqual(TOOLS_WITHOUT_INLINE_EXAMPLES);
+  expect(session.exportEvidenceBundle()).toMatchObject({
+    records: [],
+    unknowns: [],
+  });
 });

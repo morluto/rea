@@ -296,7 +296,8 @@ export const readMachoCommandNames = async (
   while (cursor.nextOffset !== null) {
     const at = table.headerSize + cursor.nextOffset;
     const row = cursor.read(await exact(at, 8));
-    if (!row.ok) throw malformedCommand(at, "load command header", row.error);
+    if (!row.ok)
+      throw malformedCommand(at, "load command header", row.error.message);
     const frame = row.value;
     const fixedNames = machoFixedWordFieldNames(frame.command);
     let fixedFields: Readonly<Record<string, number>> | undefined;

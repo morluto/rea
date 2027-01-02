@@ -608,6 +608,27 @@ const pageBudget = (bytes: number): McpToolsListPageBudget => ({
   source: "setting",
 });
 
+it("rejects extra text on an issued tools/list cursor", async () => {
+  const { server } = createPagedCatalogServer();
+  const { client, replies, close } = await connect(server);
+  try {
+    await client.listTools();
+    const [first, second] = replies
+      .filter(isToolsListReply)
+      .map((page) => page.result);
+    if (first?.nextCursor === undefined)
+      throw new Error("Expected a paged catalog");
+    for (const suffix of ["!", "=copied"])
+      await expect(
+        client.listTools({ cursor: first.nextCursor + suffix }),
+      ).rejects.toMatchObject({ code: -32602 });
+    const resumed = await client.listTools({ cursor: first.nextCursor });
+    expect(resumed.tools).toEqual(second?.tools);
+  } finally {
+    await close();
+  }
+});
+
 describe("tools/list cursor identity", () => {
   it("preserves cursor digests and byte-sized pages for escaped Unicode", async () => {
     const tools = Array.from({ length: 8 }, (_, index) => ({

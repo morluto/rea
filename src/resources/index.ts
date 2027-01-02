@@ -69,8 +69,7 @@ export {
 } from "./ArtifactReaderLimits.js";
 export {
   admitArtifactExpansion,
-  chargeArtifactExpansion,
-  createArtifactExpansionBudget,
+  ArtifactExpansionBudget,
 } from "./ArtifactExpansionAdmission.js";
 export type {
   ArtifactEntry,
@@ -122,7 +121,10 @@ export {
   completedStableArtifactObservation,
   type CompletedStableArtifact,
 } from "./StableArtifactObservation.js";
-export type { TextFileOverwrite } from "./TextFileWrite.js";
+export type {
+  TextFileOverwrite,
+  TextWriteCancellation,
+} from "./TextFileWrite.js";
 export {
   checkTextFilePath,
   fileAccessFailureReason,

@@ -51,11 +51,7 @@ export async function recordStaticTaskContext({
     maxBuffer: 32 * 1024 * 1024,
   };
   const [graph, source, status, npmVersion, turbo] = await Promise.all([
-    execute(
-      process.execPath,
-      [npmCli, "run", "--silent", script, "--", "--dry=json"],
-      options,
-    ),
+    execute(process.execPath, ["--run", script, "--", "--dry=json"], options),
     execute("git", ["rev-parse", "HEAD"], options),
     execute(
       "git",

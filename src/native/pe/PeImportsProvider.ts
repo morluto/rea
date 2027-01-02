@@ -75,7 +75,7 @@ export class PeImportsProvider implements PeImportsPort {
           },
         );
         return ok(report);
-      });
+      }, options?.signal);
     } catch (cause) {
       return err(peImportsFailure(cause, input, observed));
     }

@@ -45,38 +45,40 @@ export class PeLoadConfigProvider implements PeLoadConfigPort {
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
     try {
-      return await this.#resources.run(async () =>
-        withStableArtifactHandle(
-          input.path,
-          PE_FILE_CEILING_BYTES,
-          {
-            readBudget: maxFileBytesReadBudget(
-              input.max_file_bytes,
-              MAX_INSPECT_PE_LOAD_CONFIG_FILE_BYTES,
-            ),
-            retainBytes: (size) => Math.min(size, PE_HEADER_PREFIX_BYTES),
-            signal: options?.signal,
-            resourceScope: this.#resources,
-            onIdentity: (identity) => {
-              observed = identity;
-            },
-          },
-          async (handle) => {
-            assertArtifactReadActive(options?.signal);
-            const report = await parsePeLoadConfigFromHandle(
-              handle,
-              {
-                path: input.path,
-                sha256: handle.sha256,
-                bytes: handle.size,
+      return await this.#resources.run(
+        async () =>
+          withStableArtifactHandle(
+            input.path,
+            PE_FILE_CEILING_BYTES,
+            {
+              readBudget: maxFileBytesReadBudget(
+                input.max_file_bytes,
+                MAX_INSPECT_PE_LOAD_CONFIG_FILE_BYTES,
+              ),
+              retainBytes: (size) => Math.min(size, PE_HEADER_PREFIX_BYTES),
+              signal: options?.signal,
+              resourceScope: this.#resources,
+              onIdentity: (identity) => {
+                observed = identity;
               },
-              input,
-              options?.signal,
-            );
-            assertArtifactReadActive(options?.signal);
-            return ok(report);
-          },
-        ),
+            },
+            async (handle) => {
+              assertArtifactReadActive(options?.signal);
+              const report = await parsePeLoadConfigFromHandle(
+                handle,
+                {
+                  path: input.path,
+                  sha256: handle.sha256,
+                  bytes: handle.size,
+                },
+                input,
+                options?.signal,
+              );
+              assertArtifactReadActive(options?.signal);
+              return ok(report);
+            },
+          ),
+        options?.signal,
       );
     } catch (cause) {
       return err(peLoadConfigFailure(cause, input, observed));

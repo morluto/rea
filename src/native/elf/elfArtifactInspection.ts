@@ -70,8 +70,10 @@ export const inspectElfArtifact = async <Report>(
 ): Promise<Result<Report, AnalysisError>> => {
   const observed: ElfArtifactObservation<Report> = {};
   try {
-    return await resources.run(async () =>
-      ok(await readElfArtifact(resources, input, options, observed, parse)),
+    return await resources.run(
+      async () =>
+        ok(await readElfArtifact(resources, input, options, observed, parse)),
+      options?.signal,
     );
   } catch (cause: unknown) {
     return err(failure(cause, observed));

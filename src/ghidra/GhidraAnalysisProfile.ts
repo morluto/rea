@@ -30,7 +30,6 @@ import {
   ghidraMipsAnalysisThreads,
   ghidraMipsProfileParameters,
   ghidraMipsLanguageOverride,
-  isGhidraMipsGnuFloatTarget,
 } from "./GhidraMipsProfile.js";
 import {
   ghidraRiscvLanguageOverride,
@@ -87,7 +86,6 @@ export const ghidraPinnedLanguage = (
   ghidraRiscvLanguageOverride(target) ??
   ghidraPowerPcLanguage(target);
 
-/** Keep the verified compiler when the GNU FP lane's caller sets only its language. */
 export const ghidraEffectiveImportLanguage = (
   target: BinaryTarget,
   configured: GhidraLanguageOverride | undefined,
@@ -96,7 +94,7 @@ export const ghidraEffectiveImportLanguage = (
   configured !== undefined &&
   configured.compilerSpecId === undefined &&
   pinned?.languageId === configured.languageId &&
-  isGhidraMipsGnuFloatTarget(target)
+  target.architecture === "mips"
     ? pinned
     : (configured ?? pinned);
 
