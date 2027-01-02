@@ -523,6 +523,7 @@ export const PATH_SCOPES = {
     "tests/boundary/filesystem/mcpRegistryPublication.test.ts",
     "tests/boundary/filesystem/npmRelease.test.ts",
     "tests/boundary/process/releaseArtifactCanary.test.ts",
+    "tests/boundary/process/releaseCanaryMcpOwnership.test.ts",
     "src/windows/**",
     "src/domain/windowsNativeArtifact*.ts",
     "src/domain/dosMz*.ts",
