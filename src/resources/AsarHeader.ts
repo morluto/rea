@@ -7,6 +7,7 @@ import { retainRoundedAsarSize } from "../domain/asarNode.js";
 import { assertArtifactReadActive } from "./ArtifactFileOperation.js";
 import {
   ArtifactReaderFailure,
+  assertArtifactReadLength,
   malformedArtifact,
   truncatedArtifact,
 } from "./ArtifactReader.js";
@@ -400,19 +401,14 @@ export const admitAsarHeader = async (
     assertArtifactReadActive(signal),
   );
   assertArtifactReadActive(signal);
-  if (prefix.length !== 16)
-    throw observed.size < 16
-      ? truncatedArtifact("asar", "Truncated ASAR size pickle", {
-          offset: 0,
-          field: "pickle-prefix",
-          availableBytes: observed.size,
-          requiredBytes: 16,
-        })
-      : new ArtifactReaderFailure(
-          "integrity",
-          "ASAR size pickle read ended before the measured file size",
-          { integrityCheck: "read-coverage" },
-        );
+  if (prefix.length !== 16 && observed.size < 16)
+    throw truncatedArtifact("asar", "Truncated ASAR size pickle", {
+      offset: 0,
+      field: "pickle-prefix",
+      availableBytes: observed.size,
+      requiredBytes: 16,
+    });
+  assertArtifactReadLength("ASAR size pickle", 0, 16, prefix.length);
   const parsed = parseAsarHeaderExtents(prefix);
   if (!parsed.ok) throw ASAR_EXTENT_REFUSALS[parsed.error]();
   if (!Number.isSafeInteger(observed.size) || observed.size < 16)
@@ -460,12 +456,7 @@ export const readAsarHeader = async (
     assertArtifactReadActive(signal),
   );
   assertArtifactReadActive(signal);
-  if (bytes.length !== length)
-    throw new ArtifactReaderFailure(
-      "integrity",
-      "ASAR JSON header read ended before its admitted extent",
-      { integrityCheck: "read-coverage" },
-    );
+  assertArtifactReadLength("ASAR JSON header", 16, length, bytes.length);
   let json: string;
   try {
     json = decodeStrictUtf8(bytes.subarray(0, extents.jsonBytes), "preserve");

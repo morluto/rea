@@ -33,7 +33,7 @@ export const declaresTextEncoding = (bytes: Buffer): boolean =>
   byteOrderMarkEncoding(bytes) !== null || hasBinaryPlistSignature(bytes);
 
 const cachedTextDecoders = new Map<string, TextDecoder>();
-export const getCachedTextDecoder = (
+const getCachedTextDecoder = (
   encoding: string,
   fatal: boolean,
 ): TextDecoder => {

@@ -7,12 +7,6 @@ import {
   type ArtifactAnalysisOperation,
 } from "../contracts/artifactToolContracts.js";
 import {
-  MANAGED_TOOL_CONTRACTS,
-  managedArtifactInputSchema,
-  managedMembersInputSchema,
-  type ManagedToolName,
-} from "../contracts/managed/managedToolContracts.js";
-import {
   enhancedInputSchemas,
   type EnhancedToolName,
 } from "../contracts/enhancedInputs.js";
@@ -26,6 +20,7 @@ export type DirectAnalysisTool =
   | "read_bytes"
   | "search_bytes"
   | "search_instructions"
+  | "derive_byte_signature"
   | "address_to_file_offset"
   | "binary_overview"
   | "procedure_pseudo_code"
@@ -54,8 +49,7 @@ export type DirectEnhancedToolName = Exclude<
 export type OneShotOperation =
   | DirectAnalysisTool
   | NativeToolName
-  | ArtifactAnalysisOperation
-  | ManagedToolName;
+  | ArtifactAnalysisOperation;
 type Schema = z.ZodType<Readonly<Record<string, unknown>>>;
 
 type ContractSchemas<
@@ -84,13 +78,10 @@ const schemas = {
   ...officialSchemas,
   ...schemasByName(NATIVE_TOOL_CONTRACTS),
   ...schemasByName(ARTIFACT_TOOL_CONTRACTS),
-  ...schemasByName(MANAGED_TOOL_CONTRACTS),
   ...enhancedInputSchemas,
   inspect_native_load_image: officialSchemas.inspect_native_load_image.omit({
     detail: true,
   }),
-  inspect_managed_artifact: managedArtifactInputSchema.omit({ detail: true }),
-  inspect_managed_members: managedMembersInputSchema.omit({ detail: true }),
   inventory_artifact: artifactInventoryInputSchema,
 } satisfies Record<OneShotOperation, Schema>;
 

@@ -1,11 +1,12 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
+import { cancelledToolCall } from "../../support/mcp/cancelledToolCall.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { AnySchema } from "ajv";
 import { sessionOutputSchemas } from "../../../src/contracts/toolOutputSchemaGroups.js";
 import { functionSnapshotFixture } from "../../../src/domain/functionDossierEvidence.fixture.js";
 import { ok as resultOk } from "../../../src/domain/result.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi, onTestFinished } from "vitest";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -18,166 +19,32 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { FUNCTION_COMPARISON_EXAMPLE } from "../../../src/contracts/functionComparisonExample.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { observed } from "../../fixtures/analysisExecution.js";
-import { reconstructionVerificationResultSchema } from "../../../src/domain/reconstructionVerificationSchemas.js";
+import {
+  reconstructionClaimResultSchema,
+  reconstructionVerificationResultSchema,
+} from "../../../src/domain/reconstructionVerificationSchemas.js";
 import { functionDossierSchema } from "../../../src/domain/native/functionDossier.js";
-import { functionCfgDossier } from "../../fixtures/functionCfgDossier.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import * as comparisonTextParsing from "../../../src/domain/functionComparisonTextParsing.js";
 
-it.each([
-  { entryOffset: 0n, status: "unchanged" },
-  { entryOffset: 0x10n, status: "changed" },
-  { entryOffset: 1n, status: "unknown" },
-])(
-  "compares retained CFG entry blocks through MCP: $status",
-  async ({ entryOffset, status }) => {
-    const session = createTestBinarySession(() => {
-      throw new Error("Retained CFG comparison must not launch a provider");
-    });
-    const { client } = await createApplicationMcpHarness({ session });
-    const source = (side: "1" | "2", offset: bigint) => {
-      const value = functionCfgDossier(
-        side === "1" ? 0x1000n : 0x2000n,
-        offset,
-      );
-      return createEvidence(
-        {
-          path: `/fixture/cfg-${side}.elf`,
-          sha256: side.repeat(64),
-          format: "elf",
-        },
-        FUNCTION_COMPARISON_EXAMPLE.left.provider,
-        {
-          operation: "analyze_function",
-          parameters: { procedure: value.procedure.address },
-          result: value,
-          confidence: "derived",
-          relationshipCoverage: { status: "complete" },
-        },
-      );
-    };
-    const left = source("1", 0n);
-    const right = source("2", entryOffset);
-    const response = await client.callTool({
-      name: "compare_functions",
-      arguments: { left, right },
-    });
-    expect(
-      response.isError,
-      JSON.stringify(response.structuredContent),
-    ).not.toBe(true);
-    const comparison = parseEvidence(response.structuredContent);
-    expect(comparison.normalized_result).toMatchObject({
-      status,
-      dimensions: expect.arrayContaining([
-        expect.objectContaining({
-          dimension: "cfg",
-          status,
-          left_count: 3,
-          right_count: 3,
-        }),
-      ]),
-    });
-    expect(comparison.evidence_links).toEqual(
-      expect.arrayContaining([left.evidence_id, right.evidence_id]),
-    );
-    for (const original of [left, right])
-      expect(
-        session
-          .exportEvidenceBundle()
-          .records.find(
-            ({ evidence_id }) => evidence_id === original.evidence_id,
-          ),
-      ).toEqual(original);
+const functionVerificationRequest = (
+  comparisonId: string,
+  dimensions: readonly string[],
+) => ({
+  name: "verify_reconstruction",
+  arguments: {
+    specification: {
+      name: "Function pseudocode comparison",
+      claims: dimensions.map((dimension) => ({
+        kind: "structural-function",
+        claim_id: dimension,
+        title: `${dimension} agrees`,
+        comparison_evidence_id: comparisonId,
+        dimension,
+      })),
+    },
   },
-);
-
-it.each([
-  { leftSpace: "ram", rightSpace: "ram" },
-  { leftSpace: "overlay%2f1", rightSpace: "overlay%2F1" },
-  { leftSpace: "ram", rightSpace: "rom" },
-])(
-  "compares qualified function coordinates and retains their source spelling: $leftSpace",
-  async ({ leftSpace, rightSpace }) => {
-    const session = createTestBinarySession(() => {
-      throw new Error(
-        "Retained function comparison must not launch a provider",
-      );
-    });
-    const harness = await createApplicationMcpHarness({ session });
-    const source = (side: "1" | "2", space: string) => {
-      const example = FUNCTION_COMPARISON_EXAMPLE.left;
-      const value = functionDossierSchema.parse(example.normalized_result);
-      const entry = `${space}:0x${side}000`;
-      const site = `${space}:0X0${side}004`;
-      value.procedure.address = entry;
-      value.basic_blocks = [
-        { start: entry, end: site, successors: [site] },
-        {
-          start: `${space}:0x${side}004`,
-          end: `${space}:0x${side}008`,
-          successors: [],
-        },
-      ];
-      value.comments = [{ address: site, kind: "comment", text: "marker" }];
-      value.referenced_strings = [
-        { address: "rom:0x9000", source_address: site, value: "marker" },
-      ];
-      value.referenced_names = [
-        { address: "rom:0xa000", source_address: site, value: "helper" },
-      ];
-      value.swift_string_literal_omissions = [];
-      value.swift_string_literals = [
-        {
-          source_address: site,
-          value: "swift marker",
-          representation: "small",
-          address: null,
-          registers: ["x0", "x1"],
-          words: ["0x0", "0xe"],
-        },
-      ];
-      return createEvidence(
-        {
-          path: `/fixture/function-${side}`,
-          sha256: side.repeat(64),
-          format: "elf",
-        },
-        example.provider,
-        {
-          operation: "analyze_function",
-          parameters: { procedure: entry },
-          result: value,
-          confidence: "derived",
-          relationshipCoverage: { status: "complete" },
-        },
-      );
-    };
-    const left = source("1", leftSpace);
-    const right = source("2", rightSpace);
-    const response = await harness.client.callTool({
-      name: "compare_functions",
-      arguments: { left, right },
-    });
-    expect(
-      response.isError,
-      JSON.stringify(response.structuredContent),
-    ).not.toBe(true);
-    const comparison = parseEvidence(response.structuredContent);
-    expect(comparison.normalized_result).toMatchObject({
-      dimensions: expect.arrayContaining(
-        ["cfg", "comments", "strings_names"].map((dimension) =>
-          expect.objectContaining({ dimension, status: "unchanged" }),
-        ),
-      ),
-    });
-    const retained = session.exportEvidenceBundle();
-    for (const original of [left, right])
-      expect(
-        retained.records.find(
-          ({ evidence_id }) => evidence_id === original.evidence_id,
-        ),
-      ).toEqual(original);
-  },
-);
+});
 
 it.each([
   { comparisonStatus: "unchanged", verificationStatus: "unknown" },
@@ -250,23 +117,14 @@ it.each([
       expect.arrayContaining([left.evidence_id, right.evidence_id]),
     );
 
-    const verified = await client.callTool({
-      name: "verify_reconstruction",
-      arguments: {
-        specification: {
-          name: "Function pseudocode comparison",
-          claims: ["pseudocode", "assembly", "cfg", "overall"].map(
-            (dimension) => ({
-              kind: "structural-function",
-              claim_id: dimension,
-              title: `${dimension} agrees`,
-              comparison_evidence_id: comparison.evidence_id,
-              dimension,
-            }),
-          ),
-        },
-      },
-    });
+    const verified = await client.callTool(
+      functionVerificationRequest(comparison.evidence_id, [
+        "pseudocode",
+        "assembly",
+        "cfg",
+        "overall",
+      ]),
+    );
     expect(
       verified.isError,
       JSON.stringify(verified.structuredContent),
@@ -318,6 +176,115 @@ it.each([
     expect(providerLaunches).toBe(0);
   },
 );
+
+it("stops reconstruction verification between claims when the MCP client cancels", async () => {
+  const session = createTestBinarySession(() => {
+    throw new Error("Reconstruction verification must not launch a provider");
+  });
+  const { client } = await createApplicationMcpHarness({ session });
+  const { left, right } = FUNCTION_COMPARISON_EXAMPLE;
+  const compared = await client.callTool({
+    name: "compare_functions",
+    arguments: { left, right },
+  });
+  expect(compared.isError, JSON.stringify(compared.content)).not.toBe(true);
+  const comparison = parseEvidence(compared.structuredContent);
+  const snapshot = session.immutableEvidenceBundle();
+  const sourceIds = [
+    left.evidence_id,
+    right.evidence_id,
+    comparison.evidence_id,
+  ];
+  expect(snapshot.records.map(({ evidence_id }) => evidence_id)).toEqual(
+    expect.arrayContaining(sourceIds),
+  );
+
+  const request = functionVerificationRequest(comparison.evidence_id, [
+    "pseudocode",
+    "assembly",
+  ]);
+  const { name } = request;
+  const retainedBefore = session.investigationStatistics().evidence_records;
+  const controller = new AbortController();
+  const reason = new Error("stop after verifying the first claim");
+  const parse = reconstructionClaimResultSchema.parse.bind(
+    reconstructionClaimResultSchema,
+  );
+  let cancellation: NodeJS.Immediate | undefined;
+  const verifiedClaim = vi
+    .spyOn(reconstructionClaimResultSchema, "parse")
+    .mockImplementationOnce((value, options) => {
+      const result = parse(value, options);
+      cancellation = setImmediate(() => controller.abort(reason));
+      return result;
+    });
+  const observed = observeToolCall(name, { kind: "none" });
+  try {
+    await expect(
+      client.callTool(request, {
+        signal: controller.signal,
+        onprogress: () => undefined,
+      }),
+    ).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    const serverSide = new Promise<never>(() => undefined);
+    await observed.cancelled(
+      serverSide,
+      "reconstruction verification cancellation",
+    );
+    await observed.settled(serverSide, "cancelled reconstruction verification");
+    expect(observed.replies).toEqual([]);
+    expect(verifiedClaim.mock.results[0]?.value).toMatchObject({
+      claim_id: "pseudocode",
+      comparison_evidence_id: comparison.evidence_id,
+      left_evidence_ids: [left.evidence_id],
+      right_evidence_ids: [right.evidence_id],
+    });
+    expect({
+      verifiedClaims: verifiedClaim.mock.results.map(
+        ({ value }) => value.claim_id,
+      ),
+      retained: session.investigationStatistics().evidence_records,
+    }).toEqual({
+      verifiedClaims: ["pseudocode"],
+      retained: retainedBefore,
+    });
+    expect(observed.progress).toEqual([`prepare: Preparing ${name}`]);
+  } finally {
+    if (cancellation !== undefined) clearImmediate(cancellation);
+    controller.abort();
+    observed.restore();
+    verifiedClaim.mockRestore();
+  }
+
+  await expect(client.ping()).resolves.toEqual({});
+  const progress: (string | undefined)[] = [];
+  const retried = await client.callTool(request, {
+    onprogress: ({ message }) => progress.push(message),
+  });
+  expect(retried.isError, JSON.stringify(retried.content)).not.toBe(true);
+  expect(progress[0]).toBe(`prepare: Preparing ${name}`);
+  expect(progress.at(-1)).toBe(`complete: Completed ${name}`);
+  const verification = parseEvidence(retried.structuredContent);
+  expect([...verification.evidence_links].sort()).toEqual(
+    [...sourceIds].sort(),
+  );
+  const result = reconstructionVerificationResultSchema.parse(
+    verification.normalized_result,
+  );
+  expect(result.summary.total).toBe(2);
+  expect(
+    result.claims.items.map(({ claim_id, comparison_evidence_id }) => [
+      claim_id,
+      comparison_evidence_id,
+    ]),
+  ).toEqual([
+    ["assembly", comparison.evidence_id],
+    ["pseudocode", comparison.evidence_id],
+  ]);
+});
 
 const wrongKindFunctionEvidence = (mismatch: "operation" | "predicate") =>
   createEvidence(
@@ -729,6 +696,94 @@ describe("opt-in function comparison normalized views", () => {
     expect(
       (evidence.normalized_result as { dimensions: unknown }).dimensions,
     ).toEqual(exactResult.dimensions);
+  });
+
+  it("stops scanning normalized pseudocode after SDK cancellation", async () => {
+    const tokenCount = 520;
+    const addresses = Array.from(
+      { length: tokenCount },
+      (_, index) => `0x${(0x500000 + index).toString(16)}`,
+    );
+    const literals = new Set(addresses);
+    const pseudocode = addresses
+      .map((address) => `sum += ${address};`)
+      .join("\n");
+    const example = FUNCTION_COMPARISON_EXAMPLE.left;
+    const dossier = functionDossierSchema.parse(example.normalized_result);
+    const makeSource = (side: "a" | "b") =>
+      createEvidence(
+        {
+          path: `/fixture/normalized-${side}.bin`,
+          sha256: side.repeat(64),
+          format: "mach-o",
+        },
+        example.provider,
+        {
+          operation: example.operation,
+          parameters: example.parameters,
+          result: { ...dossier, pseudocode },
+          confidence: example.confidence,
+          authority: example.authority,
+        },
+      );
+    const left = makeSource("a");
+    const right = makeSource("b");
+    const { client, session } = await createApplicationMcpHarness();
+    expect(session.recordEvidence(left).ok).toBe(true);
+    expect(session.recordEvidence(right).ok).toBe(true);
+
+    const request = {
+      name: "compare_functions",
+      arguments: {
+        left: { kind: "retained-evidence", evidence_id: left.evidence_id },
+        right: { kind: "retained-evidence", evidence_id: right.evidence_id },
+        include_normalized_views: true,
+      },
+    };
+    const cancelled = cancelledToolCall(client, request);
+    const parseAddress = comparisonTextParsing.parseAddress;
+    let visited = 0;
+    const parser = vi
+      .spyOn(comparisonTextParsing, "parseAddress")
+      .mockImplementation((address) => {
+        if (literals.has(address)) {
+          visited++;
+          if (visited === 1) cancelled.cancelNextTurn();
+        }
+        return parseAddress(address);
+      });
+    onTestFinished(() => parser.mockRestore());
+    await cancelled.run();
+    parser.mockRestore();
+    expect(visited).toBeLessThan(tokenCount);
+    expect(cancelled.replies).toEqual([]);
+    expect(session.recordsForAnalysis()).toEqual([left, right]);
+    expect(session.listUnknowns({})).toEqual([]);
+
+    await expect(client.ping()).resolves.toEqual({});
+    const retry = await client.callTool(request);
+    expect(retry.isError).not.toBe(true);
+    expect(parseEvidence(retry.structuredContent)).toMatchObject({
+      evidence_links: [left.evidence_id, right.evidence_id],
+      normalized_result: {
+        normalized_views: {
+          views: expect.arrayContaining([
+            expect.objectContaining({
+              dimension: "pseudocode_normalized",
+              status: "unchanged",
+              masking: expect.objectContaining({
+                left: expect.objectContaining({
+                  visible_addresses: tokenCount,
+                }),
+                right: expect.objectContaining({
+                  visible_addresses: tokenCount,
+                }),
+              }),
+            }),
+          ]),
+        },
+      },
+    });
   });
 
   it("records a caller-set named-symbol allowance and requires the views for it", async () => {

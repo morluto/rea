@@ -1,13 +1,6 @@
 import { createHash } from "node:crypto";
-import {
-  access,
-  readFile,
-  rm,
-  writeFile,
-  type FileHandle,
-} from "node:fs/promises";
+import { access, readFile, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
-import { Readable } from "node:stream";
 
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -74,6 +67,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 import { ArtifactProvider } from "../../../src/artifacts/ArtifactProvider.js";
 import { SafeOutputTree } from "../../../src/resources/SafeOutputTree.js";
 import { SafeOutputTreeCreationFailure } from "../../../src/resources/SafeOutputTreeCreationFailure.js";
+import { writeOutputText } from "../../support/writeOutputText.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 describe("safe artifact output close failures", () => {
@@ -84,10 +78,7 @@ describe("safe artifact output close failures", () => {
       const output = join(parent, "published");
       const tree = await SafeOutputTree.create(output);
       const bytes = Buffer.from("durable output");
-      await tree.write("file.txt", Readable.from(bytes), {
-        sha256: createHash("sha256").update(bytes).digest("hex"),
-        bytes: bytes.byteLength,
-      });
+      await writeOutputText(tree, "file.txt", bytes);
       let failedHandle: FileHandle | undefined;
       let recover: (() => Promise<void>) | undefined;
       injectedFilesystemFailures.observeClose = (handle, close) => {
@@ -118,7 +109,6 @@ describe("safe artifact output close failures", () => {
         } finally {
           if (failedHandle !== undefined && failedHandle.fd !== -1)
             await recover?.();
-          await rm(parent, { recursive: true, force: true });
         }
       }
     },
@@ -131,10 +121,7 @@ describe("safe artifact output close failures", () => {
       const output = join(parent, "unpublished");
       const tree = await SafeOutputTree.create(output);
       const bytes = Buffer.from("pending output");
-      await tree.write("file.txt", Readable.from(bytes), {
-        sha256: createHash("sha256").update(bytes).digest("hex"),
-        bytes: bytes.byteLength,
-      });
+      await writeOutputText(tree, "file.txt", bytes);
       const parentSync: NonNullable<
         typeof injectedFilesystemFailures.parentSync
       > = { path: parent, controller: new AbortController() };

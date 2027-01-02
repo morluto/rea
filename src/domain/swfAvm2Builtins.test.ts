@@ -93,6 +93,20 @@ it("keeps an ordinary public method unqualified", () => {
 
 const custom = { namespace: "haxe:IMap", method: "get" };
 const key = 'AVM2.qname(1, "haxe:IMap", "get")';
+
+it("keeps the explicit namespace in a descendant search", () => {
+  const code = [0xd1, 0x59, 1, 0x48];
+  expect(infer(code, custom)).toEqual({
+    status: "inferred",
+    source: `return AVM2.getdescendants(text, ${key});`,
+  });
+  expect(infer(code, { kind: 22, namespace: "" })).toEqual({
+    status: "inferred",
+    source: 'return AVM2.getdescendants(text, 1, "toUpperCase");',
+  });
+  expect(infer(code)).toEqual({ status: "unsupported", offset: 1 });
+});
+
 it.each([
   [
     [0xd1, 0x24, 5, 0x46, 1, 1, 0x48],
@@ -125,6 +139,20 @@ it.each([uri + "/", "https://adobe.com/AS3/2006/builtin", 'game."world"\n'])(
     expect(infer(upper, { namespace, method })).toEqual({
       status: "inferred",
       source: `return AVM2.coerce_s(AVM2.callproperty(text, AVM2.qname(1, ${JSON.stringify(namespace)}, "${method}")));`,
+    });
+  },
+);
+
+it.each([
+  [0x66, "getproperty"],
+  [0x59, "getdescendants"],
+  [0x6a, "deleteproperty"],
+] as const)(
+  "preserves the qualified attribute index with %i",
+  (op, operation) => {
+    expect(infer([0xd1, op, 1, 0x48], { ...custom, qname: 13 })).toEqual({
+      status: "inferred",
+      source: `return AVM2.${operation}(text, AVM2.attribute(1, "get"));`,
     });
   },
 );

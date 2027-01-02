@@ -1,3 +1,6 @@
+import { withVerifierCleanup } from "./verifier-cleanup.mjs";
+import { importVerifierSource } from "./verifier-source-loader.mjs";
+
 let implementation;
 
 export async function createPackageVerifierCommands(options) {
@@ -8,4 +11,11 @@ export async function createPackageVerifierCommands(options) {
   const module = await implementation;
   return module.createPackageVerifierCommands(options);
 }
-import { importVerifierSource } from "./verifier-source-loader.mjs";
+
+export function withPackageVerifierCommands(workspace, operation) {
+  let commands;
+  return withVerifierCleanup(async () => {
+    commands = await createPackageVerifierCommands({ workspace });
+    return operation(commands);
+  }, [() => (commands === undefined ? workspace.close() : commands.close())]);
+}

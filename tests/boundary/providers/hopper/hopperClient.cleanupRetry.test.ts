@@ -3,7 +3,7 @@ import { access, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Socket } from "node:net";
 
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 
 import { AnalysisCleanupRelease } from "../../../../src/domain/analysisCleanupRelease.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
@@ -510,7 +510,7 @@ it("releases a session part on its own retry while the launcher part still fails
   expect(first.error.cleanupIncomplete).toBe(false);
 });
 
-it("preserves confirmed document shutdown while retrying owned process cleanup", async () => {
+it("preserves confirmed document shutdown and the document lease while retrying owned process cleanup", async () => {
   const launcher = new RetryCleanupLauncher();
   const runtimeRoot = await PrivateRuntimeRoot.create();
   onTestFinished(() => runtimeRoot.close());
@@ -523,9 +523,10 @@ it("preserves confirmed document shutdown while retrying owned process cleanup",
   if (!launched.ok) throw launched.error;
   const supervisor = new ProviderProcessSupervisor(launched.value);
   onTestFinished(() => supervisor.dispose());
+  const releaseLease = vi.fn(async () => undefined);
   const input = {
     resources: {
-      launch: launched.value,
+      launch: { ...launched.value, releaseLease },
       processSupervisor: supervisor,
       runtimeRoot,
       shutdownConfirmed: false,
@@ -536,7 +537,9 @@ it("preserves confirmed document shutdown while retrying owned process cleanup",
     retainDocument: false,
     progress: undefined,
     logger: silentLogger,
-    onDiagnostic: undefined,
+    onDiagnostic: () => {
+      throw new Error("observer failed");
+    },
     request: () =>
       Promise.resolve(
         ok({
@@ -552,12 +555,14 @@ it("preserves confirmed document shutdown while retrying owned process cleanup",
     ok: false,
     error: { cleanupResources: ["hopper-process", runtimeRoot.path] },
   });
+  expect(releaseLease).not.toHaveBeenCalled();
   launcher.allowCleanup = true;
   const second = await cleanupHopperSession({
     ...input,
     socket: undefined,
   });
   expect(second).toEqual({ ok: true, value: null });
+  expect(releaseLease).toHaveBeenCalledOnce();
   expectStoppedFixture(launched.value.process);
   await expect(access(runtimeRoot.path)).rejects.toMatchObject({
     code: "ENOENT",

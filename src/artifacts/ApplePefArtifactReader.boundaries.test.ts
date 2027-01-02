@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import {
   PEF_MAX_LOADER_BYTES,
   PEF_MAX_SECTIONS,
@@ -14,24 +16,22 @@ import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { ApplePefArtifactReader } from "./ApplePefArtifactReader.js";
 
 const read = async (bytes: Buffer) => {
-  const reader = new ApplePefArtifactReader(
-    await createTestTempFile("rea-pef-boundary-", "fragment.pef", bytes),
+  const reader = closedAfterTest(
+    new ApplePefArtifactReader(
+      await createTestTempFile("rea-pef-boundary-", "fragment.pef", bytes),
+    ),
   );
   const coverage: ArtifactReaderTraversal[] = [];
   const entries: ArtifactEntry[] = [];
-  try {
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (value) => coverage.push(value),
-    }))
-      entries.push(entry);
-    return {
-      entries,
-      coverage: coverage[0],
-      metadata: reader.formatMetadata(),
-    };
-  } finally {
-    await reader.close();
-  }
+  for await (const entry of reader.entries(undefined, {
+    onCoverage: (value) => coverage.push(value),
+  }))
+    entries.push(entry);
+  return {
+    entries,
+    coverage: coverage[0],
+    metadata: reader.formatMetadata(),
+  };
 };
 
 it("refuses non-PEF bytes as malformed", async () => {
@@ -112,9 +112,9 @@ it("records truncated loader import/export tables as coverage limitations", asyn
   expect(result.coverage).toMatchObject({
     status: "unknown",
     limitations: expect.arrayContaining([
-      expect.stringContaining("imported library table is truncated"),
-      expect.stringContaining("imported symbol table is truncated"),
-      expect.stringContaining("export table is truncated"),
+      "PEF loader imported library table at file offset 136 is truncated: 4 byte(s) are available and 120 byte(s) are required.",
+      "PEF loader imported symbol table at file offset 256 is truncated: 0 byte(s) are available and 12 byte(s) are required.",
+      "PEF loader export table at loader offset 0 overlaps the 56-byte loader header (60 byte(s) available in loader section at file offset 80).",
     ]),
   });
   expect(result.metadata?.loader).toMatchObject({

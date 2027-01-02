@@ -8,10 +8,21 @@ are members that can be hashed, classified and extracted. Nothing is decrypted,
 decompressed or executed.
 
 The format has no magic number. Detection reads the header, so the file name
-does not matter: the stored logo CRC at `0x15C` must be `0xCF56`, the unit
-code must be 0, 2 or 3, the ARM9 binary must start after the header, and
-either the logo area or the header checksum at `0x15E` must agree with its
-stored CRC. Both checksums use CRC-16/MODBUS.
+does not matter. The unit code must be 0, 2 or 3, the ARM9 binary must start
+after the header, and one of these must hold:
+
+- The logo CRC stored at `0x15C` is `0xCF56`, the value for the Nintendo logo,
+  and either the logo area or the header checksum at `0x15E` agrees with its
+  stored CRC.
+- The stored logo CRC is another value, and both the logo area and the header
+  checksum agree with their stored CRCs.
+
+Both checksums use CRC-16/MODBUS. The second case covers homebrew that
+[ndstool](https://github.com/devkitPro/ndstool/blob/master/source/ndscreate.cpp)
+packs with a `0x200`-byte header. It writes a small loader over the logo area.
+Unless its author set a title, such a ROM starts with an ARM branch there. REA
+then reports the title bytes in a limitation and leaves the member coverage
+`unknown`, although it lists the members.
 
 ## What the root reports
 
@@ -98,6 +109,9 @@ make coverage `unknown`. The reader names each problem in a limitation.
 
 - A logo or header CRC mismatch is named. A header CRC mismatch means the
   fields that locate every region may be corrupt.
+- If `header_size` extends past the end of the image, the limitation gives
+  the declared header size and the file size. Members that fit in the
+  image remain available.
 - A header text field (`title`, `game_code` or `maker_code`) with unprintable
   bytes or non-zero bytes after its first NUL is reported with its raw hex
   bytes; the decoded text replaces unprintable bytes with `?` and drops bytes
@@ -183,6 +197,8 @@ banners, one overlay, a two-level file tree, an empty overlay table, a FAT
 entry past the file end, a directory
 loop, an unsafe name, a file ID claimed twice, two overlays that share a
 file ID, truncated headers, and ARM9i and ARM7i ranges inside and past the
-file. No commercial ROM was used.
+file. Another synthetic header covers a logo area with other bytes and matching
+checksums. Four public homebrew ROMs packed by ndstool were also read. No
+commercial ROM was used.
 Secure-area encryption, compressed overlays, NitroARC (`NARC`) archives
 inside files and the rest of the DSi extended header are not decoded.

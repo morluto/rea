@@ -66,12 +66,16 @@ const readArm64Fixture = () => {
   );
 };
 
-const selectedArm64Report = async () => {
-  const selected = await readArm64Fixture();
-  if (selected.slice === null)
-    throw new Error("Expected the authored universal slice");
-  return { ...selected, slice: selected.slice };
-};
+const arm = await readArm64Fixture();
+if (arm.slice === null || arm.entries.length === 0)
+  throw new Error("Expected an initializer in the authored universal slice");
+const selected = { ...arm, slice: arm.slice };
+const inspectArm = (value: NativeInitializers) =>
+  serviceFor(value).inspect({
+    path: report.artifact.path,
+    architecture: "arm64",
+  });
+const invalid = { ok: false, error: { _tag: "AnalysisOutputError" } };
 
 it("records the selected image and each slot range as Evidence", async () => {
   const result = await serviceFor(report).inspect({
@@ -92,8 +96,7 @@ it("records the selected image and each slot range as Evidence", async () => {
 it.each(["arm64", "x86_64", undefined] as const)(
   "binds a universal initializer report to the caller's architecture %s",
   async (architecture) => {
-    const parsed = await readArm64Fixture();
-    const result = await serviceFor(parsed).inspect({
+    const result = await serviceFor(selected).inspect({
       path: report.artifact.path,
       ...(architecture === undefined ? {} : { architecture }),
     });
@@ -106,7 +109,7 @@ it.each(["arm64", "x86_64", undefined] as const)(
       subject: {
         identity: { format: "mach-o-universal", architecture: "arm64" },
       },
-      normalized_result: parsed,
+      normalized_result: selected,
       parameters: { architecture: "arm64" },
     });
   },
@@ -125,6 +128,7 @@ it("rejects an architecture selection when the report has no universal slice", a
 
 it.each([
   ["a page that does not match the request", { offset: 1 }],
+  ["a limit that does not match the request", { limit: 63 }],
   ["a returned count that differs from the entries", { returned_entries: 0 }],
   ["partial coverage on a parsed report", { status: "partial" }],
   ["unknown coverage on a parsed report", { status: "unknown" }],
@@ -151,116 +155,50 @@ it.each([
   { machine: 0x01000007 },
   { architecture: "x86_64" as const },
   { format: "elf" as const },
+  { slice: { ...selected.slice, architecture: "x86_64" as const } },
 ])(
   "refuses contradictory selected-image facts %j before Evidence",
   async (changes) => {
-    const selected = await readArm64Fixture();
-    const result = await serviceFor({ ...selected, ...changes }).inspect({
-      path: report.artifact.path,
-      architecture: "arm64",
-    });
-    expect(result).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisOutputError" },
-    });
+    expect(await inspectArm({ ...selected, ...changes })).toMatchObject(
+      invalid,
+    );
   },
 );
 
-it("refuses a slice architecture label that disagrees with the selected image", async () => {
-  const selected = await selectedArm64Report();
-  const result = await serviceFor({
-    ...selected,
-    slice: { ...selected.slice, architecture: "x86_64" },
-  }).inspect({
-    path: report.artifact.path,
-    architecture: "arm64",
-  });
-  expect(result).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisOutputError" },
-  });
-});
-
-it("accepts an arm64e or arm64e.x1 request only for a report of that subtype", async () => {
-  const selected = await selectedArm64Report();
-  const inspect = (
-    cpuSubtype: number,
-    architecture: "arm64e" | "arm64e.x1" = "arm64e",
-  ) =>
-    serviceFor({
-      ...selected,
-      slice: { ...selected.slice, cpu_subtype: cpuSubtype },
-    }).inspect({ path: report.artifact.path, architecture });
-  for (const cpuSubtype of [0, 1, 0x8000000c])
-    expect(await inspect(cpuSubtype)).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisOutputError" },
-    });
-  expect((await inspect(0x80000002)).ok).toBe(true);
-  expect((await inspect(0x8000000c, "arm64e.x1")).ok).toBe(true);
-  expect(await inspect(0x80000002, "arm64e.x1")).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisOutputError" },
-  });
-  const lone = await serviceFor({
-    ...selected,
-    slice: { ...selected.slice, cpu_subtype: 0x80000002 },
-  }).inspect({ path: report.artifact.path, architecture: "arm64" });
-  expect(lone.ok).toBe(true);
-});
-
 it.each([
-  { field: "slot_file_offset" as const },
-  { field: "value_file_offset" as const },
-])(
-  "refuses $field that lies in the container but outside the selected slice",
-  async ({ field }) => {
-    const selected = await selectedArm64Report();
-    const [entry] = selected.entries;
-    if (entry === undefined)
-      throw new Error("Expected an initializer in the selected slice");
+  ["arm64e", 0, false],
+  ["arm64e", 1, false],
+  ["arm64e", 0x8000000c, false],
+  ["arm64e", 0x80000002, true],
+  ["arm64e.x1", 0x8000000c, true],
+  ["arm64e.x1", 0x80000002, false],
+  ["arm64", 0x80000002, true],
+] as const)(
+  "checks %s selection against subtype %i (accepted %s)",
+  async (architecture, cpu_subtype, accepted) => {
     const result = await serviceFor({
       ...selected,
-      entries: selected.entries.map((item, index) =>
-        index === 0 ? { ...item, [field]: 0 } : item,
-      ),
-    }).inspect({
-      path: report.artifact.path,
-      architecture: "arm64",
-    });
-    expect(result).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisOutputError" },
-    });
+      slice: { ...selected.slice, cpu_subtype },
+    }).inspect({ path: report.artifact.path, architecture });
+    expect(result).toMatchObject(accepted ? { ok: true } : invalid);
+  },
+);
+
+it.each(["slot_file_offset", "value_file_offset"] as const)(
+  "refuses %s in the container outside the selected slice",
+  async (field) => {
+    const value = structuredClone(selected);
+    value.entries[0]![field] = 0;
+    expect(await inspectArm(value)).toMatchObject(invalid);
   },
 );
 
 it("keeps an entry offset that starts at the selected slice", async () => {
-  const selected = await selectedArm64Report();
-  const [entry] = selected.entries;
-  if (entry === undefined)
-    throw new Error("Expected an initializer in the selected slice");
-  const result = await serviceFor({
-    ...selected,
-    entries: selected.entries.map((item, index) =>
-      index === 0
-        ? { ...item, value_file_offset: selected.slice.file_offset }
-        : item,
-    ),
-  }).inspect({
-    path: report.artifact.path,
-    architecture: "arm64",
-  });
+  const value = structuredClone(selected);
+  value.entries[0]!.value_file_offset = selected.slice.file_offset;
+  const result = await inspectArm(value);
   if (!result.ok) throw result.error;
-  const observed = result.value.normalized_result as NativeInitializers;
-  expect(observed.slice).toMatchObject({
-    architecture: "arm64",
-    file_offset: selected.slice.file_offset,
-  });
-  expect(observed.entries[0]?.value_file_offset).toBe(
-    selected.slice.file_offset,
-  );
-  expect(observed.entries).toHaveLength(selected.entries.length);
+  expect(result.value.normalized_result).toEqual(value);
 });
 
 it.each([
@@ -280,9 +218,6 @@ it.each([
 ])(
   "binds the selected slice extent when it $label",
   async ({ extraOffset, extraSize, accepted }) => {
-    const selected = await readArm64Fixture();
-    if (selected.slice === null)
-      throw new Error("Expected the authored universal slice");
     const value = {
       ...selected,
       slice: {
@@ -292,10 +227,7 @@ it.each([
         size: selected.slice.size + extraSize,
       },
     };
-    const result = await serviceFor(value).inspect({
-      path: report.artifact.path,
-      architecture: "arm64",
-    });
+    const result = await inspectArm(value);
     expect(result.ok).toBe(accepted);
     if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
   },

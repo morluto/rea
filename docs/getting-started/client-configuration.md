@@ -165,11 +165,18 @@ Cursor, run the following command or ask your agent to run it for you.
 npx rea-agents@latest setup --client cursor --tool-pack web
 ```
 
-Replace `cursor` with your app's setup ID. Choose `android`, `web`, `dotnet`
-or `firmware` for the task at hand. Use `--tool-pack choose` for a guided
-choice in a terminal. Interactive setup offers this choice automatically
-when you select only Cline clients and have no explicit family or catalog
-setting. Press Enter to keep your settings. A new setup starts with all tools.
+Replace `cursor` with your app's setup ID. For a Windows, Mac or Linux
+program file, use `--tool-pack native`. It reads file details and text strings
+and can run objdump, Rizin or GDB if you have them; Rizin and GDB commands can
+run code and change files. It leaves out deep analysis with tools such as
+Ghidra, so keep all tools if you want pseudocode or cross-references. To look
+inside an archive or installer, use `--tool-pack files`.
+To reopen a saved Evidence bundle and read selected pages of results,
+use `--tool-pack evidence`. You can also choose `android`, `web`, `dotnet`
+or `firmware`.
+
+Setup does not ask about this on its own. A new setup starts with all tools.
+Use `--tool-pack choose` for a guided choice in a terminal.
 
 Review the change, save any work you need from your session and restart your
 app. To switch back, rerun the command with `--tool-pack all`. Each choice
@@ -177,6 +184,16 @@ replaces the previous set. For a mix of tasks, use
 [`--tool-families`](../reference/mcp-contracts.md#tool-family-advertising-scope)
 instead. If your app refreshes its tool list during a task, you can also use
 a [hot/cold catalog](#hotcold-catalogs).
+
+To look through large saved results during a .NET investigation, you can
+add just the tool for reading them a page at a time. For Cursor, run
+
+```sh
+npx rea-agents@latest setup --client cursor --tool-families managed,session,views
+```
+
+You can also ask your agent to run it. Review the changes and restart Cursor.
+For a different set of tools, add `views` to the list you want to keep.
 
 <a id="hotcold-catalogs"></a>
 
@@ -268,6 +285,16 @@ Git root down to the working directory, each directory contributes
 and a closer directory wins over the root. A project `rea` server replaces the
 user entry in `mcp-config.json`. Outside a Git repository, only the working
 directory is read.
+
+In a bare Copilot project map, a valid `rea` server stays visible alongside
+metadata or an invalid sibling. REA updates its own entry in place. When the file
+has an explicit `mcpServers` table, REA reads project servers from that table.
+If the file also has a top-level `rea` server, `mcp add` consolidates the two
+locations only when REA can verify ownership of the entries it would change.
+Otherwise, review the launchers and keep the one you want before retrying.
+An entry without a command or URL leaves valid lower-priority servers visible.
+Project uninstall removes only REA-owned registrations. It retains a
+declaration when ownership cannot be verified.
 
 For GitHub Copilot CLI 1.0.95, `gpt-4.1` model metadata blocked ordinary
 chat with REA's former full input-schema profile before sending a model request
@@ -987,7 +1014,9 @@ registration policy.
 Ownership depends on launcher evidence, including for a hand-written `rea`
 entry. A launcher of another installed `rea-agents` package or runtime remains
 owned with a stale state, so setup can migrate it to the selected installation;
-setup backs the settings file up before replacing the entry. Foreign or
+setup backs the settings file up before replacing the entry. When the other
+package is a complete copy of the same build and uses the same runtime, doctor
+reports the entry as aligned, because it starts the same server. Foreign or
 unresolved launchers remain unchanged. For a missing launcher, follow the
 recovery guidance under [Launchers and PATH](#launchers-and-path). For a
 foreign entry, verify the launcher, then rename or remove the entry and rerun
@@ -1378,11 +1407,20 @@ and restart Harness.
 ### If a new chat hits its token limit after adding REA
 
 If your [DSH MCP client supports on-demand tool loading](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/mcp/mcp-client/README.md#model-experience),
-set `toolLoading: on-demand` under `config` for `id: rea-mcp` in the patch
-above, at the same indentation as `toolCallTimeoutMs`. Keep REA's `full`
-catalog. DSH uses short tool summaries and loads the definitions when an
-agent needs them. Fully restart DSH, start a new chat, and ask your agent
-to use one REA tool.
+run the following command and review the setup plan.
+
+```sh
+rea setup --client dsh --dsh-tool-loading on-demand --no-skill
+```
+
+Setup sets `toolLoading: on-demand` in the `rea-mcp` entry and selects REA's
+`full` catalog for DSH. DSH lists short summaries, loads complete definitions
+when needed and reuses them in the same conversation. Fully restart DSH,
+start a new chat and ask your agent to use an REA tool twice.
+
+Setup keeps any tool family filter. Add `--tool-pack all` to restore every
+family. To load definitions up front again, use `--dsh-tool-loading eager`.
+Omit the option to keep the saved loading mode.
 
 If your DSH version does not support that option, run
 `npx rea-agents@latest setup --client dsh --tool-families session --no-skill`
@@ -1499,6 +1537,25 @@ and [function-calling guidance](https://github.com/ggml-org/llama.cpp/blob/maste
 The [verification record](../development/client-verification.md#llamacpp) distinguishes connection
 checks from model behavior and lists the tested versions.
 
+## Hosted OpenAI-compatible models
+
+If your agent runs locally but uses a hosted model, enter the service's base
+URL, model ID and API key in the agent's model settings, not in REA's provider
+settings. Keep REA's [local stdio registration](installation.md#mcp-registry)
+unchanged. The agent may send prompts and tool results to the hosted service,
+so use a sample you can share.
+
+A successful `tools/list` means the client can discover tools. The model must
+also support the client's tool-calling protocol and have room in its context
+window for the [selected tool schemas](#client-tool-limits) and results.
+
+For a first check, ask the agent to run `analyze_javascript_application`
+([shown by some clients](#client-tool-names-and-discovery) as
+`rea_analyze_javascript_application`) with `input_path` set to the absolute
+path of a small JavaScript project you own. Check the client's tool history
+for a real call and inspect the returned Evidence for coverage and unknowns.
+A proposed call printed in chat is not a tool result.
+
 ## Other client settings
 
 For OpenCode, setup writes the V1 `mcp.rea` entry, which OpenCode V1 and V2
@@ -1553,6 +1610,8 @@ Grok Build loads `[mcp_servers.rea]` from `$GROK_HOME/config.toml`, or from
 table, `[mcp_servers.rea.env]`, and a root `disabled_mcp_servers` entry that
 names `rea`. It raises `startup_timeout_sec` to 30 seconds when it is missing or
 shorter, keeps a longer one, and leaves every other name in that list.
+Running `rea mcp add --agent grok-build` refreshes the launcher and preserves
+the disabled list. To re-enable a paused server, run `rea setup --client grok_build`.
 [Grok supports longer startup timeouts](https://docs.x.ai/build/features/mcp-servers)
 for cold package-runner launches. The shared skill installed under `~/.agents/skills` is already
 on Grok Build's skill path.
@@ -1565,11 +1624,11 @@ computer. It does not import `mcp.json` from the data directory, and it does
 not attach a stdio server running on this machine. Setup does not call the
 account connector API, does not write a registration file, and does not report
 the data directory as aligned. Ask the Grok Bot chat to add a custom MCP
-server named `rea` that runs on the Bot's computer. Replace `VERSION` with the
-REA package version you want that server to run.
+server named `rea` that runs on the Bot's computer. To keep that server on one
+release, replace `latest` with its version.
 
 ```bash
-npx -y rea-agents@VERSION mcp
+npx -y rea-agents@latest mcp
 ```
 
 Do not put credentials in that command or its arguments. `rea doctor --client grok_bot`
@@ -1616,6 +1675,16 @@ Setting a value to its current value leaves the original bytes untouched
 and creates no backup. A change to an existing file preserves its original
 bytes, including any BOM, in `rea.json.rea.backup` and writes UTF-8 JSON
 without a BOM.
+
+You can repeat `--set` to save several settings in one command. If two
+assignments give the same setting different values, REA rejects the entire
+edit and leaves the file and its backup untouched. Keep one value per
+setting and retry. Repeating an identical assignment is allowed.
+
+If a manual merge leaves two declarations of the same setting, reads still
+use the last value. A `--set` or `--unset` that would rewrite the file stops
+before changing the file or its backup. Keep one declaration for each
+setting in `rea.json` and retry the edit.
 
 If doctor reports malformed or unreadable configuration,
 repair the named file or restore the verified backup. MCP startup reports the

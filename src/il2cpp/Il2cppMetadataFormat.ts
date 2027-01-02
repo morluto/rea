@@ -1,6 +1,10 @@
 import type { BinaryReader } from "../domain/binaryContainer.js";
 export const IL2CPP_METADATA_FAILURE_REASONS = {
-  unsupported: ["unrecognized-magic", "unsupported-version"],
+  unsupported: [
+    "unrecognized-magic",
+    "unsupported-version",
+    "unsupported-layout",
+  ],
   corrupt: [
     "truncated-header",
     "unexpected-header-size",

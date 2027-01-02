@@ -49,7 +49,10 @@ import {
   EvidenceReferenceError,
 } from "./evidenceErrors.js";
 import { ProviderAdapterError } from "./providerAdapterError.js";
-import { ProviderSelectionError } from "./providerSelectionError.js";
+import {
+  ProviderSelectionError,
+  type ProviderSelectionRejection,
+} from "./providerSelectionError.js";
 import { UnknownRegistryError } from "./unknownRegistryError.js";
 import {
   primaryAnalysisError,
@@ -752,6 +755,35 @@ const artifactStateErrorDetails = (
   return undefined;
 };
 
+const providerSelectionDetails = (
+  error: ProviderSelectionError,
+): Readonly<Record<string, JsonValue>> => {
+  const notConfigured = ({ providerId, code }: ProviderSelectionRejection) =>
+    code === "not_configured" && error.repairsListedInAction.has(providerId);
+  return {
+    operation: error.operation,
+    selection_reason: error.reason,
+    requested_provider_id: error.requestedProviderId,
+    candidate_ids: [...error.candidateIds],
+    rejections: error.rejections.map((rejection) => ({
+      provider_id: rejection.providerId,
+      origin: rejection.origin,
+      code: rejection.code,
+      reason: rejection.reason,
+      ...(rejection.remediation === undefined ||
+      error.repairsListedInAction.has(rejection.providerId)
+        ? {}
+        : { remediation: rejection.remediation }),
+      ...(notConfigured(rejection)
+        ? {}
+        : { diagnostics: rejection.diagnostics }),
+    })),
+    ...(error.rejections.some(notConfigured)
+      ? { omitted_fields: ["rejections.diagnostics"] }
+      : {}),
+  };
+};
+
 const providerErrorDetails = (
   error: AnalysisError,
 ): Readonly<Record<string, JsonValue>> | undefined => {
@@ -765,22 +797,7 @@ const providerErrorDetails = (
         : { alternatives: [...error.alternatives] }),
     };
   if (error instanceof ProviderSelectionError)
-    return {
-      operation: error.operation,
-      selection_reason: error.reason,
-      requested_provider_id: error.requestedProviderId,
-      candidate_ids: [...error.candidateIds],
-      rejections: error.rejections.map((rejection) => ({
-        provider_id: rejection.providerId,
-        origin: rejection.origin,
-        code: rejection.code,
-        reason: rejection.reason,
-        ...(rejection.remediation === undefined
-          ? {}
-          : { remediation: rejection.remediation }),
-        diagnostics: rejection.diagnostics,
-      })),
-    };
+    return providerSelectionDetails(error);
   if (error instanceof ProviderAdapterError)
     return {
       provider_id: error.providerId,

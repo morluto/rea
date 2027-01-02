@@ -15,7 +15,9 @@ it("reports an already-cancelled inline JSON read as cancellation", async () => 
   ).toMatchObject({
     ok: false,
     kind: "input-failure",
-    error: { code: "cancelled", details: { operation: "test-input" } },
+    error: {
+      analysis: { _tag: "AnalysisCancelledError", operation: "test-input" },
+    },
   });
 });
 
@@ -33,7 +35,9 @@ it("stops a streamed file read on cancellation and allows the next read", async 
     reader.release();
     expect(await pending).toMatchObject({
       ok: false,
-      error: { code: "cancelled", details: { operation: "test-input" } },
+      error: {
+        analysis: { _tag: "AnalysisCancelledError", operation: "test-input" },
+      },
     });
     expect(reader.totalReadBytes).toBeLessThan(Buffer.byteLength(document));
   } finally {
@@ -65,9 +69,8 @@ it("retains a physical undefined read rejection when the caller also cancels", a
     ).toMatchObject({
       ok: false,
       error: {
-        code: "invalid_request",
-        input_reason: "read-failed",
-        details: { operation: "test-input" },
+        source: { path, reason: "read-failed" },
+        analysis: { _tag: "AnalysisInputError", operation: "test-input" },
       },
     });
   } finally {
@@ -88,9 +91,10 @@ it("keeps a physical rejection when it is the identical object used to abort", a
     ).toMatchObject({
       ok: false,
       error: {
-        code: "invalid_request",
-        input_reason: "read-failed",
-        details: {
+        source: { path, reason: "read-failed" },
+        analysis: {
+          _tag: "AnalysisInputError",
+          cause: physical,
           operation: "test-input",
           issues: [{ message: expect.stringContaining("EIO") }],
         },
@@ -112,6 +116,6 @@ it("cancels cooperative sealing of an owned inline Evidence input", async () => 
   controller.abort();
   expect(await pending).toMatchObject({
     ok: false,
-    error: { code: "cancelled" },
+    error: { analysis: { _tag: "AnalysisCancelledError" } },
   });
 });

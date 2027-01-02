@@ -153,9 +153,8 @@ it("preserves scalar accessibility values in passive and scenario Evidence", asy
     arguments: { ...scope, steps: [{ kind: "wait", milliseconds: 0 }] },
   });
   expect(scenario.isError).not.toBe(true);
-  expect(
-    parseEvidence(scenario.structuredContent).normalized_result,
-  ).toMatchObject({
+  const parent = parseEvidence(scenario.structuredContent);
+  expect(parent.normalized_result).toMatchObject({
     initial: { nodes: [{ value: 0.25 }, { value: false }] },
     steps: [
       {
@@ -165,6 +164,24 @@ it("preserves scalar accessibility values in passive and scenario Evidence", asy
       },
     ],
   });
+  const page = await client.callTool({
+    name: "inspect_analysis_view",
+    arguments: {
+      source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+      view: { kind: "native-ui-scenario" },
+    },
+  });
+  expect(page.isError).not.toBe(true);
+  expect(parseEvidence(page.structuredContent).normalized_result).toMatchObject(
+    {
+      parent_evidence_id: parent.evidence_id,
+      screenshot_requested: false,
+      accessibility_requested: true,
+      items: [
+        { action: "wait", outcome: "completed", after: { node_count: 2 } },
+      ],
+    },
+  );
 });
 
 it("keeps native UI availability after initial selection errors and preserves later failures", async () => {

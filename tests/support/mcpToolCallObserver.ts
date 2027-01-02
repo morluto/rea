@@ -11,6 +11,7 @@ import { setImmediate } from "node:timers/promises";
 import { vi } from "vitest";
 
 import { ErrorEvidenceTransport } from "../../src/server/ErrorEvidenceTransport.js";
+import type { RequestTrackingMcpServer } from "../../src/server/RequestTrackingMcpServer.js";
 import { McpToolRequest } from "../../src/server/McpToolRequest.js";
 import { phaseArrival, phaseGate } from "./lifecycleHarness.js";
 
@@ -155,6 +156,25 @@ export const observeToolCall = (
       spy.mockRestore();
       handler.mockRestore();
       offered.mockRestore();
+    },
+  };
+};
+
+export const observeTrackedToolCall = (
+  server: RequestTrackingMcpServer,
+  tool: string,
+) => {
+  server.enableRequestTracking();
+  const observed = observeToolCall(tool, { kind: "none" });
+  return {
+    replies: observed.replies,
+    cancelled: (boundary: string) =>
+      observed.cancelled(server.drainRequests(), boundary),
+    settled: (boundary: string) =>
+      observed.settled(server.drainRequests(), boundary),
+    async restore() {
+      await server.drainRequests();
+      observed.restore();
     },
   };
 };

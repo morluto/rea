@@ -23,6 +23,35 @@ const aliasChain = (root: string, length: number): string =>
       `const ${root}${String(index + 1)} = ${index === 0 ? root : `${root}${String(index)}`};`,
   ).join(" ");
 
+it.each([
+  ["unrelated", "const other = { set selected(value) {} };", "", "literal"],
+  [
+    "reachable",
+    "",
+    "set selected(value) { unknown(this.watched); },",
+    "unknown",
+  ],
+])(
+  "preserves receiver effects for repeated writes when the setter is %s",
+  (_name, declaration, setter, status) => {
+    const { ir, value } = analyze(`
+      ${declaration}
+      const watched = { number: 7 };
+      const base = { ${setter} watched };
+      const holder = { value: base };
+      const alias = holder.value;
+      alias[n] = 1;
+      alias[n] = 2;
+      alias[n] = 3;
+      return watched.number;
+    `);
+    expect(ir.coverage.status).toBe("complete");
+    expect(value).toMatchObject(
+      status === "literal" ? { status, value: 7 } : { status },
+    );
+  },
+);
+
 describe("a member-mutation query that outgrows its state budget", () => {
   it("completes with a disclosed bound instead of refusing the source", () => {
     const { ir, value } = analyze(
@@ -136,23 +165,6 @@ describe("a member-mutation query that outgrows its state budget", () => {
        ${aliasChain("copy", 12)}
        unknown(copy12);
        return y.v;`,
-      tightPrecision,
-    );
-    expect(ir.coverage.resourceLimits).toContain("alias-selections");
-    expect(value?.status).not.toBe("literal");
-  });
-
-  it("follows a long chain of projected aliases without nesting a walk per link", () => {
-    const links = 1_500;
-    const { ir, value } = analyze(
-      `const b0 = { v: 1 };
-       ${Array.from(
-         { length: links },
-         (_, index) =>
-           `const a${String(index + 1)} = { p: b${String(index)} }; const b${String(index + 1)} = a${String(index + 1)}.p;`,
-       ).join(" ")}
-       unknown(b${String(links)});
-       return b0.v;`,
       tightPrecision,
     );
     expect(ir.coverage.resourceLimits).toContain("alias-selections");

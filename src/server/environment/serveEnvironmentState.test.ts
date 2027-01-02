@@ -1,3 +1,4 @@
+import { createDeferred } from "../../../tests/fixtures/deferred.js";
 import { STATE_INTAKE_LIMIT_BYTES } from "../../application/environment/environmentStateDocument.js";
 import {
   Client,
@@ -6,8 +7,7 @@ import {
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowledgement.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   phaseArrival,
   phaseGate,
@@ -60,17 +60,18 @@ import {
   type ServeEnvironmentOptions,
 } from "./serveEnvironment.js";
 import { DEFAULT_STATE_INTAKE, type StateIntake } from "./stateIntake.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
 
 const { source, state } = environmentStateServeInputs();
 
-const renamedDocument = () => {
+const renamedDocument = (login = "renamed") => {
   const document = structuredClone(new EnvironmentStateStore(state).snapshot());
   return {
     rea_state: {
       ...document.rea_state,
       entities: document.rea_state.entities.map((entity) =>
         entity.type === "/api/users" && entity.id === "2"
-          ? { ...entity, fields: { ...entity.fields, login: "renamed" } }
+          ? { ...entity, fields: { ...entity.fields, login } }
           : entity,
       ),
     },
@@ -137,18 +138,11 @@ const renamedStateUri = async (): Promise<string> => {
 
 const failFirstFileClose = (failing: () => boolean = () => true) => {
   const owners: OwnedFileHandle[] = [];
-  const close = OwnedFileHandle.prototype.close;
-  const spy = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if (owners.length === 0) owners.push(this);
-      if (this === owners[0] && failing())
-        throw new Error("injected state file close failure");
-      await close.call(this);
-    });
-  onTestFinished(async () => {
-    spy.mockRestore();
-    for (const owner of owners) if (owner.handle.fd >= 0) await owner.close();
+  interceptFileCloses(async ({ owner, close }) => {
+    if (owners.length === 0) owners.push(owner);
+    if (owner === owners[0] && failing())
+      throw new Error("injected state file close failure");
+    await close();
   });
   return owners;
 };
@@ -604,18 +598,7 @@ describe("state data plane cancellation", () => {
 
 it("bounds a data/get batch with exact refusal sizes and applies a later reset", async () => {
   const plane = dataPlane();
-  const document = renamedDocument();
   const prefix = 'élan\t😀"';
-  const withLogin = (login: string) => ({
-    rea_state: {
-      ...document.rea_state,
-      entities: document.rea_state.entities.map((entity) =>
-        entity.type === "/api/users" && entity.id === "2"
-          ? { ...entity, fields: { ...entity.fields, login } }
-          : entity,
-      ),
-    },
-  });
   const get = (id: number | string) => ({
     jsonrpc: "2.0",
     id,
@@ -628,7 +611,7 @@ it("bounds a data/get batch with exact refusal sizes and applies a later reset",
   });
   const resetSnapshot = snapshotReply("after reset");
   await expect(
-    plane.add({ kind: "data", data: withLogin(prefix) }),
+    plane.add({ kind: "data", data: renamedDocument(prefix) }),
   ).resolves.toMatchObject({ result: {} });
   const refusalIds = Array.from(
     { length: 96 },
@@ -642,7 +625,7 @@ it("bounds a data/get batch with exact refusal sizes and applies a later reset",
   const login = prefix + "x".repeat(fill);
   const root = await createTestTempDirectory("rea-environment-state-budget-");
   const path = join(root, "large.json");
-  await writeFile(path, JSON.stringify(withLogin(login)));
+  await writeFile(path, JSON.stringify(renamedDocument(login)));
   await expect(
     plane.add({ kind: "file", file: { uri: pathToFileURL(path).href } }),
   ).resolves.toMatchObject({ result: {} });
@@ -980,22 +963,12 @@ describe("state response cleanup", () => {
   });
 
   it("retains a late response cleanup after an earlier successful stop", async () => {
-    let giveResponse!: (response: Response) => void;
-    const gate = new Promise<Response>((resolve) => {
-      giveResponse = resolve;
-    });
-    const held = heldFetcher(() => gate);
-    let release!: () => void;
-    let acknowledge!: () => void;
-    const cleanup = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const entered = new Promise<void>((resolve) => {
-      acknowledge = resolve;
-    });
+    const download = phaseGate<void, Response>();
+    const entered = phaseArrival();
+    const cleanup = createDeferred<void>();
     const environment = await serveState(
       { source, state },
-      { fetchState: held.fetchState },
+      { fetchState: () => download.hold() },
     );
     const answered = fetch(new URL(ENVIRONMENT_RPC_PATH, environment.url), {
       method: "POST",
@@ -1004,29 +977,29 @@ describe("state response cleanup", () => {
       signal: AbortSignal.timeout(10_000),
     }).catch(() => undefined);
     try {
-      await held.fetching(answered, "state fetch admission");
+      await download.reached(answered, "state fetch admission");
       await environment.close();
-      giveResponse(
+      download.release(
         new Response(
           new ReadableStream<Uint8Array>({
             cancel() {
-              acknowledge();
-              return cleanup;
+              entered.arrive();
+              return cleanup.promise;
             },
           }),
         ),
       );
-      await awaitAcknowledgement(entered, cleanup, "late response cleanup");
+      await entered.reached(cleanup.promise, "late response cleanup");
       await expect(environment.close()).rejects.toMatchObject({
         _tag: "AnalysisOutputError",
         cleanupIncomplete: true,
         diagnostics: { cleanup_stages: ["state-responses"] },
       });
-      release();
+      cleanup.resolve();
       await expect(environment.close()).resolves.toBeUndefined();
     } finally {
-      giveResponse(new Response(null, { status: 500 }));
-      release();
+      download.release(new Response(null, { status: 500 }));
+      cleanup.resolve();
       await answered;
       await environment.close();
     }

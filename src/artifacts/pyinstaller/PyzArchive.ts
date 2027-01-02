@@ -71,12 +71,15 @@ const readPyzHeaderFacts = (
   if (!header.subarray(0, PYZ_MAGIC.length).equals(PYZ_MAGIC))
     return malformedPyz("PYZ archive magic does not match");
   if (header.length < PYZ_HEADER_BYTES)
-    return err(
-      pyInstallerFailure(
-        "truncated",
-        `PYZ header needs ${String(PYZ_HEADER_BYTES)} bytes; the archive has ${String(size)} bytes`,
-      ),
-    );
+    return err({
+      reason: "truncated",
+      message: `PYZ header needs ${String(PYZ_HEADER_BYTES)} bytes; the archive has ${String(size)} bytes`,
+      site: {
+        field: "pyz_header",
+        availableBytes: size,
+        requiredBytes: PYZ_HEADER_BYTES,
+      },
+    });
   const pythonMagic = Buffer.from(header.subarray(4, 8));
   const tocOffset = new BinaryReader(header, false, "pyz").u32(8);
   return ok({

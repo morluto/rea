@@ -3,10 +3,9 @@ import {
   type Evidence,
   type EvidenceObservation,
 } from "../../domain/evidence.js";
-import {
-  admitSealedOwnedJavaScriptApplicationResultSteps,
-  type AnalyzeJavaScriptApplicationInput,
-  type JavaScriptApplicationAnalysisResult,
+import type {
+  AnalyzeJavaScriptApplicationInput,
+  JavaScriptApplicationAnalysisResult,
 } from "../../domain/javascript/javascriptApplicationAnalysis.js";
 import { JAVASCRIPT_APPLICATION_PROVIDER } from "../../domain/investigationProviders.js";
 import { freezeOwnedJsonSnapshotSteps } from "../../domain/immutableJson.js";
@@ -55,11 +54,7 @@ export const createOwnedJavaScriptApplicationEvidenceCooperatively = async (
     ),
     signal,
   );
-  const owned = rememberOwnedApplicationGraphEvidence(evidence, snapshot);
-  await completeJavaScriptAnalysisSteps(
-    admitSealedOwnedJavaScriptApplicationResultSteps(snapshot),
-  );
-  return owned;
+  return rememberOwnedApplicationGraphEvidence(evidence, snapshot);
 };
 
 const reportEvidencePhase = (

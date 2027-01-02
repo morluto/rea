@@ -1,3 +1,4 @@
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { createHash, type Hash } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
@@ -12,6 +13,7 @@ import {
   truncatedInput,
   unsupportedInput,
 } from "../domain/parseFailure.js";
+import { fixedCeilingConstraint } from "../domain/analysisErrorCore.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
@@ -20,22 +22,19 @@ import {
   ArtifactReaderFailure,
   assertArtifactReadActive,
   throwZipPackageFailure,
+  zipPackageConstraint,
   ZipArtifactReader,
   type ArtifactEntry,
 } from "../resources/index.js";
 import {
   MODEL_FORMAT,
   MODEL_HEADER_BYTES,
-  MODEL_REPORT_BYTES,
   modelCapacityFailure,
   ModelReportBudget,
   rejectForeignZip,
   rejectModel,
 } from "./ModelFormat.js";
-import {
-  operationZipMemberCount,
-  zipMemberCountConstraint,
-} from "../config/artifactMemberCount.js";
+import { runtimeArtifactMemberCount } from "../config/artifactMemberCount.js";
 import {
   pickleFacts,
   placeTensors,
@@ -53,7 +52,7 @@ import {
   PickleWork,
   type PickleBudgets,
   type PickleNode,
-} from "./PickleWalker.js";
+} from "../domain/pickle/PickleWalker.js";
 
 export interface PickleArtifact {
   readonly format: "pytorch-zip" | "pytorch-legacy" | "pickle";
@@ -242,12 +241,12 @@ export const readPickleFile = async (
   size: number,
   full: boolean,
   budgets: PickleBudgets,
+  budget: ModelReportBudget,
   signal: AbortSignal | undefined,
   retain: RetainPickleFacts,
 ): Promise<PickleArtifact> => {
-  const budget = new ModelReportBudget();
   const prefix = new FilePrefix(file, size, signal);
-  const work = new PickleWork(budgets, budget);
+  const work = new PickleWork(budgets, MODEL_FORMAT, budget);
   const streams: WalkedStream[] = [];
   const walk = async (start: number, role: WalkedStream["role"]) => {
     const walker = new PickleWalker({ fileOffset: start, member: null }, work);
@@ -343,7 +342,11 @@ export const readPickleFile = async (
         throw truncatedInput(
           MODEL_FORMAT,
           `Legacy storage ${key} element count at file offset ${String(position)} is truncated`,
-          { offset: position },
+          {
+            offset: position,
+            field: "storage_count",
+            extent: { availableBytes: size - position, requiredBytes: 8 },
+          },
         );
       const countBytes = await prefix.readAt(position, 8);
       const elements = new BinaryReader(countBytes, true, MODEL_FORMAT).word(
@@ -360,12 +363,24 @@ export const readPickleFile = async (
           { offset: position },
         );
       const bytes = elements * BigInt(itemsize);
-      const end = BigInt(position) + 8n + bytes;
+      const recordBytes = 8n + bytes;
+      const end = BigInt(position) + recordBytes;
       if (end > BigInt(size))
         throw truncatedInput(
           MODEL_FORMAT,
           `Legacy storage ${key} at file offset ${String(position)} extends past the end of the file`,
-          { offset: position },
+          {
+            offset: position,
+            field: "storage_record",
+            ...(recordBytes <= BigInt(Number.MAX_SAFE_INTEGER)
+              ? {
+                  extent: {
+                    availableBytes: size - position,
+                    requiredBytes: Number(recordBytes),
+                  },
+                }
+              : {}),
+          },
         );
       records.set(key, {
         record: null,
@@ -497,18 +512,16 @@ export const readPytorchZip = async (
   size: number,
   full: boolean,
   budgets: PickleBudgets,
+  budget: ModelReportBudget,
   signal: AbortSignal | undefined,
   retain: RetainPickleFacts,
 ): Promise<PickleArtifact> => {
-  const memberCount = operationZipMemberCount(process.env);
-  const reader = new ZipArtifactReader(
-    path,
-    "zip",
-    MODEL_REPORT_BYTES,
-    source,
-    undefined,
-    memberCount.value,
-  );
+  const memberCount = runtimeArtifactMemberCount(process.env);
+  const reader = new ZipArtifactReader(path, "zip", {
+    maximumMetadataReadBytes: budget.maximum,
+    admitted: source,
+    memberCount: memberCount.value,
+  });
   try {
     return await readPytorchArchive(
       reader,
@@ -516,15 +529,29 @@ export const readPytorchZip = async (
       size,
       full,
       budgets,
+      budget,
       signal,
       retain,
     );
   } catch (cause) {
-    const count =
-      cause instanceof ArtifactReaderFailure
-        ? zipMemberCountConstraint(MODEL_OPERATION, cause, memberCount)
-        : undefined;
-    if (count !== undefined) throw count;
+    if (cause instanceof ArtifactReaderFailure && cause.reason === "limit") {
+      const refusal = zipPackageConstraint(
+        MODEL_OPERATION,
+        cause,
+        memberCount,
+        fixedAllowanceOptions(
+          "The PyTorch ZIP expansion allowance (derived from the archive size)",
+          "parser",
+        ).fixedAllowance,
+      );
+      if (refusal !== undefined) throw refusal;
+      throw budget.exceeded(
+        "The PyTorch ZIP directory needs more memory than",
+        {
+          cause,
+        },
+      );
+    }
     if (
       cause instanceof ArtifactReaderFailure &&
       cause.reason === "unavailable"
@@ -540,16 +567,30 @@ export const readPytorchZip = async (
   }
 };
 
+const addUniqueModelMember = (
+  entries: Map<string, ArtifactEntry>,
+  key: string,
+  entry: ArtifactEntry,
+): void => {
+  const previous = entries.get(key);
+  if (previous !== undefined)
+    rejectModel(
+      `PyTorch archive records ${JSON.stringify(previous.sourcePath ?? previous.path)} and ${JSON.stringify(entry.sourcePath ?? entry.path)} share the logical path ${JSON.stringify(entry.path)}`,
+      { field: entry.path },
+    );
+  entries.set(key, entry);
+};
+
 const readPytorchArchive = async (
   reader: ZipArtifactReader,
   source: StableRegularFileDescriptor,
   size: number,
   full: boolean,
   budgets: PickleBudgets,
+  budget: ModelReportBudget,
   signal: AbortSignal | undefined,
   retain: RetainPickleFacts,
 ): Promise<PickleArtifact> => {
-  const budget = new ModelReportBudget();
   const files: ArtifactEntry[] = [];
   const dataEntries: ArtifactEntry[] = [];
   for await (const entry of reader.entries(signal))
@@ -577,6 +618,7 @@ const readPytorchArchive = async (
   ) =>
     records.push({ name: entry.path, role, bytes: entry.declaredSize, value });
   const storageEntries = new Map<string, ArtifactEntry>();
+  const scalarEntries = new Map<string, ArtifactEntry>();
   const values = new Map<RecordRole, string | null>();
   let bytesRead = 0;
   for (const entry of files) {
@@ -585,11 +627,16 @@ const readPytorchArchive = async (
       : undefined;
     const role = relative === undefined ? "other" : recordRole(relative);
     if (role === "storage") {
-      storageEntries.set(relative!.slice("data/".length), entry);
+      addUniqueModelMember(
+        storageEntries,
+        relative!.slice("data/".length),
+        entry,
+      );
       continue;
     }
     let value: string | null = null;
     if (role !== "data-pickle" && role !== "other") {
+      addUniqueModelMember(scalarEntries, entry.path, entry);
       if ((entry.declaredSize ?? Infinity) <= RECORD_TEXT_BYTES) {
         const bytes = await readMember(
           reader,
@@ -620,7 +667,7 @@ const readPytorchArchive = async (
     signal,
   );
   bytesRead += dataEntry.compressedSize ?? pickleBytes.length;
-  const work = new PickleWork(budgets, budget);
+  const work = new PickleWork(budgets, MODEL_FORMAT, budget);
   const data = new PickleWalker(
     { fileOffset: null, member: dataEntry.path },
     work,

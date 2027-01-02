@@ -71,7 +71,7 @@ export interface BinaryTargetErrorOptions extends AnalysisErrorOptions {
     | "load_selection_rejected"
     | BundleTargetConstraint
     | "debug_companion_rejected";
-  readonly field?: LoadSelectionIssue["field"];
+  readonly field?: LoadSelectionIssue["field"] | "function_bounds_path";
   readonly infoPlist?: string;
   readonly probedPaths?: readonly string[];
   readonly observedContent?: BinaryTargetObservedContent;

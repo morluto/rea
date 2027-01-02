@@ -1051,11 +1051,12 @@ it("keeps a write answered with no body as a tool whatever its content type, but
   ]);
 });
 
-it("keeps opaque or redacted empty response text unknown when selecting bodiless writes", () => {
+it("keeps opaque, redacted or contradicted empty response text unknown when selecting bodiless writes", () => {
   const capture = syntheticCapture([
     ["POST", "https://s.test/opaque/1", "text/html"],
     ["POST", "https://s.test/hidden/1", "text/html"],
     ["POST", "https://s.test/base64/1", "text/html"],
+    ["POST", "https://s.test/disagrees/1", "text/html"],
   ]);
   for (const [index, record] of capture.records.entries()) {
     record.reported = {
@@ -1064,9 +1065,9 @@ it("keeps opaque or redacted empty response text unknown when selecting bodiless
         status: 200,
         content: {
           mimeType: "text/html",
-          text: "",
+          text: index === 3 ? "bm90IGVtcHR5" : "",
           ...(index === 0 ? { encoding: "opaque" } : {}),
-          ...(index === 2 ? { encoding: "base64" } : {}),
+          ...(index >= 2 ? { encoding: "base64" } : {}),
         },
       },
     };
@@ -1078,7 +1079,7 @@ it("keeps opaque or redacted empty response text unknown when selecting bodiless
           scope: "property-name",
         },
       ];
-    if (index === 2)
+    if (index >= 2)
       record.binary_fields = [
         {
           pointer: "/response/content/text",
@@ -1094,6 +1095,7 @@ it("keeps opaque or redacted empty response text unknown when selecting bodiless
   const projected = manifest([], capture);
   expect(projected.tools.map(line)).toEqual(["POST /base64/{numeric}"]);
   expect(projected.excluded.map((entry) => entry.path_template)).toEqual([
+    "/disagrees/{numeric}",
     "/hidden/{numeric}",
     "/opaque/{numeric}",
   ]);

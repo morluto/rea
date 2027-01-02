@@ -4,16 +4,19 @@ import {
   readAdmittedRange,
   type StableArtifactHandle,
 } from "../resources/index.js";
+import { NonzeroByteCounts } from "../domain/nonzeroByteCounts.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import {
   decodeLimit,
   malformedInput,
+  ParseFailureError,
   truncatedInput,
 } from "../domain/parseFailure.js";
 import type {
   ErlangBeam,
   InspectErlangBeamInput,
 } from "../domain/erlang/beam.js";
+import { openBeamForm } from "./BeamCompression.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
@@ -48,7 +51,7 @@ const requireRange = (
   if (!isSafeByteRange(offset, length) || offset > boundary - length)
     failTruncated(
       detail ??
-        `BEAM range ${String(offset)} + ${String(length)} leaves the artifact.`,
+        `BEAM range ${String(offset)} + ${String(length)} leaves the module.`,
       {
         offset,
         field,
@@ -248,15 +251,65 @@ interface RetainedBeamChunk {
   readonly offset: number;
 }
 
-const buildErlangBeamReport = (
-  fileSize: number,
-  formSize: number,
+const beamLimitations = (
+  paddingLimitations: readonly string[],
   formEnd: number,
-  chunks: ErlangBeam["chunks"],
-  payloads: ReadonlyMap<string, RetainedBeamChunk>,
+  trailingBytes: number,
+  tableTails: readonly (readonly [string | null, number])[],
+) => {
+  const unexamined: string[] = [...paddingLimitations];
+  if (trailingBytes > 0)
+    unexamined.push(
+      `The declared FOR1 form ends at offset ${String(formEnd)}; ${String(trailingBytes)} trailing ${trailingBytes === 1 ? "byte was" : "bytes were"} not examined.`,
+    );
+  for (const [name, extra] of tableTails) {
+    if (extra > 0)
+      unexamined.push(
+        `The selected ${name} table has ${String(extra)} trailing ${extra === 1 ? "byte that was" : "bytes that were"} not examined.`,
+      );
+  }
+  return unexamined;
+};
+
+export const parseErlangBeamFromHandle = async (
+  stored: StableArtifactHandle,
   artifact: ErlangBeam["artifact"],
   input: InspectErlangBeamInput,
-): ErlangBeam => {
+): Promise<ErlangBeam> => {
+  const form = await openBeamForm(stored, input);
+  try {
+    return await parseBeamForm(form, artifact, input);
+  } catch (cause) {
+    if (
+      form.decompressed === undefined ||
+      !(cause instanceof ParseFailureError)
+    )
+      throw cause;
+    const failure = cause.failure;
+    throw new ParseFailureError(
+      {
+        ...failure,
+        detail: `Decompressed BEAM module. ${failure.detail}`,
+        ...(failure.offset === undefined
+          ? {}
+          : { offsetSpace: "decompressed" }),
+      },
+      { cause },
+    );
+  }
+};
+
+const parseBeamForm = async (
+  {
+    handle,
+    decompressed,
+    limitations: storageLimitations,
+  }: Awaited<ReturnType<typeof openBeamForm>>,
+  artifact: ErlangBeam["artifact"],
+  input: InspectErlangBeamInput,
+): Promise<ErlangBeam> => {
+  const { formSize, formEnd, chunks, payloads, paddingLimitations } =
+    await readBeamLayout(handle, input);
   const utf8AtomChunk = payloads.get("AtU8");
   const legacyAtomChunk = payloads.get("Atom");
   const atomTable =
@@ -319,26 +372,20 @@ const buildErlangBeamReport = (
   }));
   const codeChunk = payloads.get("Code");
   const code = codeChunk === undefined ? null : parseCode(codeChunk);
-  const trailingBytes = fileSize - formEnd;
-  const unexamined: string[] = [];
-  if (trailingBytes > 0)
-    unexamined.push(
-      `The declared FOR1 form ends at offset ${String(formEnd)}; ${String(trailingBytes)} trailing ${trailingBytes === 1 ? "byte was" : "bytes were"} not examined.`,
-    );
+  const trailingBytes = handle.size - formEnd;
   const tableTails = [
     [atomTable?.format ?? null, atomTable?.trailingBytes ?? 0],
     ["ExpT", exportTable?.trailingBytes ?? 0],
     ["ImpT", importTable?.trailingBytes ?? 0],
     ["FunT", lambdaTable?.trailingBytes ?? 0],
   ] as const;
-  for (const [name, extra] of tableTails) {
-    if (extra > 0)
-      unexamined.push(
-        `The selected ${name} table has ${String(extra)} trailing ${extra === 1 ? "byte that was" : "bytes that were"} not examined.`,
-      );
-  }
+  const unexamined = [
+    ...storageLimitations,
+    ...beamLimitations(paddingLimitations, formEnd, trailingBytes, tableTails),
+  ];
   return {
     artifact,
+    ...(decompressed === undefined ? {} : { decompressed }),
     form: { location: { offset: 0, bytes: formEnd }, size: formSize },
     chunks,
     atoms,
@@ -359,8 +406,7 @@ const buildErlangBeamReport = (
 };
 
 const streamChunkDigest = async (
-  handle: StableArtifactHandle,
-  payloadOffset: number,
+  read: StableArtifactHandle["readRange"],
   size: number,
   retainPrefixBytes: number,
 ): Promise<{ readonly sha256: string; readonly prefix: Buffer }> => {
@@ -368,12 +414,7 @@ const streamChunkDigest = async (
   const prefix = Buffer.alloc(Math.min(size, retainPrefixBytes));
   for (let offset = 0; offset < size; offset += STREAM_CHUNK_BYTES) {
     const length = Math.min(STREAM_CHUNK_BYTES, size - offset);
-    const part = await readAdmittedRange(
-      "BEAM",
-      handle,
-      payloadOffset + offset,
-      length,
-    );
+    const part = await read(offset, length);
     hash.update(part);
     if (offset < prefix.length)
       part.copy(
@@ -386,11 +427,7 @@ const streamChunkDigest = async (
   return { sha256: hash.digest("hex"), prefix };
 };
 
-export const parseErlangBeamFromHandle = async (
-  handle: StableArtifactHandle,
-  artifact: ErlangBeam["artifact"],
-  input: InspectErlangBeamInput,
-): Promise<ErlangBeam> => {
+const readFormSize = async (handle: StableArtifactHandle): Promise<number> => {
   const magic = handle.prefix.subarray(0, Math.min(4, handle.size));
   if (!magic.equals(FOR1_MAGIC.subarray(0, magic.length)))
     fail("Expected a FOR1 IFF container.");
@@ -406,9 +443,18 @@ export const parseErlangBeamFromHandle = async (
   requireRange(handle.size, 8, formSize, "form");
   if (header.subarray(8, 12).toString("latin1") !== "BEAM")
     fail("Expected a BEAM form type.");
+  return formSize;
+};
+
+const readBeamLayout = async (
+  handle: StableArtifactHandle,
+  input: InspectErlangBeamInput,
+) => {
+  const formSize = await readFormSize(handle);
   const formEnd = 8 + formSize;
   const chunks: ErlangBeam["chunks"] = [];
   const payloads = new Map<string, RetainedBeamChunk>();
+  const paddingLimitations: string[] = [];
   let at = 12;
   while (at < formEnd) {
     requireRange(
@@ -432,19 +478,33 @@ export const parseErlangBeamFromHandle = async (
         { name: "max_chunks", maximum: input.max_chunks },
       );
     const name = chunkHeader.subarray(0, 4).toString("latin1");
+    const padding = padded - payloadOffset - size;
+    const read = async (offset: number, length: number) => {
+      const tail = offset + length === size ? padding : 0;
+      const bytes = await readAdmittedRange(
+        "BEAM",
+        handle,
+        payloadOffset + offset,
+        length + tail,
+      );
+      if (tail === 0) return bytes;
+      const counts = new NonzeroByteCounts();
+      counts.observe(bytes.subarray(length), payloadOffset + size);
+      if (counts.firstNonzero !== undefined)
+        paddingLimitations.push(
+          `BEAM chunk at offset ${String(at)} (${name}) has ${String(counts.nonzeroBytes)} nonzero padding ${counts.nonzeroBytes === 1 ? "byte" : "bytes"} in its ${String(tail)}-byte alignment padding (first at offset ${String(counts.firstNonzero)}). Those bytes were not decoded.`,
+        );
+      return bytes.subarray(0, length);
+    };
     let sha256: string;
     let payload: Buffer | undefined;
     if (RETAINED_TABLE_CHUNKS.has(name)) {
-      payload =
-        size === 0
-          ? Buffer.alloc(0)
-          : await readAdmittedRange("BEAM", handle, payloadOffset, size);
+      payload = size === 0 ? Buffer.alloc(0) : await read(0, size);
       sha256 = sha256Hex(payload);
     } else {
       const isCode = name === "Code";
       const streamed = await streamChunkDigest(
-        handle,
-        payloadOffset,
+        read,
         size,
         isCode ? CODE_HEADER_BYTES : 0,
       );
@@ -465,13 +525,5 @@ export const parseErlangBeamFromHandle = async (
     });
     at = padded;
   }
-  return buildErlangBeamReport(
-    handle.size,
-    formSize,
-    formEnd,
-    chunks,
-    payloads,
-    artifact,
-    input,
-  );
+  return { formSize, formEnd, chunks, payloads, paddingLimitations };
 };

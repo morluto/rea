@@ -61,4 +61,4 @@ export const readJvmMemberPage = (
         "The admitted JVM class structure could not be read.",
       );
     return page.result();
-  });
+  }, signal);

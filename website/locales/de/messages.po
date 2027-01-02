@@ -9979,17 +9979,17 @@ msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "Nach oben"
 
-#: website/public/assets/main.js:319
+#: website/public/assets/main.js:331
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr "Abschnitt als Markdown kopieren"
 
-#: website/public/assets/main.js:346
+#: website/public/assets/main.js:358
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr "Manuell kopieren"
 
-#: website/public/assets/main.js:121 website/public/assets/main.js:331
+#: website/public/assets/main.js:121 website/public/assets/main.js:343
 msgctxt "runtime"
 msgid "Copied"
 msgstr "Kopiert"
@@ -15833,18 +15833,6 @@ msgctxt "shared"
 msgid "{ph0}MIT license{ph1}"
 msgstr "{ph0}MIT-Lizenz{ph1}"
 
-#: website/public/get-started/index.html:1623
-msgctxt "page:get-started/index.html"
-msgid ""
-"On macOS or Linux, prepare Node.js first. Review an installer from a release"
-" tag before running it. This example uses 6.10.1. The default-branch script "
-"tracks main and is not a pinned release."
-msgstr ""
-"Bereiten Sie unter macOS oder Linux zuerst Node.js vor. Prüfen Sie ein "
-"Installationsskript aus einem Release-Tag, bevor Sie es ausführen. Dieses "
-"Beispiel verwendet 6.10.1. Das Skript des Standardbranches folgt main und "
-"ist nicht auf ein bestimmtes Release festgelegt."
-
 #: website/public/first-investigation/index.html:6
 msgctxt "page:first-investigation/index.html"
 msgid "How to Reverse Engineer an App with AI: Your First Try — REA"
@@ -18664,17 +18652,17 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "Anleitungen durchsuchen"
 
-#: website/public/assets/guide-search.js:105
+#: website/public/assets/guide-search.js:110
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "Keine passenden Anleitungen"
 
-#: website/public/assets/guide-search.js:112
+#: website/public/assets/guide-search.js:117
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "Suche in Anleitungen nicht verfügbar"
 
-#: website/public/assets/guide-search.js:100
+#: website/public/assets/guide-search.js:105
 #, python-brace-format
 msgctxt "runtime"
 msgid "Results ({count})"
@@ -18779,6 +18767,31 @@ msgstr ""
 msgctxt "page:guides/javascript/index.html"
 msgid "Trace the export channel"
 msgstr "Exportkanal verfolgen"
+
+#. {ph0}: <code>latest</code>
+#: website/public/get-started/index.html:1623
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"On macOS or Linux, prepare Node.js first. Review an installer from a release"
+" tag before running it. This example uses {ph0}. The default-branch script "
+"tracks main and is not a pinned release."
+msgstr ""
+"Bereiten Sie unter macOS oder Linux zuerst Node.js vor. Prüfen Sie ein "
+"Installationsskript aus einem Release-Tag, bevor Sie es ausführen. Dieses "
+"Beispiel verwendet {ph0}. Das Skript des Standardbranches folgt main und ist"
+" nicht auf ein bestimmtes Release festgelegt."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "On macOS or Linux, prepare Node.js first. Review an installer from a release"
+#~ " tag before running it. This example uses 6.10.1. The default-branch script "
+#~ "tracks main and is not a pinned release."
+#~ msgstr ""
+#~ "Bereiten Sie unter macOS oder Linux zuerst Node.js vor. Prüfen Sie ein "
+#~ "Installationsskript aus einem Release-Tag, bevor Sie es ausführen. Dieses "
+#~ "Beispiel verwendet 6.10.1. Das Skript des Standardbranches folgt main und "
+#~ "ist nicht auf ein bestimmtes Release festgelegt."
 
 #~ msgctxt "page:get-started/index.html"
 #~ msgid "Client"

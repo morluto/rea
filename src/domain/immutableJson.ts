@@ -68,15 +68,17 @@ export const immutableJsonSnapshotMember = (
   return member;
 };
 
-export const canBorrowParsedJsonSnapshot = <Parsed>(
+export function* canBorrowParsedJsonSnapshotSteps(
   source: unknown,
-  parsed: Parsed,
-): source is Parsed => {
+  parsed: unknown,
+  propertiesPerStep = 4096,
+): Generator<void, boolean> {
   if (!isImmutableJsonSnapshot(source)) return false;
   if (Object.is(source, parsed)) return true;
   const pending: unknown[] = [source, parsed];
   const compared = new Map<object, object>();
   const targets = new Set<object>();
+  let examined = 0;
   while (pending.length > 0) {
     const right = pending.pop();
     const left = pending.pop();
@@ -106,6 +108,10 @@ export const canBorrowParsedJsonSnapshot = <Parsed>(
     const keys = Reflect.ownKeys(left);
     if (keys.length !== Reflect.ownKeys(right).length) return false;
     for (const key of keys) {
+      if (examined++ === propertiesPerStep) {
+        examined = 1;
+        yield;
+      }
       if (typeof key !== "string") return false;
       const a = Object.getOwnPropertyDescriptor(left, key);
       const b = Object.getOwnPropertyDescriptor(right, key);
@@ -125,7 +131,14 @@ export const canBorrowParsedJsonSnapshot = <Parsed>(
     }
   }
   return true;
-};
+}
+
+export const canBorrowParsedJsonSnapshot = <Parsed>(
+  source: unknown,
+  parsed: Parsed,
+): source is Parsed =>
+  canBorrowParsedJsonSnapshotSteps(source, parsed, Infinity).next().value ===
+  true;
 
 const visitSnapshotEntry = (
   entry: SnapshotEntry,

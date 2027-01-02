@@ -5,6 +5,8 @@ export interface DevelopmentTestRequest {
   readonly dryRun: boolean;
 }
 
+export function unrelatedTestBaseMessage(base: string): string;
+
 export function parseDevelopmentTestRequest(
   mode: string,
   arguments_: readonly string[],

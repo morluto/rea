@@ -945,6 +945,39 @@ describe("keyed archive class identity", () => {
     ]);
   });
 
+  it("keeps an authored className apart from the archive's class", () => {
+    const $class = { CF$UID: 4 };
+    const { graph } = analyzeDocument("Main.nib", "nib", {
+      $archiver: "NSKeyedArchiver",
+      $version: 100000,
+      $objects: [
+        "$null",
+        { $class, className: "StoredLabel", title: "descriptor first" },
+        { className: "StoredLabel", title: "field first", $class },
+        { $class, title: "without authored className" },
+        {
+          $classname: "ArchiveProbeView",
+          $classes: ["ArchiveProbeView", "NSObject"],
+        },
+      ],
+      $top: { root: { CF$UID: 1 } },
+    });
+    const facts = {
+      interface_builder_object_id: expect.any(String),
+      class_name: "ArchiveProbeView",
+    };
+
+    expect(
+      graph.nodes
+        .filter(({ kind }) => kind === "view")
+        .map(({ attributes }) => attributes),
+    ).toEqual([
+      { ...facts, className: "StoredLabel", title: "descriptor first" },
+      { ...facts, className: "StoredLabel", title: "field first" },
+      { ...facts, title: "without authored className" },
+    ]);
+  });
+
   it("preserves a malformed class UID without inferring a connector", () => {
     const parsed = parseInterfaceBuilderRecords({
       $archiver: "NSKeyedArchiver",

@@ -1,4 +1,4 @@
-import { logCliResult, cliOutcomeFromProjection } from "../cliLogging.js";
+import { logCliResult, cliOutcomeFromResult } from "../cliLogging.js";
 import { z } from "zod";
 
 import { ArtifactResourceScope } from "../resources/index.js";
@@ -59,7 +59,7 @@ export const registerAnalysisViewCommands = (
       "Inspect a local Evidence bundle completely, as optionally paged discovery metadata, as a page of selected complete records, or as direct-link and retained-closure membership and direct referrers.",
     args: z.object({
       inputJson: jsonInputArgument(
-        `JSON or JSON file with absolute path, detail, optional source-record filters, summary/records/links offset/limit, and links traversal/linked_evidence_id/link_status (default all with a linked ID, otherwise missing). ${evidenceProcedureFilterGuidance}`,
+        `JSON or JSON file with absolute path, detail, optional source-record filters, summary/records/links offset/limit/compact, and links traversal/linked_evidence_id/link_status (default all with a linked ID, otherwise missing). ${evidenceProcedureFilterGuidance}`,
         inspectEvidenceBundleCliInputSchema,
       ),
     }),
@@ -97,6 +97,7 @@ export const registerAnalysisViewCommands = (
     logger,
     contractNamed(ANALYSIS_VIEW_TOOL_CONTRACTS, "inspect_analysis_view"),
     {
+      result: "contract",
       description:
         "Project a selected view of completed Evidence JSON for a supported analysis operation. For inventory rows, use --format csv or --format tsv with --filter-output normalized_result.items and --columns logical_path,artifact_id (if those fields are included in the view).",
       document: "Inline workflow JSON or JSON file path",
@@ -134,7 +135,7 @@ export const registerAnalysisViewCommands = (
         signal,
       );
       if (result.ok) await renewReadRetainedEvidence(document, bundlePath);
-      return cliOutcomeFromProjection(
+      return cliOutcomeFromResult(
         result,
         bundlePath === undefined ? "Application workflow failed" : undefined,
       );

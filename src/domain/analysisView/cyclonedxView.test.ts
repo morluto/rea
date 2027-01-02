@@ -867,34 +867,49 @@ it("keeps missing Rust metadata unknown instead of an empty inventory", () => {
   expect(view.document.dependencies).toBeUndefined();
 });
 
-it("refuses a CycloneDX view of a parent that is neither Go nor Rust", () => {
-  const evidence = createEvidence(
-    unknownTarget("not-observed"),
-    { id: "layout", name: "Layout", version: "1" },
-    {
-      operation: "inspect_binary_layout",
-      parameters: {},
-      result: { artifact: { path: "/artifacts/other" } },
-      confidence: "observed",
-    },
-  );
-  const result = projectAnalysisView(
-    {
-      evidenceId: evidence.evidence_id,
-      operation: evidence.operation,
-      predicateType: evidence.predicate_type,
-      normalizedResult: evidence.normalized_result,
-      limitations: [],
-    },
-    VIEW,
-  );
-  expect(result.ok).toBe(false);
-  if (result.ok) throw new Error("Expected an unsupported parent");
-  expect(result.error).toBeInstanceOf(AnalysisTargetFailureError);
-  expect(result.error.message).toContain(
-    "inspect_go_binary or inspect_rust_binary",
-  );
-});
+it.each([
+  {
+    result: { artifact: { path: "/artifacts/other" } },
+    path: "/artifacts/other",
+  },
+  {
+    result: { input_path: "/artifacts/layout-input" },
+    path: "/artifacts/layout-input",
+  },
+])(
+  "refuses a CycloneDX view of a parent that is neither Go nor Rust, naming $path",
+  ({ result: parent, path }) => {
+    const evidence = createEvidence(
+      unknownTarget("not-observed"),
+      { id: "layout", name: "Layout", version: "1" },
+      {
+        operation: "inspect_binary_layout",
+        parameters: {},
+        result: parent,
+        confidence: "observed",
+      },
+    );
+    const result = projectAnalysisView(
+      {
+        evidenceId: evidence.evidence_id,
+        operation: evidence.operation,
+        predicateType: evidence.predicate_type,
+        normalizedResult: evidence.normalized_result,
+        limitations: [],
+      },
+      VIEW,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("Expected an unsupported parent");
+    expect(result.error).toBeInstanceOf(AnalysisTargetFailureError);
+    if (!(result.error instanceof AnalysisTargetFailureError))
+      throw result.error;
+    expect(result.error.path).toBe(path);
+    expect(result.error.message).toContain(
+      "inspect_go_binary or inspect_rust_binary",
+    );
+  },
+);
 
 it("keeps a local Go path unknown and retains a module identity", () => {
   const report = completeGoReport({
@@ -1223,34 +1238,6 @@ it("keeps a Go dependency whose Package URL matches the main module", () => {
     { ref: view.document.metadata.component["bom-ref"], dependsOn: [purl] },
     { ref: purl, dependsOn: [`${purl}#1`] },
   ]);
-});
-
-it("names the parent input path when CycloneDX has no artifact path", () => {
-  const evidence = createEvidence(
-    unknownTarget("not-observed"),
-    { id: "layout", name: "Layout", version: "1" },
-    {
-      operation: "inspect_binary_layout",
-      parameters: {},
-      result: { input_path: "/artifacts/layout-input" },
-      confidence: "observed",
-    },
-  );
-  const result = projectAnalysisView(
-    {
-      evidenceId: evidence.evidence_id,
-      operation: evidence.operation,
-      predicateType: evidence.predicate_type,
-      normalizedResult: evidence.normalized_result,
-      limitations: [],
-    },
-    VIEW,
-  );
-  expect(result.ok).toBe(false);
-  if (result.ok) throw new Error("Expected an unsupported parent");
-  expect(result.error).toBeInstanceOf(AnalysisTargetFailureError);
-  if (!(result.error instanceof AnalysisTargetFailureError)) throw result.error;
-  expect(result.error.path).toBe("/artifacts/layout-input");
 });
 
 it("checks the CycloneDX parent subject after the Go summary caches report facts", () => {

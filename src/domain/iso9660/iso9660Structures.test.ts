@@ -15,7 +15,8 @@ import {
   parseIso9660DirectoryExtent,
   type Iso9660DirectoryStep,
 } from "./iso9660Structures.js";
-import { groupIso9660Members, iso9660PathSegment } from "./iso9660Members.js";
+import { imagePathSegment } from "../imagePathSegment.js";
+import { groupIso9660Members } from "./iso9660Members.js";
 
 const directoryLink = (block: number) => ({
   extentLocation: block,
@@ -82,6 +83,35 @@ it("accepts a volume partition descriptor and rejects reserved types", () => {
   }
 });
 
+it.each([
+  { joliet: false, label: "primary", index: 0 },
+  { joliet: true, label: "Joliet supplementary", index: 1 },
+])(
+  "reports the reserved bytes of the $label volume descriptor",
+  ({ joliet, label, index }) => {
+    const { bytes, layout } = buildIso9660Image({ joliet });
+    const base = layout.primaryDescriptor + index * ISO9660_SECTOR_BYTES;
+    const clean = descriptors(bytes);
+    if (!clean.ok) throw clean.error;
+    bytes.fill(0x55, base + 883, base + 1395);
+    expect(descriptors(bytes)).toEqual(clean);
+
+    bytes[base + 882] = 1;
+    bytes[base + 1395] = 2;
+    bytes[base + ISO9660_SECTOR_BYTES - 1] = 3;
+    const changed = descriptors(bytes);
+    if (!changed.ok) throw changed.error;
+    expect(changed.value).toEqual({
+      ...clean.value,
+      treeCoverage: "unknown",
+      limitations: [
+        `3 nonzero byte(s) in the ISO 9660 ${label} volume descriptor reserved fields, the first at offset ${String(base + 882)}, were not interpreted.`,
+        ...clean.value.limitations,
+      ],
+    });
+  },
+);
+
 it("accepts identical primary recordings and rejects a conflicting root", () => {
   const { bytes, layout } = buildIso9660Image({ joliet: true });
   const first = layout.primaryDescriptor;
@@ -147,6 +177,26 @@ it("rejects an unsupported El Torito boot record version", () => {
   });
 });
 
+it.each([0, 1])(
+  "rejects an El Torito catalog %i sectors past the volume boundary even with trailing data",
+  (past) => {
+    const { bytes, layout } = buildIso9660Image({ elTorito: true });
+    const volumeBlocks = bytes.readUInt32LE(layout.primaryDescriptor + 80);
+    const offset = layout.primaryDescriptor + ISO9660_SECTOR_BYTES + 71;
+    bytes.writeUInt32LE(volumeBlocks + past, offset);
+    const image = Buffer.concat([
+      bytes,
+      Buffer.alloc(2 * ISO9660_SECTOR_BYTES),
+    ]);
+    expect(descriptors(image)).toMatchObject({
+      ok: false,
+      error: {
+        failure: { kind: "malformed", offset, field: "boot_catalog_sector" },
+      },
+    });
+  },
+);
+
 it("validates repeated El Torito boot records", () => {
   const { bytes, layout } = buildIso9660Image({ elTorito: true, joliet: true });
   const first = layout.primaryDescriptor + ISO9660_SECTOR_BYTES;
@@ -172,6 +222,20 @@ it("validates repeated El Torito boot records", () => {
     ok: false,
     error: { failure: { offset: second + 71, field: "boot_catalog_sector" } },
   });
+
+  const volumeBlocks = bytes.readUInt32LE(layout.primaryDescriptor + 80);
+  bytes.writeUInt32LE(volumeBlocks, first + 71);
+  bytes.writeUInt32LE(volumeBlocks, second + 71);
+  expect(descriptors(bytes)).toMatchObject({
+    ok: false,
+    error: {
+      failure: {
+        kind: "malformed",
+        offset: first + 71,
+        field: "boot_catalog_sector",
+      },
+    },
+  });
 });
 
 it("ignores a Joliet designation after the start of the escape field", () => {
@@ -185,6 +249,21 @@ it("ignores a Joliet designation after the start of the escape field", () => {
     ok: true,
     value: { jolietLevel: null, jolietRoot: null },
   });
+});
+
+it("reports nonzero bytes after the Joliet escape sequence", () => {
+  const { bytes, layout } = buildIso9660Image({ joliet: true });
+  const sector = layout.primaryDescriptor + ISO9660_SECTOR_BYTES;
+  bytes[sector + 91] = 0x20;
+  const parsed = descriptors(bytes);
+  expect(parsed).toMatchObject({
+    ok: true,
+    value: { jolietLevel: 3, treeCoverage: "unknown" },
+  });
+  if (!parsed.ok) return;
+  expect(parsed.value.limitations).toContain(
+    `1 nonzero byte(s) after the Joliet escape sequence in the supplementary volume descriptor, the first at offset ${String(sector + 91)}, were not interpreted.`,
+  );
 });
 
 it("keeps the primary tree when a Joliet descriptor is not eligible", () => {
@@ -389,6 +468,37 @@ it("decodes both date forms and leaves unrecorded dates null", () => {
   expect(
     decodeIso9660VolumeDate(Buffer.from("0000000000000000\0", "latin1"), 0),
   ).toBeNull();
+});
+
+it("distinguishes directory dates by signed quarter-hour offset and retains unknown dates", () => {
+  const dates = [
+    [124, 2, 29, 3, 4, 5, 4],
+    [124, 2, 29, 3, 4, 5, 4],
+    [124, 2, 29, 3, 4, 5, 252],
+    [123, 2, 29, 3, 4, 5, 252],
+    [123, 2, 29, 3, 4, 5, 252],
+    [124, 2, 29, 3, 4, 5, 4],
+  ];
+  const files = dates.map((_, index) => ({
+    path: `DATE${String(index)}.TXT`,
+    bytes: Buffer.from("date"),
+  }));
+  const { bytes, layout } = buildIso9660Image({ files });
+  files.forEach(({ path }, index) => {
+    bytes.set(dates[index]!, layout.primaryRecords.get(path)! + 18);
+  });
+  expect(
+    recordsOf(rootDirectorySteps(bytes, layout))
+      .slice(2)
+      .map(({ recordingDate }) => recordingDate),
+  ).toEqual([
+    "2024-02-29T03:04:05+01:00",
+    "2024-02-29T03:04:05+01:00",
+    "2024-02-29T03:04:05-01:00",
+    null,
+    null,
+    "2024-02-29T03:04:05+01:00",
+  ]);
 });
 
 it("groups multi-extent records and strips version suffixes", () => {
@@ -690,7 +800,7 @@ it("renames unsafe identifiers deterministically and keeps names unique", () => 
   const used = new Set<string>();
   expect(
     ["a", "..", "a", "x/y", "", "nul\0", "a-2", "é"].map((name, index) =>
-      iso9660PathSegment(name, index, used),
+      imagePathSegment(name, index, used),
     ),
   ).toEqual([
     { segment: "a", renamed: false },
@@ -708,7 +818,7 @@ it("keeps identifiers whose percent escapes are ordinary name characters", () =>
   const used = new Set<string>();
   expect(
     ["report%2F2024.txt", "v1%2e0.txt", "a%5Cb", "a\\b"].map((name, index) =>
-      iso9660PathSegment(name, index, used),
+      imagePathSegment(name, index, used),
     ),
   ).toEqual([
     { segment: "report%2F2024.txt", renamed: false },

@@ -63,7 +63,7 @@ export const clusterArtifactEvidenceCommand = async (input: {
       input.signal,
     );
     return sources.ok
-      ? artifactFamilyClusteringExecution(sources.value)
+      ? await artifactFamilyClusteringExecution(sources.value, input.signal)
       : sources;
   } catch (cause) {
     if (cause instanceof AnalysisError) return err(cause);

@@ -34,6 +34,7 @@ it.skipIf(process.platform !== "linux")(
       path: fixture.path,
       output_directory: fixture.output,
       max_output_bytes: budget,
+      max_output_files: 100,
     });
     expect(outcome).toMatchObject({
       ok: false,

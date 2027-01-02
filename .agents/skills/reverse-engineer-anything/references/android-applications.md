@@ -39,6 +39,8 @@ paths. Prefer `detail: "summary"`; complete Evidence remains retained and
 with exact fields. Global native-pair ambiguity survives class selection.
 Preserve slot/relocation provenance and source coverage: matched means observed
 candidate presence; partial scans do not establish uniqueness or absence.
+The same tool links JNA and UniFFI (Rust) bindings, which have no `Java_*`
+exports: rows with a `jna` field name the library passed to JNA.
 This reads DEX/ELF bytes without loading the APK into the decompiler or executing
 target code. Runtime registration and loading remain unknown. See the
 [JNI guide](https://github.com/morluto/rea/blob/main/docs/guides/android/android-analysis.md#link-native-declarations-to-jni-candidates).

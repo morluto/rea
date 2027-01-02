@@ -1,7 +1,7 @@
 import { GraphQLError, Source, parse, visit, type DocumentNode } from "graphql";
 import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import { fixedAllowanceOptions } from "../fixedAllowanceRemediation.js";
-import { isHostLimitFailure } from "../parseFailure.js";
+import { hostRangeErrorKind } from "../parseFailure.js";
 import {
   API_CONTRACT_OPERATION,
   API_CONTRACT_MAX_FILE_BYTES,
@@ -76,19 +76,36 @@ export const parseGraphqlDocument = (
   } catch (cause) {
     if (cause instanceof GraphQLError)
       throw new GraphqlDocumentRefusal(cause, document, role);
-    if (isHostLimitFailure(cause))
-      throw new AnalysisResourceConstraintError(
-        API_CONTRACT_OPERATION,
-        "memory",
-        "GraphQL parsing exceeded a runtime representation allowance.",
-        { parser: "graphql-js" },
-        {
-          cause,
-          measuredExhaustion: true,
-          remediationAction:
-            "Use a smaller, less deeply nested complete document.",
-        },
-      );
-    throw cause;
+    throw graphqlRuntimeConstraint(cause, role, "parse") ?? cause;
   }
+};
+
+export const graphqlRuntimeConstraint = (
+  cause: unknown,
+  role: GraphqlSource["role"],
+  phase: "parse" | "buildASTSchema",
+): AnalysisResourceConstraintError | undefined => {
+  const limit = hostRangeErrorKind(cause);
+  if (limit === undefined) return undefined;
+  const stage = phase === "parse" ? "parsing" : "schema construction";
+  const input =
+    role === "schema" ? "GraphQL schema" : "GraphQL operations document";
+  const stack = limit === "stack-overflow";
+  return new AnalysisResourceConstraintError(
+    API_CONTRACT_OPERATION,
+    "memory",
+    stack
+      ? `GraphQL ${stage} exceeded the runtime call stack.`
+      : `GraphQL ${stage} exceeded a runtime representation limit.`,
+    null,
+    {
+      cause,
+      diagnostics: { parser: "graphql-js", role, phase, host_limit: limit },
+      measuredExhaustion: true,
+      retryable: false,
+      remediationAction: stack
+        ? `Reduce nesting in the ${input} and retry with a complete document.`
+        : `Use a smaller, complete ${input}.`,
+    },
+  );
 };

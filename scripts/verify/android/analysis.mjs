@@ -13,7 +13,10 @@ import { verifyAndroidCliCancellation } from "./cli-cancellation.mjs";
 import { verifyAndroidMetadata } from "./metadata.mjs";
 import { verifyAndroidClassSearch } from "./class-search.mjs";
 import { verifyAndroidFailureRecovery } from "./failure-recovery.mjs";
-import { verifyAndroidBridgeCatalog } from "./bridge-catalog.mjs";
+import {
+  verifyAndroidBridgeCatalog,
+  verifyAndroidBridgeEarlyEof,
+} from "./bridge-catalog.mjs";
 import { resolveJadxConfigurationInputs } from "../../../dist/android/JadxConfiguration.js";
 import { HOST_PLATFORM } from "../../../dist/platform/HostPlatform.js";
 import { validateVerifierJadxConfiguration } from "../../lib/jadx-configuration-inspection.mjs";
@@ -72,13 +75,15 @@ await verifyAndroidMetadata({
   environment,
   bridge,
 });
-await verifyAndroidBridgeCatalog({
+const bridgeLaunch = {
   java,
   jar: resolve(jar),
   bridge,
   repository,
   jvmArguments,
-});
+};
+await verifyAndroidBridgeCatalog(bridgeLaunch);
+await verifyAndroidBridgeEarlyEof(bridgeLaunch);
 const tasks = [
   {
     name: "inspect_android_package",

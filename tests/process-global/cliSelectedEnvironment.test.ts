@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../support/cli/serveInProcessCli.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -18,14 +19,7 @@ const serve = async (
   cli: ReturnType<typeof createCli>,
   arguments_: string[],
 ) => {
-  let stdout = "";
-  await cli.serve([...arguments_, "--json"], {
-    env: {},
-    stdout: (text) => {
-      stdout += text;
-    },
-    exit: () => undefined,
-  });
+  const { stdout } = await serveInProcessCli(cli, [...arguments_, "--json"]);
   const result: unknown = JSON.parse(stdout);
   return result;
 };

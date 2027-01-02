@@ -97,10 +97,17 @@ const methodDescriptor = (descriptor: string): boolean => {
   return true;
 };
 
+const isScanAllowance = (
+  cause: unknown,
+): cause is BinaryResourceFailure | ElfPointerRelocationFailure =>
+  cause instanceof BinaryResourceFailure ||
+  (cause instanceof ElfPointerRelocationFailure && cause.kind === "limit");
+
 export const inspectAndroidJniLibrary = async (
   bytes: Buffer,
   options: {
     readonly signal?: AbortSignal;
+    readonly jnaSymbols?: ReadonlySet<string>;
     readonly pause?: ZstandardFramePause;
   } = {},
 ): Promise<Result<AndroidJniLibraryFacts, AndroidJniLibraryFailure>> => {
@@ -180,11 +187,16 @@ export const inspectAndroidJniLibrary = async (
         rawExports.coverage.reason ?? "Dynamic export inventory is incomplete",
       );
     for (const [sourceIndex, row] of rawExports.exports.entries()) {
-      if (row.name !== "JNI_OnLoad" && !row.name.startsWith("Java_")) continue;
+      if (
+        row.name !== "JNI_OnLoad" &&
+        !row.name.startsWith("Java_") &&
+        options.jnaSymbols?.has(row.name) !== true
+      )
+        continue;
       if (row.type !== "function") {
         exportsStatus = "partial";
         unknowns.add(
-          "JNI-named non-function or IFUNC exports are not direct implementation addresses",
+          "Non-function or IFUNC exports with a JNI or JNA name are not direct implementation addresses",
         );
         continue;
       }
@@ -197,7 +209,7 @@ export const inspectAndroidJniLibrary = async (
       if (row.version === "unknown") {
         exportsStatus = "partial";
         unknowns.add(
-          "JNI export version applicability is unknown; unresolved versions are not emitted as available bindings",
+          "Export version applicability is unknown; unresolved versions are not emitted as available bindings",
         );
         continue;
       }
@@ -213,7 +225,7 @@ export const inspectAndroidJniLibrary = async (
         ) {
           exportsStatus = "partial";
           unknowns.add(
-            "Some JNI function exports are outside executable file-backed PT_LOAD ranges",
+            "Some JNI or JNA function exports are outside executable file-backed PT_LOAD ranges",
           );
           continue;
         } else throw cause;
@@ -251,8 +263,11 @@ export const inspectAndroidJniLibrary = async (
       overlay = next.value;
     } catch (cause) {
       if (
-        !(cause instanceof ElfPointerRelocationFailure) ||
-        cause.reason !== "unsupported-container"
+        !isScanAllowance(cause) &&
+        !(
+          cause instanceof ElfPointerRelocationFailure &&
+          cause.reason === "unsupported-container"
+        )
       )
         throw cause;
       return ok({
@@ -359,132 +374,144 @@ export const inspectAndroidJniLibrary = async (
       examinedSections = 0,
       examinedSlots = 0,
       entries = 0;
-    if (overlay.pointer_coverage_known) {
-      if (directory.sections.length === 0) {
-        tablesStatus = "unknown";
-        unknowns.add(
-          "ELF section inventory is unavailable; writable-section table coverage is unknown",
-        );
-      }
-      for (const section of directory.sections) {
-        if ((section.flags & 3n) !== 3n || section.size === 0n) continue;
-        active();
-        if (section.compressed || !section.file_backed || section.type === 8) {
-          tablesStatus = "partial";
+    try {
+      if (overlay.pointer_coverage_known) {
+        if (directory.sections.length === 0) {
+          tablesStatus = "unknown";
           unknowns.add(
-            "Allocated writable sections without ordinary file bytes were not scanned; runtime-built tables remain unknown",
+            "ELF section inventory is unavailable; writable-section table coverage is unknown",
           );
-          continue;
         }
-        if (section.size > BigInt(MAXIMUM_SCAN_BYTES - scannedBytes))
-          throw new BinaryResourceFailure(
-            "search",
-            MAXIMUM_SCAN_BYTES,
-            "JNI writable-section scan exceeds the 64 MiB work allowance",
-          );
-        try {
-          mappings.offset(section.address, Number(section.size));
-        } catch (cause) {
+        for (const section of directory.sections) {
+          if ((section.flags & 3n) !== 3n || section.size === 0n) continue;
+          active();
           if (
-            cause instanceof BinaryMappingFailure &&
-            cause.reason === "unmapped"
+            section.compressed ||
+            !section.file_backed ||
+            section.type === 8
           ) {
             tablesStatus = "partial";
             unknowns.add(
-              "Some allocated writable section bytes are not file-backed in PT_LOAD; table coverage there is unknown",
+              "Allocated writable sections without ordinary file bytes were not scanned; runtime-built tables remain unknown",
             );
             continue;
           }
-          throw cause;
-        }
-        scannedBytes += Number(section.size);
-        examinedSections++;
-        let table: AndroidJniLibraryFacts["tables"][number] | undefined;
-        let previousEntry: bigint | undefined;
-        const padding =
-          (BigInt(word) - (section.address % BigInt(word))) % BigInt(word);
-        for (
-          let offset = padding;
-          offset + BigInt(3 * word) <= section.size;
-          offset += BigInt(word)
-        ) {
-          if (examinedSlots % 4096 === 0) {
-            await immediate();
-            active();
-          }
-          examinedSlots++;
-          const address = section.address + offset;
-          const fn = overlay.pointerAt(address + BigInt(2 * word));
-          if (fn === undefined || fn.value === 0n) continue;
-          const code = directory.machine === 40 ? fn.value & ~1n : fn.value;
-          const codeOffset = executable.tryOffset(code, 1);
-          if (codeOffset === undefined) continue;
-          const name = overlay.pointerAt(address),
-            signature = overlay.pointerAt(address + BigInt(word));
-          if (
-            name === undefined ||
-            signature === undefined ||
-            name.value === 0n ||
-            signature.value === 0n
-          )
-            continue;
-          const decodedName = stringAt(name.value);
-          if (decodedName === undefined || !methodName(decodedName)) continue;
-          const decodedSignature = stringAt(signature.value);
-          if (decodedSignature === undefined) continue;
-          const fastJni = decodedSignature.startsWith(FAST_JNI_PREFIX);
-          const descriptor = fastJni
-            ? decodedSignature.slice(FAST_JNI_PREFIX.length)
-            : decodedSignature;
-          if (!methodDescriptor(descriptor)) continue;
-          if (++entries > MAXIMUM_TABLE_ENTRIES)
+          if (section.size > BigInt(MAXIMUM_SCAN_BYTES - scannedBytes))
             throw new BinaryResourceFailure(
-              "structure",
-              MAXIMUM_RETAINED_BYTES,
-              "JNI table inventory exceeds its 65536-entry allowance",
+              "search",
+              MAXIMUM_SCAN_BYTES,
+              "JNI writable-section scan exceeds the 64 MiB work allowance",
             );
-          retain(1024 + 2 * (decodedName.length + descriptor.length));
-          if (
-            table === undefined ||
-            previousEntry === undefined ||
-            address !== previousEntry + BigInt(3 * word)
-          ) {
-            table = {
-              section_index: section.index,
-              section_name: section.name,
-              table_address: hex(address),
-              entries: [],
-            };
-            retain(256 + (section.name?.length ?? 0) * 2);
-            tables.push(table);
+          try {
+            mappings.offset(section.address, Number(section.size));
+          } catch (cause) {
+            if (
+              cause instanceof BinaryMappingFailure &&
+              cause.reason === "unmapped"
+            ) {
+              tablesStatus = "partial";
+              unknowns.add(
+                "Some allocated writable section bytes are not file-backed in PT_LOAD; table coverage there is unknown",
+              );
+              continue;
+            }
+            throw cause;
           }
-          const slots: AndroidJniTableSlot[] = [name, signature, fn].map(
-            (pointer, index) => ({
-              role:
-                index === 0 ? "name" : index === 1 ? "signature" : "function",
-              address: hex(address + BigInt(index * word)),
-              file_offset: mappings.offset(
-                address + BigInt(index * word),
-                word,
-              ),
-              value: hex(pointer.value),
-              relocation: pointer.relocation,
-            }),
-          );
-          const entry: AndroidJniTableEntry = {
-            entry_index: table.entries.length,
-            name: decodedName,
-            descriptor,
-            ...(fastJni ? { signature_prefix: FAST_JNI_PREFIX } : {}),
-            function_address: hex(fn.value),
-            code_address: hex(code),
-            function_file_offset: codeOffset,
-            slots,
-          };
-          table.entries.push(entry);
-          previousEntry = address;
+          scannedBytes += Number(section.size);
+          examinedSections++;
+          let table: AndroidJniLibraryFacts["tables"][number] | undefined;
+          let previousEntry: bigint | undefined;
+          const padding =
+            (BigInt(word) - (section.address % BigInt(word))) % BigInt(word);
+          for (
+            let offset = padding;
+            offset + BigInt(3 * word) <= section.size;
+            offset += BigInt(word)
+          ) {
+            if (examinedSlots % 4096 === 0) {
+              await immediate();
+              active();
+            }
+            examinedSlots++;
+            const address = section.address + offset;
+            const fn = overlay.pointerAt(address + BigInt(2 * word));
+            if (fn === undefined || fn.value === 0n) continue;
+            const code = directory.machine === 40 ? fn.value & ~1n : fn.value;
+            const codeOffset = executable.tryOffset(code, 1);
+            if (codeOffset === undefined) continue;
+            const name = overlay.pointerAt(address),
+              signature = overlay.pointerAt(address + BigInt(word));
+            if (
+              name === undefined ||
+              signature === undefined ||
+              name.value === 0n ||
+              signature.value === 0n
+            )
+              continue;
+            const decodedName = stringAt(name.value);
+            if (decodedName === undefined || !methodName(decodedName)) continue;
+            const decodedSignature = stringAt(signature.value);
+            if (decodedSignature === undefined) continue;
+            const fastJni = decodedSignature.startsWith(FAST_JNI_PREFIX);
+            const descriptor = fastJni
+              ? decodedSignature.slice(FAST_JNI_PREFIX.length)
+              : decodedSignature;
+            if (!methodDescriptor(descriptor)) continue;
+            if (++entries > MAXIMUM_TABLE_ENTRIES)
+              throw new BinaryResourceFailure(
+                "structure",
+                MAXIMUM_RETAINED_BYTES,
+                "JNI table inventory exceeds its 65536-entry allowance",
+              );
+            retain(1024 + 2 * (decodedName.length + descriptor.length));
+            if (
+              table === undefined ||
+              previousEntry === undefined ||
+              address !== previousEntry + BigInt(3 * word)
+            ) {
+              table = {
+                section_index: section.index,
+                section_name: section.name,
+                table_address: hex(address),
+                entries: [],
+              };
+              retain(256 + (section.name?.length ?? 0) * 2);
+              tables.push(table);
+            }
+            const slots: AndroidJniTableSlot[] = [name, signature, fn].map(
+              (pointer, index) => ({
+                role:
+                  index === 0 ? "name" : index === 1 ? "signature" : "function",
+                address: hex(address + BigInt(index * word)),
+                file_offset: mappings.offset(
+                  address + BigInt(index * word),
+                  word,
+                ),
+                value: hex(pointer.value),
+                relocation: pointer.relocation,
+              }),
+            );
+            const entry: AndroidJniTableEntry = {
+              entry_index: table.entries.length,
+              name: decodedName,
+              descriptor,
+              ...(fastJni ? { signature_prefix: FAST_JNI_PREFIX } : {}),
+              function_address: hex(fn.value),
+              code_address: hex(code),
+              function_file_offset: codeOffset,
+              slots,
+            };
+            table.entries.push(entry);
+            previousEntry = address;
+          }
         }
       }
+    } catch (cause) {
+      if (!isScanAllowance(cause)) throw cause;
+      tablesStatus = "partial";
+      unknowns.add(
+        `${cause.message}; exports and the tables found before this limit are kept`,
+      );
     }
     if (overlay.unresolved.size !== 0 && tablesStatus === "complete")
       tablesStatus = "partial";
@@ -527,10 +554,7 @@ export const inspectAndroidJniLibrary = async (
     const frameAllowance = zstandardFrameAllowanceCause(cause);
     if (frameAllowance !== undefined)
       return err({ kind: "capacity", message: frameAllowance.message });
-    if (
-      cause instanceof BinaryResourceFailure ||
-      (cause instanceof ElfPointerRelocationFailure && cause.kind === "limit")
-    )
+    if (isScanAllowance(cause))
       return err({ kind: "capacity", message: cause.message });
     if (cause instanceof BinaryFormatFailure)
       return err({

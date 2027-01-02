@@ -4,6 +4,8 @@ import type { Logger } from "pino";
 
 import {
   type CliOutcome,
+  cliAnalysisFailure,
+  cliFailureOutcome,
   cliOutcomeFromResult,
   logCliOutcome,
 } from "../cliLogging.js";
@@ -11,8 +13,8 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { CallerInputPaths } from "../domain/evidence.js";
-import type { JsonValue } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { budgetUndeliveredFailure } from "./analysisEvidenceDelivery.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import { parseCliJsonInput } from "./cliJsonInput.js";
 import {
@@ -33,12 +35,11 @@ import type {
   CliJsonInputCheck,
 } from "./contractCliDescriptionTypes.js";
 import {
-  cliDeliveredEvidence,
+  cliControlSource,
   recordCliResultControls,
 } from "./cliResultControls.js";
 import {
   cliResultControlsIn,
-  failurePartialObservation,
   projectCliInputFields,
 } from "./projectCliAnalysisResult.js";
 import {
@@ -116,12 +117,7 @@ export const projectCliResult = (
   if (outputSchema !== undefined && Object.keys(binding.flags).length > 0)
     recordCliResultControls(() =>
       cliResultControlsIn(
-        cliDeliveredEvidence() ??
-          failurePartialObservation(
-            outcome.failurePayload,
-            binding.operation,
-          ) ??
-          outcome.value,
+        cliControlSource(outcome, binding.operation),
         outputSchema,
         binding,
       ),
@@ -129,6 +125,35 @@ export const projectCliResult = (
   return outcome.projectFailure((value) =>
     projectCliInputFields(value, binding),
   );
+};
+
+export const contractInputPaths = (
+  { evidenceTargets }: ContractCliDescription,
+  values: Readonly<Record<string, unknown>>,
+  callerInputs: CallerInputPaths,
+): readonly string[] =>
+  [
+    values.path,
+    ...(evidenceTargets?.targets ?? []).map(({ key }) => values[key]),
+    ...Object.values(callerInputs).flat(),
+  ].filter((path) => typeof path === "string");
+
+export const contractFailureDelivery = (
+  description: ContractCliDescription,
+  values: Readonly<Record<string, unknown>>,
+  signal: AbortSignal,
+) => {
+  const callerInputs = description.callerInputs(values);
+  return {
+    callerInputs,
+    budgetFailure: (outcome: CliOutcome) =>
+      budgetUndeliveredFailure(outcome, {
+        operation: description.contract.name,
+        signal,
+        values,
+        inputPaths: () => contractInputPaths(description, values, callerInputs),
+      }),
+  };
 };
 
 const admitOpening = (
@@ -165,7 +190,7 @@ export const admitContractInputs = async (
     signal,
     route?.remainingJson,
   );
-  if (!read.ok) return err(cliOutcomeFromResult(read));
+  if (!read.ok) return read;
   const admitted = description.admit(read.value);
   if (!admitted.ok)
     return err(
@@ -302,7 +327,12 @@ export const registerContractCommand = <
               values,
               signal,
             );
-            if (!admitted.ok) return admitted.error;
+            const { callerInputs, budgetFailure } = contractFailureDelivery(
+              selected,
+              values,
+              signal,
+            );
+            if (!admitted.ok) return budgetFailure(admitted.error);
             const operations = contractDescriptionOperations(selected);
             const resultBinding =
               description.evidenceTargets === undefined
@@ -316,47 +346,50 @@ export const registerContractCommand = <
                     },
                   };
             return projectCliResult(
-              await run(
-                admitted.value.input as z.input<Contract["inputSchema"]>,
-                {
-                  signal,
-                  operation: selected.contract.name,
-                  callerInputs: selected.callerInputs(values),
-                  sessionTarget:
-                    description.sessionTarget === undefined
-                      ? undefined
-                      : (values[description.sessionTarget.key] as string),
-                  evidenceTargets:
-                    description.evidenceTargets === undefined
-                      ? undefined
-                      : {
-                          source: description.evidenceTargets.source,
-                          sourceFlags: description.evidenceTargets.sourceFlags,
-                          targets: description.evidenceTargets.targets.map(
-                            ({ field, key }) => ({
-                              field,
-                              key,
-                              target: values[key] as string,
-                            }),
-                          ),
-                        },
-                  opening: admitted.value.opening,
-                  delivery: admitted.value.delivery,
-                  parsed: admitted.value.parsed as
-                    | z.output<Contract["inputSchema"]>
-                    | undefined,
-                  parseWholeInput: admitted.value.parseWholeInput as
-                    | (() => Result<
-                        z.output<Contract["inputSchema"]>,
-                        AnalysisInputError
-                      >)
-                    | undefined,
-                  checked: admitted.value
-                    .checked as CliCheckedJsonInputs<Checks>,
-                  cliOptions: selected.cliOptionValues(
-                    values,
-                  ) as CliOptionValues<CliOptions>,
-                },
+              await budgetFailure(
+                await run(
+                  admitted.value.input as z.input<Contract["inputSchema"]>,
+                  {
+                    signal,
+                    operation: selected.contract.name,
+                    callerInputs,
+                    sessionTarget:
+                      description.sessionTarget === undefined
+                        ? undefined
+                        : (values[description.sessionTarget.key] as string),
+                    evidenceTargets:
+                      description.evidenceTargets === undefined
+                        ? undefined
+                        : {
+                            source: description.evidenceTargets.source,
+                            sourceFlags:
+                              description.evidenceTargets.sourceFlags,
+                            targets: description.evidenceTargets.targets.map(
+                              ({ field, key }) => ({
+                                field,
+                                key,
+                                target: values[key] as string,
+                              }),
+                            ),
+                          },
+                    opening: admitted.value.opening,
+                    delivery: admitted.value.delivery,
+                    parsed: admitted.value.parsed as
+                      | z.output<Contract["inputSchema"]>
+                      | undefined,
+                    parseWholeInput: admitted.value.parseWholeInput as
+                      | (() => Result<
+                          z.output<Contract["inputSchema"]>,
+                          AnalysisInputError
+                        >)
+                      | undefined,
+                    checked: admitted.value
+                      .checked as CliCheckedJsonInputs<Checks>,
+                    cliOptions: selected.cliOptionValues(
+                      values,
+                    ) as CliOptionValues<CliOptions>,
+                  },
+                ),
               ),
               resultBinding,
               selected.contract.outputSchema,
@@ -374,7 +407,11 @@ export const registerContractCommand = <
           }),
         ),
       ]),
-      source: { kind: "contract", description },
+      source: {
+        kind: "contract",
+        description,
+        ...(chosen.size === 0 ? {} : { choices: [...chosen.values()] }),
+      },
     },
   );
 };
@@ -399,7 +436,7 @@ export const readJsonInputs = async (
       readonly value: Readonly<Record<string, unknown>>;
       readonly checked: Readonly<Record<string, unknown>>;
     }
-  | { readonly ok: false; readonly error: JsonValue }
+  | { readonly ok: false; readonly error: CliOutcome }
 > => {
   const decoded: Record<string, unknown> = { ...values };
   const checked: Record<string, unknown> = {};
@@ -421,8 +458,8 @@ export const readJsonInputs = async (
         ok: false,
         error:
           parsed.kind !== "invalid-inline"
-            ? parsed.error
-            : projectAnalysisError(
+            ? cliOutcomeFromResult(parsed)
+            : cliFailureOutcome(
                 new AnalysisInputError(description.contract.name, undefined, [
                   {
                     path: [key],
@@ -441,9 +478,11 @@ export const readJsonInputs = async (
     if (!admitted.ok)
       return {
         ok: false,
-        error: projectCliInputFields(
-          projectAnalysisError(admitted.error),
-          description.inputBinding,
+        error: cliAnalysisFailure(
+          projectCliInputFields(
+            projectAnalysisError(admitted.error),
+            description.inputBinding,
+          ),
         ),
       };
     checked[field] = admitted.value;

@@ -21,7 +21,7 @@ import {
 } from "../../fixtures/mcpAdvertisedSchemaValidity.js";
 import { servedCatalog } from "../../../src/application/environment/environmentState.js";
 import { environmentToolAnswer } from "../../../src/application/environment/environmentToolAnswer.js";
-import { createEnvironmentMcpServer } from "../../../src/server/environment/serveEnvironment.js";
+import { createEnvironmentMcpServer } from "../../../src/server/environment/environmentMcpServer.js";
 import { servedFrom } from "../../fixtures/environmentStateServing.js";
 import type { TimedCaptureRow } from "../../fixtures/analysisView.js";
 import {
@@ -779,6 +779,18 @@ describe("MCP process input JSON Schema", () => {
     );
     expect(validate(terminalInput)).toBe(true);
   });
+});
+
+it("reports duplicate required names even when the schema compiles", () => {
+  const errors = advertisedSchemaErrors([
+    {
+      name: "duplicate",
+      inputSchema: { type: "object", required: ["id", "id"] },
+    },
+  ]);
+  expect(errors).toHaveLength(1);
+  expect(errors[0]).toContain("duplicate.inputSchema");
+  expect(errors[0]).toContain("required");
 });
 
 it("compiles every output schema independently when IDs repeat, including uncalled tools", () => {

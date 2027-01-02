@@ -247,7 +247,7 @@ export const readGhidraLanguageCatalog = (
       definitions: results.flatMap((result) => result ?? []),
       oversizedFiles: files.filter((_, index) => results[index] === undefined),
     };
-  });
+  }, signal);
 
 /**
  * Check a configured import language against the installation before launch,

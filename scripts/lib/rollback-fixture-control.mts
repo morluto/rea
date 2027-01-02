@@ -2,6 +2,7 @@ import { lstat, unlink, writeFile } from "node:fs/promises";
 import { arch, release, version } from "node:os";
 import { join } from "node:path";
 
+import { OwnedCommandFailure } from "../../src/process/OwnedCommand.js";
 import {
   spawnOwnedProviderProcess,
   type SpawnedOwnedProviderProcess,
@@ -15,6 +16,7 @@ import {
   type VerifierCommands,
 } from "./verify-commands.mjs";
 import { bindVerifierCommandInterruption } from "./verifier-command-interruption.mjs";
+import { VerifierCommandExitError } from "./verifier-command-owner.mjs";
 import { VerifierFixture } from "./verifier-fixture.mjs";
 import {
   createVerifierRun,
@@ -79,16 +81,32 @@ const observeOsBuild = async (
   signal: AbortSignal,
 ) => {
   const source = process.platform === "darwin" ? "sw_vers" : "kernel_version";
-  const output =
-    source === "sw_vers"
-      ? (
-          await commands.exec("/usr/bin/sw_vers", ["-buildVersion"], {
-            timeout: 5_000,
-            signal,
-          })
-        ).stdout
-      : version();
-  return { source, value: output.trim() || null };
+  try {
+    const output =
+      source === "sw_vers"
+        ? (
+            await commands.exec("/usr/bin/sw_vers", ["-buildVersion"], {
+              timeout: 5_000,
+              signal,
+            })
+          ).stdout
+        : version();
+    return { source, value: output.trim() || null };
+  } catch (cause) {
+    const probeTimedOutAfterCleanup =
+      cause instanceof OwnedCommandFailure &&
+      cause.reason === "timeout" &&
+      cause.snapshot !== null &&
+      cause.cancellation === undefined &&
+      cause.cleanupFailure === null &&
+      cause.cleanupOwner === undefined;
+    if (
+      !(cause instanceof VerifierCommandExitError) &&
+      !probeTimedOutAfterCleanup
+    )
+      throw cause;
+    return { source, value: null };
+  }
 };
 
 export const runRollbackFixtureControl = async () => {

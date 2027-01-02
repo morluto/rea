@@ -17,6 +17,8 @@ import {
 } from "../../fixtures/binarySession.js";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 const identity = createFixtureProviderIdentity();
 
 const effects = noProviderEffects();
@@ -77,43 +79,39 @@ it("links backward caller observations into workflow Evidence without a document
       close: () => Promise.resolve(ok(null)),
     }),
   };
-  const session = createTestBinarySession(provider);
+  const session = closedAfterTest(createTestBinarySession(provider));
   const [target] = await createBinarySessionTargets();
   if (target === undefined) throw new Error("Missing session target");
-  try {
-    const opened = await session.open(target);
-    if (!opened.ok) throw opened.error;
-    const composed = await executeComposedWorkflow(session, (observed) =>
-      new EnhancedTools(observed).executeValidated({
-        name: "get_call_graph",
-        input: { address: "0x1000", direction: "backward" },
-      }),
+  const opened = await session.open(target);
+  if (!opened.ok) throw opened.error;
+  const composed = await executeComposedWorkflow(session, (observed) =>
+    new EnhancedTools(observed).executeValidated({
+      name: "get_call_graph",
+      input: { address: "0x1000", direction: "backward" },
+    }),
+  );
+  if (!composed.ok) throw composed.error;
+  const workflow = createWorkflowEvidence({
+    target: opened.value,
+    operation: "get_call_graph",
+    parameters: { address: "0x1000", direction: "backward" },
+    result: composed.value.result,
+    upstreamProfile: session.analysisProfile(),
+    upstreamLimitations: composed.value.limitations,
+    ...(composed.value.evidenceLinks === undefined
+      ? {}
+      : { upstreamEvidenceLinks: composed.value.evidenceLinks }),
+  });
+  const caller = composed.value.evidenceLinks
+    ?.map((id) => session.evidenceById(id))
+    .find(
+      (evidence) =>
+        evidence?.operation === "procedure_callers" &&
+        evidence.parameters.procedure === "0x1000",
     );
-    if (!composed.ok) throw composed.error;
-    const workflow = createWorkflowEvidence({
-      target: opened.value,
-      operation: "get_call_graph",
-      parameters: { address: "0x1000", direction: "backward" },
-      result: composed.value.result,
-      upstreamProfile: session.analysisProfile(),
-      upstreamLimitations: composed.value.limitations,
-      ...(composed.value.evidenceLinks === undefined
-        ? {}
-        : { upstreamEvidenceLinks: composed.value.evidenceLinks }),
-    });
-    const caller = composed.value.evidenceLinks
-      ?.map((id) => session.evidenceById(id))
-      .find(
-        (evidence) =>
-          evidence?.operation === "procedure_callers" &&
-          evidence.parameters.procedure === "0x1000",
-      );
-    if (caller === undefined)
-      throw new Error("Missing linked caller observation");
-    expect(caller.raw_result).toEqual(forward);
-    expect(caller.parameters).not.toHaveProperty("document");
-    expect(workflow.evidence_links).toContain(caller.evidence_id);
-  } finally {
-    await session.close();
-  }
+  if (caller === undefined)
+    throw new Error("Missing linked caller observation");
+  expect(caller.raw_result).toEqual(forward);
+  expect(caller.parameters).not.toHaveProperty("document");
+  expect(workflow.evidence_links).toContain(caller.evidence_id);
 });

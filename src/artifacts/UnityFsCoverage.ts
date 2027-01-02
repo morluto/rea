@@ -1,3 +1,4 @@
+import type { UnityFsBundleLayout } from "../domain/unityfsFormat.js";
 import { NonzeroByteCounts } from "../domain/nonzeroByteCounts.js";
 import type { FileHandle } from "node:fs/promises";
 import { unaccountedBytes } from "../domain/unaccountedBytes.js";
@@ -10,13 +11,7 @@ export const unityFsCoverageLimitations = async (input: {
     readonly compressedBlocksInfoSize: number;
     readonly uncompressedBlocksInfoSize: number;
   };
-  readonly layout: {
-    readonly afterFixed: number;
-    readonly afterHeader: number;
-    readonly blocksInfoOffset: number;
-  };
-  readonly unalignedDataStart: number;
-  readonly dataStart: number;
+  readonly layout: UnityFsBundleLayout;
   readonly compressedBytes: number;
   readonly streamSize: number;
   readonly nodes: readonly {
@@ -27,12 +22,13 @@ export const unityFsCoverageLimitations = async (input: {
   readonly tableEnd: number;
   readonly signal: AbortSignal | undefined;
 }): Promise<readonly string[]> => {
-  const { header, layout, dataStart } = input;
+  const { header, layout } = input;
+  const { dataStart, unalignedDataStart } = layout;
   const padding = [
     { offset: layout.afterFixed, size: layout.afterHeader - layout.afterFixed },
     {
-      offset: input.unalignedDataStart,
-      size: dataStart - input.unalignedDataStart,
+      offset: unalignedDataStart,
+      size: dataStart - unalignedDataStart,
     },
   ];
   const counts = new NonzeroByteCounts();

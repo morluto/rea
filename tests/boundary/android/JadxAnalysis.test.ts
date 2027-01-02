@@ -10,12 +10,15 @@ import {
   androidInputSchemas,
   androidResultSchemas,
 } from "../../../src/domain/android/androidAnalysis.js";
-import { AnalysisResourceConstraintError } from "../../../src/domain/analysisErrorCore.js";
+import {
+  AnalysisInputError,
+  AnalysisResourceConstraintError,
+} from "../../../src/domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { ANDROID_JNI_REPORT_BYTES } from "../../../src/domain/android/androidJniBindings.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import {
-  ANDROID_MAPPING_LIMITS,
+  resolveAndroidMappingLimits,
   type AndroidMappingSource,
 } from "../../../src/domain/android/androidMapping.js";
 import { parseProguardMapping } from "../../../src/domain/android/proguardMapping.js";
@@ -109,6 +112,7 @@ it.each([undefined, "unrelated.Class"])(
                 examined_methods: 1,
               },
               unknowns: [],
+              jna_registrations: [],
               manifest_splits: {
                 status: "observed",
                 required_split_types: [],
@@ -909,6 +913,172 @@ it.each([
   },
 );
 
+const methodBody = {
+  class_name: "fixture.Target",
+  method_name: "choose",
+  full_name: "fixture.Target.choose",
+  overload_index: 1,
+  overload_count: 2,
+  dex_descriptor: "(I)V",
+  mode: "java",
+  fell_back: false,
+  markers: [],
+  body: "void choose() { /* overload 1 */ }",
+};
+const unavailableBody = {
+  mode: "unavailable",
+  body_unavailable_reason: "not established",
+  fell_back: undefined,
+  markers: undefined,
+  body: undefined,
+};
+const inspectChosen = (
+  body: Record<string, JsonValue | undefined>,
+  { overload_index = 1, ...classFacts }: Record<string, JsonValue> = {},
+) =>
+  analyzeJadxRequest(
+    {
+      listClasses: () => unexpectedClassInventory(),
+      json: (name, args) => {
+        if (name === "get_class_summary")
+          return Promise.resolve({ ...summary, ...classFacts } as JsonValue);
+        expect({ name, args }).toEqual({
+          name: "get_method_body",
+          args: {
+            class_name: "fixture.Target",
+            method_name: "choose",
+            overload_index: 1,
+          },
+        });
+        return Promise.resolve(
+          JSON.parse(JSON.stringify({ ...methodBody, ...body })) as JsonValue,
+        );
+      },
+      text: () => Promise.reject(new Error("unexpected text call")),
+    },
+    {
+      operation: "inspect_android_method",
+      input: androidInputSchemas.inspect_android_method.parse({
+        path: "/fixture.apk",
+        class_name: "fixture.Target",
+        method_name: "choose",
+        ...(overload_index === null ? {} : { overload_index }),
+      }),
+    },
+    { loaded: {} as never, engine },
+  );
+
+it.each([
+  {
+    name: "Java source",
+    body: {},
+    expected: {
+      representation: "java",
+      body_status: "available",
+      source: { status: "complete", text: methodBody.body },
+    },
+  },
+  {
+    name: "truncated source",
+    body: {
+      body: "void choose(){}\n\n... [truncated: exceeds 18 bytes, total 100 bytes]",
+    },
+    expected: { source: { status: "partial", reported_total_bytes: 100 } },
+  },
+  {
+    name: "a smali fallback",
+    body: {
+      mode: "smali",
+      fell_back: true,
+      markers: ["Method not decompiled"],
+    },
+    expected: {
+      representation: "smali",
+      fell_back: true,
+      markers: ["Method not decompiled"],
+    },
+  },
+  {
+    name: "a native method",
+    body: { markers: ["native_method"], body: "" },
+    expected: {
+      body_status: "not_available",
+      markers: ["native_method"],
+      source: { text: "" },
+    },
+  },
+  {
+    name: "an unavailable body",
+    body: unavailableBody,
+    expected: {
+      representation: null,
+      body_status: "not_available",
+      body_unavailable_reason: "not established",
+      markers: ["disassembly_failed"],
+      source: null,
+    },
+  },
+])("reports $name for the selected overload", async ({ body, expected }) => {
+  expect(await inspectChosen(body)).toMatchObject({
+    method: { overload_index: 1, dex_descriptor: "(I)V" },
+    overload_count: 2,
+    ...expected,
+  });
+});
+
+it.each([
+  { class_name: "fixture.Other" },
+  { method_name: "other" },
+  { overload_index: 0 },
+  { overload_count: 3 },
+  { dex_descriptor: "()V" },
+  { ...unavailableBody, dex_descriptor: "()V" },
+])("refuses a body for another method: %j", async (body) => {
+  await expect(inspectChosen(body)).rejects.toMatchObject({
+    _tag: "AnalysisOutputError",
+  });
+});
+
+it("lists the overloads when the selected name is ambiguous", async () => {
+  const failure: unknown = await inspectChosen(
+    {},
+    { overload_index: null },
+  ).catch((cause: unknown) => cause);
+  if (!(failure instanceof AnalysisInputError)) throw failure;
+  const projected = projectAnalysisError(failure);
+  expect(projected.recovery).toBeUndefined();
+  expect(projected.details).toMatchObject({
+    issues: [
+      {
+        path: ["overload_index"],
+        message: expect.stringContaining("1: choose(int)"),
+      },
+    ],
+    refusal: {
+      kind: "ambiguous_selector",
+      operation: "inspect_android_method",
+      field: ["overload_index"],
+      candidates: [
+        { overload_index: 0 },
+        {
+          overload_index: 1,
+          reported_signature: "choose(int): void",
+          dex_descriptor: "(I)V",
+        },
+      ],
+    },
+  });
+});
+
+it("reports a failed class summary instead of an empty class", async () => {
+  await expect(
+    inspectChosen({}, { error: "summary timed out", method_count: -1 }),
+  ).rejects.toMatchObject({
+    _tag: "AnalysisOutputError",
+    reason: expect.stringContaining("summary timed out"),
+  });
+});
+
 it("traces only the selected overloaded method and checks the producer identity", async () => {
   const calls: Record<string, unknown>[] = [];
   const tools: JadxToolPort = {
@@ -1032,6 +1202,24 @@ it("rejects an ambiguous method and a producer response for a different overload
     ),
   ).rejects.toMatchObject({
     _tag: "AnalysisOutputError",
+  });
+  Object.assign(xrefs, {
+    overload_index: 1,
+    reported_signature: "choose(int): void",
+    total: 1,
+  });
+  await expect(
+    analyzeJadxRequest(
+      tools,
+      {
+        operation: "trace_android_references",
+        input: { ...input, overload_index: 1 },
+      },
+      { loaded: {} as never, engine },
+    ),
+  ).rejects.toMatchObject({
+    _tag: "AnalysisOutputError",
+    reason: expect.stringContaining("incomplete"),
   });
 });
 
@@ -1212,12 +1400,12 @@ const parsedMapping = parseProguardMapping(
     "com.example.app.LoginActivity$Callback -> a.a$a:",
     "com.example.app.Session -> a.b:",
   ].join("\n"),
-  ANDROID_MAPPING_LIMITS,
 );
 if (!parsedMapping.ok) throw new Error(JSON.stringify(parsedMapping.error));
 const mapping: AndroidMappingSource = {
   file: { path: "/tmp/mapping.txt", sha256: "b".repeat(64), bytes: 256 },
   mapping: parsedMapping.value,
+  limits: resolveAndroidMappingLimits(),
 };
 const obfuscatedSummary = {
   full_name: "a.a",

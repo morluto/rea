@@ -1,3 +1,4 @@
+import { createDeferred } from "../../../tests/fixtures/deferred.js";
 import { withPyInstallerReader } from "../../../tests/fixtures/pyinstallerReader.js";
 import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowledgement.js";
 import { dirname } from "node:path";
@@ -27,18 +28,18 @@ import {
   type ArtifactEntry,
 } from "../../resources/ArtifactReader.js";
 import {
-  cArchiveExecutable,
-  pyzArchive,
-  storedPyzMember,
   PYTHON_39_MAGIC,
+  cArchiveExecutable,
+  python309Archive,
+  pyzArchive,
+  storedMember,
+  storedPyzMember,
 } from "./CArchive.fixture.js";
+import { interceptFileCloses } from "../../../tests/support/interceptFileCloses.js";
+import { interceptFileHandles } from "../../../tests/support/interceptFileHandles.js";
 
 const archive = (body: Buffer) =>
-  cArchiveExecutable({
-    layout: "2.1",
-    pythonVersion: 309,
-    members: [{ name: "data", typeCode: "x", payload: body, compress: false }],
-  });
+  python309Archive(storedMember("data", "x", body));
 const members = async (
   reader: PyInstallerArtifactReader,
   signal?: AbortSignal,
@@ -47,14 +48,6 @@ const members = async (
   for await (const entry of reader.entries(signal)) entries.push(entry);
   return entries;
 };
-const deferred = () => {
-  let resolve: () => void = () => undefined;
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-};
-
 it.each(
   [false, true].flatMap((compressed) =>
     [
@@ -68,12 +61,11 @@ it.each(
   async ({ compressed, stop, reason }) => {
     const payload = Buffer.from("buffered");
     await withPyInstallerReader(
-      cArchiveExecutable({
-        layout: "2.1",
-        pythonVersion: 309,
-        members: [
-          { name: "data", typeCode: "x", payload, compress: compressed },
-        ],
+      python309Archive({
+        name: "data",
+        typeCode: "x",
+        payload,
+        compress: compressed,
       }),
       async (reader) => {
         const controller = new AbortController();
@@ -301,18 +293,14 @@ it.each(["success", "io", "caller cancellation", "reader close"] as const)(
     const compressedBytes = deflateSync(payload).length;
     expect(compressedBytes).toBeGreaterThan(128 * 1024);
     await withPyInstallerReader(
-      cArchiveExecutable({
-        layout: "2.1",
-        pythonVersion: 309,
-        members: [
-          { name: "module", typeCode: "m", payload, compress: true },
-          storedPyzMember({ magic: PYTHON_39_MAGIC, modules: [] }),
-        ],
-      }),
+      python309Archive(
+        { name: "module", typeCode: "m", payload, compress: true },
+        storedPyzMember({ magic: PYTHON_39_MAGIC, modules: [] }),
+      ),
       async (reader, handle) => {
-        const entered = deferred(),
-          prefixStopped = deferred(),
-          release = deferred();
+        const entered = createDeferred<void>(),
+          prefixStopped = createDeferred<void>(),
+          release = createDeferred<void>();
         const caller = new AbortController();
         const cancelled = new Error("caller leaves during prefix drain");
         const io = Object.assign(new Error("late module prefix read EIO"), {
@@ -324,9 +312,13 @@ it.each(["success", "io", "caller cancellation", "reader close"] as const)(
           .spyOn(PyInstallerPyzStore.prototype, "memberSource")
           .mockImplementation(function (this: PyInstallerPyzStore, ...args) {
             prefixSignal = args[2];
-            prefixSignal.addEventListener("abort", prefixStopped.resolve, {
-              once: true,
-            });
+            prefixSignal.addEventListener(
+              "abort",
+              () => prefixStopped.resolve(),
+              {
+                once: true,
+              },
+            );
             return memberSource.apply(this, args);
           });
         const read = handle.read.bind(handle);
@@ -420,10 +412,8 @@ it.each([false, true])(
     const path = await createTestTempFile(
       "rea-pyi-cleanup-",
       "app",
-      cArchiveExecutable({
-        layout: "2.1",
-        pythonVersion: 309,
-        members: ["one", "two"].map((name) => ({
+      python309Archive(
+        ...["one", "two"].map((name) => ({
           name: `${name}.pyz`,
           typeCode: "z",
           compress: true,
@@ -432,29 +422,26 @@ it.each([false, true])(
             modules: [{ name: "app", typeCode: 0, body: Buffer.from(name) }],
           }),
         })),
-      }),
+      ),
     );
     const reader = new PyInstallerArtifactReader(path);
     const entries = (await members(reader)).filter((entry) =>
       entry.path.endsWith("app.pyc"),
     );
     expect(entries).toHaveLength(2);
-    const nativeClose = OwnedFileHandle.prototype.close;
     const privateOwners = new Set<OwnedFileHandle>();
     const attempts: OwnedFileHandle[] = [];
     let collecting = true;
     let failing = true;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        attempts.push(this);
-        if (collecting) privateOwners.add(this);
-        if (failing && (privateOwners.has(this) || failCarrier))
-          throw new Error(
-            privateOwners.has(this) ? "private close EIO" : "carrier close EIO",
-          );
-        await nativeClose.call(this);
-      });
+    const close = interceptFileCloses(async ({ owner, close }) => {
+      attempts.push(owner);
+      if (collecting) privateOwners.add(owner);
+      if (failing && (privateOwners.has(owner) || failCarrier))
+        throw new Error(
+          privateOwners.has(owner) ? "private close EIO" : "carrier close EIO",
+        );
+      await close();
+    });
     try {
       for (const entry of entries)
         await expect(buffer(await reader.open(entry))).rejects.toMatchObject({
@@ -628,8 +615,8 @@ it.each([false, true])(
       archive(Buffer.alloc(256 * 1024, 0x61)),
       async (reader, handle) => {
         const entry = (await members(reader))[0]!;
-        const entered = deferred(),
-          release = deferred();
+        const entered = createDeferred<void>(),
+          release = createDeferred<void>();
         const read = handle.read.bind(handle);
         const io = Object.assign(new Error("native read failed"), {
           code: "EIO",
@@ -699,12 +686,7 @@ it.each([
       pythonVersion: 309,
       ...(pythonLibrary === undefined ? {} : { pythonLibrary }),
       members: [
-        {
-          name: "\ufeffasset",
-          typeCode: "x",
-          payload: Buffer.from("data"),
-          compress: false,
-        },
+        storedMember("\ufeffasset", "x", Buffer.from("data")),
         storedPyzMember({
           magic: PYTHON_39_MAGIC,
           modules: [
@@ -733,30 +715,11 @@ it.each([
 it("keeps runtime options as declarations with literal names and distinct source indices", async () => {
   const option = "pyi-runtime-tmpdir /tmp/../chosen";
   await withPyInstallerReader(
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 309,
-      members: [
-        {
-          name: option,
-          typeCode: "o",
-          payload: Buffer.alloc(0),
-          compress: false,
-        },
-        {
-          name: option,
-          typeCode: "o",
-          payload: Buffer.alloc(0),
-          compress: false,
-        },
-        {
-          name: "data",
-          typeCode: "x",
-          payload: Buffer.from("data"),
-          compress: false,
-        },
-      ],
-    }),
+    python309Archive(
+      storedMember(option, "o"),
+      storedMember(option, "o"),
+      storedMember("data", "x", Buffer.from("data")),
+    ),
     async (reader) => {
       const entries = await members(reader);
       const options = entries.filter((entry) => entry.kind === "metadata");
@@ -789,18 +752,7 @@ it("rejects metadata expansion before retaining every repeated long container pa
     })),
   });
   await withPyInstallerReader(
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 309,
-      members: [
-        {
-          name: "a".repeat(40000),
-          typeCode: "z",
-          payload: image,
-          compress: false,
-        },
-      ],
-    }),
+    python309Archive(storedMember("a".repeat(40000), "z", image)),
     async (reader) => {
       let failure: unknown;
       try {
@@ -819,10 +771,11 @@ it("rejects metadata expansion before retaining every repeated long container pa
 it("reports a truncated compressed member when reading its stream", async () => {
   const payload = Buffer.from("complete module payload");
   const encoded = deflateSync(payload);
-  const bytes = cArchiveExecutable({
-    layout: "2.1",
-    pythonVersion: 309,
-    members: [{ name: "data", typeCode: "x", payload, compress: true }],
+  const bytes = python309Archive({
+    name: "data",
+    typeCode: "x",
+    payload,
+    compress: true,
   });
   bytes.writeUInt32BE(encoded.length - 2, 64 + encoded.length + 8);
   await withPyInstallerReader(bytes, async (reader) => {
@@ -834,37 +787,28 @@ it("reports a truncated compressed member when reading its stream", async () => 
 });
 
 it("joins a late private-file close and retries its failed owner after cancellation", async () => {
-  const bytes = cArchiveExecutable({
-    layout: "2.1",
-    pythonVersion: 309,
-    members: [
-      {
-        name: "PYZ.pyz",
-        typeCode: "z",
-        payload: pyzArchive({ magic: PYTHON_39_MAGIC, modules: [] }),
-        compress: true,
-      },
-    ],
+  const bytes = python309Archive({
+    name: "PYZ.pyz",
+    typeCode: "z",
+    payload: pyzArchive({ magic: PYTHON_39_MAGIC, modules: [] }),
+    compress: true,
   });
   await withPyInstallerReader(bytes, async (reader, borrowed) => {
-    const entered = deferred(),
-      release = deferred();
-    const nativeClose = OwnedFileHandle.prototype.close;
+    const entered = createDeferred<void>(),
+      release = createDeferred<void>();
     const failure = new Error("private final close failed");
     let owner: OwnedFileHandle | undefined;
     let attempts = 0;
-    const spy = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (owner === undefined) {
-          owner = this;
-          entered.resolve();
-          await release.promise;
-          throw failure;
-        }
-        if (this === owner) attempts += 1;
-        await nativeClose.call(this);
-      });
+    const spy = interceptFileCloses(async ({ owner: file, close }) => {
+      if (owner === undefined) {
+        owner = file;
+        entered.resolve();
+        await release.promise;
+        throw failure;
+      }
+      if (file === owner) attempts += 1;
+      await close();
+    });
     const signal = new AbortController();
     const listing = reader
       .entries(signal.signal)
@@ -904,46 +848,35 @@ for (const cancel of [false, true]) {
   it.each([false, true])(
     `awaits private member close before completion (cancel: ${cancel}, close failure: %s)`,
     async (failClose) => {
-      const bytes = cArchiveExecutable({
-        layout: "2.1",
-        pythonVersion: 309,
-        members: [
-          {
-            name: "PYZ.pyz",
-            typeCode: "z",
-            compress: true,
-            payload: pyzArchive({
-              magic: PYTHON_39_MAGIC,
-              modules: [
-                { name: "app", typeCode: 0, body: Buffer.from("body") },
-              ],
-            }),
-          },
-        ],
+      const bytes = python309Archive({
+        name: "PYZ.pyz",
+        typeCode: "z",
+        compress: true,
+        payload: pyzArchive({
+          magic: PYTHON_39_MAGIC,
+          modules: [{ name: "app", typeCode: 0, body: Buffer.from("body") }],
+        }),
       });
       await withPyInstallerReader(bytes, async (reader, borrowed) => {
         const entry = (await members(reader)).find((item) =>
           item.path.endsWith("app.pyc"),
         )!;
-        const entered = deferred(),
-          release = deferred();
+        const entered = createDeferred<void>(),
+          release = createDeferred<void>();
         const signal = new AbortController();
         const failure = new Error("private member final close failed");
-        const nativeClose = OwnedFileHandle.prototype.close;
         let owner: OwnedFileHandle | undefined;
         let attempts = 0;
-        const spy = vi
-          .spyOn(OwnedFileHandle.prototype, "close")
-          .mockImplementation(async function (this: OwnedFileHandle) {
-            if (owner === undefined) {
-              owner = this;
-              attempts += 1;
-              entered.resolve();
-              await release.promise;
-              if (failClose) throw failure;
-            } else if (this === owner) attempts += 1;
-            await nativeClose.call(this);
-          });
+        const spy = interceptFileCloses(async ({ owner: file, close }) => {
+          if (owner === undefined) {
+            owner = file;
+            attempts += 1;
+            entered.resolve();
+            await release.promise;
+            if (failClose) throw failure;
+          } else if (file === owner) attempts += 1;
+          await close();
+        });
         const output = await reader.open(entry, signal.signal);
         const reading = observeOutcome(buffer(output));
         try {
@@ -991,26 +924,19 @@ for (const cancel of [false, true]) {
 }
 
 it("preserves a private-image read failure when its descriptor close also fails", async () => {
-  const bytes = cArchiveExecutable({
-    layout: "2.1",
-    pythonVersion: 309,
-    members: [
-      {
-        name: "PYZ.pyz",
-        typeCode: "z",
-        payload: pyzArchive({
-          magic: PYTHON_39_MAGIC,
-          modules: [{ name: "app", typeCode: 0, body: Buffer.from("body") }],
-        }),
-        compress: true,
-      },
-    ],
+  const bytes = python309Archive({
+    name: "PYZ.pyz",
+    typeCode: "z",
+    payload: pyzArchive({
+      magic: PYTHON_39_MAGIC,
+      modules: [{ name: "app", typeCode: 0, body: Buffer.from("body") }],
+    }),
+    compress: true,
   });
   await withPyInstallerReader(bytes, async (reader, borrowed) => {
     const entry = (await members(reader)).find((item) =>
       item.path.endsWith("app.pyc"),
     )!;
-    const nativeClose = OwnedFileHandle.prototype.close;
     const nativeRead = borrowed.read;
     const io = Object.assign(new Error("private read EIO"), { code: "EIO" });
     let failedOwner: OwnedFileHandle | undefined;
@@ -1021,15 +947,13 @@ it("preserves a private-image read failure when its descriptor close also fails"
           ? Reflect.apply(nativeRead, this, args)
           : Promise.reject(io);
       });
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (this.handle !== borrowed) {
-          failedOwner = this;
-          throw new Error("private close EIO");
-        }
-        await nativeClose.call(this);
-      });
+    const close = interceptFileCloses(async ({ owner, close }) => {
+      if (owner.handle !== borrowed) {
+        failedOwner = owner;
+        throw new Error("private close EIO");
+      }
+      await close();
+    });
     try {
       await expect(buffer(await reader.open(entry))).rejects.toMatchObject({
         reason: "io",
@@ -1057,25 +981,18 @@ it.each([false, true])(
       bytes,
       async (_borrowedReader, borrowed, path) => {
         const reader = new PyInstallerArtifactReader(path);
-        const entered = deferred(),
-          release = deferred();
+        const entered = createDeferred<void>(),
+          release = createDeferred<void>();
         const handles = new Set<FileHandle>();
         const stat = borrowed.stat;
-        const prototype: Pick<FileHandle, "stat"> =
-          Object.getPrototypeOf(borrowed);
-        const spy = vi
-          .spyOn(prototype, "stat")
-          .mockImplementation(async function (
-            this: FileHandle,
-            ...args: Parameters<FileHandle["stat"]>
-          ) {
-            if (this !== borrowed) {
-              handles.add(this);
-              entered.resolve();
-              await release.promise;
-            }
-            return stat.call(this, ...args);
-          });
+        const spy = interceptFileHandles("stat", async ({ handle, args }) => {
+          if (handle !== borrowed) {
+            handles.add(handle);
+            entered.resolve();
+            await release.promise;
+          }
+          return stat.call(handle, ...args);
+        });
         const caller = new AbortController(),
           reason = new Error("one admission waiter leaves");
         const first = reader
@@ -1139,24 +1056,18 @@ it.each(
     const bytes =
       stage === "carrier"
         ? archive(payload)
-        : cArchiveExecutable({
-            layout: "2.1",
-            pythonVersion: 309,
-            members: [
-              {
-                name: "PYZ.pyz",
-                typeCode: "z",
-                compress: true,
-                payload: pyzArchive({
-                  magic: PYTHON_39_MAGIC,
-                  modules: [{ name: "app", typeCode: 0, body: payload }],
-                }),
-              },
-            ],
+        : python309Archive({
+            name: "PYZ.pyz",
+            typeCode: "z",
+            compress: true,
+            payload: pyzArchive({
+              magic: PYTHON_39_MAGIC,
+              modules: [{ name: "app", typeCode: 0, body: payload }],
+            }),
           });
     await withPyInstallerReader(bytes, async (reader, handle) => {
-      const entered = deferred(),
-        release = deferred();
+      const entered = createDeferred<void>(),
+        release = createDeferred<void>();
       const caller = new AbortController();
       const reason = new Error("cancel first archive parse");
       const nativeRead = handle.read.bind(handle);
@@ -1240,16 +1151,14 @@ it("does not charge a cancelled namespace projection against the next parse", as
     name,
     ...Array.from({ length: 256 }, (_, index) => `sibling-${index}`),
   ];
-  const bytes = cArchiveExecutable({
-    layout: "2.1",
-    pythonVersion: 309,
-    members: names.map((name) => ({
+  const bytes = python309Archive(
+    ...names.map((name) => ({
       name,
       typeCode: "x",
       payload: Buffer.alloc(0),
       compress: false,
     })),
-  });
+  );
   await withPyInstallerReader(bytes, async (reader) => {
     const caller = new AbortController();
     const reason = new Error("cancel after namespace reservation");
@@ -1284,8 +1193,8 @@ it("keeps a physical parse failure primary despite simultaneous caller cancellat
   await withPyInstallerReader(
     archive(Buffer.from("body")),
     async (reader, handle) => {
-      const entered = deferred(),
-        release = deferred();
+      const entered = createDeferred<void>(),
+        release = createDeferred<void>();
       const caller = new AbortController();
       const io = new Error("carrier read EIO");
       const reads = vi.spyOn(handle, "read").mockImplementation(async () => {
@@ -1322,24 +1231,17 @@ it("keeps a physical parse failure primary despite simultaneous caller cancellat
 });
 
 it("retains failed cancelled-attempt cleanup and retries its exact private owner on close", async () => {
-  const bytes = cArchiveExecutable({
-    layout: "2.1",
-    pythonVersion: 309,
-    members: [
-      {
-        name: "PYZ.pyz",
-        typeCode: "z",
-        compress: true,
-        payload: pyzArchive({ magic: PYTHON_39_MAGIC, modules: [] }),
-      },
-    ],
+  const bytes = python309Archive({
+    name: "PYZ.pyz",
+    typeCode: "z",
+    compress: true,
+    payload: pyzArchive({ magic: PYTHON_39_MAGIC, modules: [] }),
   });
   await withPyInstallerReader(bytes, async (reader) => {
     const caller = new AbortController();
     const reason = new Error("cancel private parse");
     const cleanupFailure = new Error("private cancelled close denied");
     const spool = PyInstallerPyzStore.prototype.spool;
-    const nativeClose = OwnedFileHandle.prototype.close;
     let retained: FileHandle | undefined;
     let attempts = 0;
     const spools = vi
@@ -1350,12 +1252,10 @@ it("retains failed cancelled-attempt cleanup and retries its exact private owner
         caller.abort(reason);
         return result;
       });
-    const closes = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
-        if (this.handle === retained && ++attempts === 1) throw cleanupFailure;
-        await nativeClose.call(this);
-      });
+    const closes = interceptFileCloses(async ({ owner, close }) => {
+      if (owner.handle === retained && ++attempts === 1) throw cleanupFailure;
+      await close();
+    });
     try {
       const failure = await members(reader, caller.signal).catch(
         (cause: unknown) => cause,

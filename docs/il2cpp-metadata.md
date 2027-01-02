@@ -18,13 +18,17 @@ For version 108, a short header and an unsupported layout produce different
 the `unsupported-version` failure includes partial header facts and a bounded
 metadata string sample. REA does not decode type, method, literal or binary
 layouts, and the assumed layout has not been verified against a real producer file. Other
-versions are rejected as unsupported. Version 24 decoding covers the 264-byte header layout
-used by the cited Unity 2019.4 build; earlier 24.x layouts are not inferred from
-the version number and are refused when their header or records differ. The path
-must name a regular file; directories and symbolic links are rejected.
+versions are rejected as unsupported. Version 24 covers three record layouts:
+the 264-byte header used by the cited Unity 2019.4 build, and two older ones
+with a 272-byte header, reported as `version_layout` `24.0` (seen in a Unity
+2018.2.14f1 build) and `24.1` (Unity 2018.4.22f1). The record tables must
+fit exactly one of those layouts. Matching both or neither produces
+`unsupported-layout`. The path must name a regular file; directories and
+symbolic links are rejected.
 
 With `binary_path`, the tool reads the selected native binary and reports
 addresses for method slots resolved to executable code. See [Native method addresses](#native-method-addresses).
+The two older version 24 layouts have no `binary_path` support.
 
 ## MCP
 
@@ -197,6 +201,8 @@ The result contains:
 - `artifact`: path, SHA-256 and byte length;
 - `magic`: unsigned little-endian header signature (`0xFAB11BAF`, delivered as a JSON number);
 - `metadata_version`: `24`, `27`, `29`, `31` or `39`;
+- `version_layout`: `24.0` or `24.1` for a version 24 file with the older
+  272-byte header; absent for every other file;
 - `index_widths`: the serialized widths (1, 2 or 4 bytes) of
   `type_definition`, `generic_container`, `parameter` and `type` indices, and
   `type_width_source`. Version 39 derives the type index width from the
@@ -533,7 +539,7 @@ the metadata's own fault, so linking refuses it as malformed metadata with
 `invalid-method-definition-token` (see [failures](#failures)), not
 as a conflict. Rows may repeat across images, since each image numbers its own.
 
-Slice-selection failures name `binary_architecture`: an architecture the universal file does not hold, an ambiguous one, or one given for a thin file. A metadata failure found while linking names the metadata's path, not the binary's. Capacity refusals remain typed resource errors whose `reported_limits` name the exceeded budget (`boundary`: e.g. `max_structure_bytes`, `virtual-pointer-index-bytes`, `native-candidates`, `module-array-candidates`, or the capacity reason) and its `maximum`, with `details.limit` naming the adjustable per-call parameter (or `details.refusal.kind: "fixed_ceiling"` with `unit: "frames"` for the 64-frame recursive type-nesting guard). Failed linking preserves the metadata source identity, validated counts, selected binary path/architecture and its SHA-256 when observed, plus prior producer observations. It never publishes an incomplete native table as complete. The binary input defaults to 1 GiB (`max_binary_bytes`, CLI `--max-binary-bytes`, maximum 1 GiB, needs `binary_path`), and native container tables (ELF tables, including `PT_DYNAMIC` and Android APS2 packed relocations; Mach-O load commands; and PE optional headers and section tables) default to 16 MiB (`max_structure_bytes`, CLI `--max-structure-bytes`, 64 bytes to 512 MiB, needs `binary_path`). The ELF virtual-pointer index has its own per-call allowance, `max_native_index_bytes` (CLI `--max-native-index-bytes`, needs `binary_path`), which defaults to 1 GiB of estimated representation and reserves 2 KiB per distinct virtual destination before insertion for retained Maps and finish-time lookup storage. The default admits 524,288 destinations; a build with more, such as the Unity 6 arm64 `libil2cpp.so` with 559,802 relocations in [#14175](https://github.com/morluto/rea/issues/14175), needs a larger value on the next call. Repeated declarations of one destination share that reservation. This conservative allocation accounting is separate from actual process RSS, host memory and the report allowance; exhaustion returns a typed `native-index-capacity` refusal before another destination is retained, with `reported_limits.boundary` `virtual-pointer-index-bytes` and `details.limit` naming `max_native_index_bytes`, its effective value, its default and its range (1 to `Number.MAX_SAFE_INTEGER`).
+Slice-selection failures name `binary_architecture`: an architecture the universal file does not hold, an ambiguous one, or one given for a thin file. A metadata failure found while linking names the metadata's path, not the binary's. Native parsing capacity refusals remain typed resource errors whose `reported_limits` name the exceeded budget (`boundary`: e.g. `max_structure_bytes`, `virtual-pointer-index-bytes`, `native-candidates`, `module-array-candidates`, or the capacity reason) and its `maximum`, with `details.limit` naming the adjustable per-call parameter (or `details.refusal.kind: "fixed_ceiling"` with `unit: "frames"` for the 64-frame recursive type-nesting guard). Failed linking preserves the metadata source identity, validated counts, selected binary path/architecture and its SHA-256 when observed, plus prior producer observations. It never publishes an incomplete native table as complete. The binary input defaults to 1 GiB (`max_binary_bytes`, CLI `--max-binary-bytes`, maximum 1 GiB, needs `binary_path`), and native container tables (ELF tables, including `PT_DYNAMIC` and Android APS2 packed relocations; Mach-O load commands; and PE optional headers and section tables) default to 16 MiB (`max_structure_bytes`, CLI `--max-structure-bytes`, 64 bytes to 512 MiB, needs `binary_path`). The ELF virtual-pointer index has its own per-call allowance, `max_native_index_bytes` (CLI `--max-native-index-bytes`, needs `binary_path`), which defaults to 1 GiB of estimated representation and reserves 2 KiB per distinct virtual destination before insertion for retained Maps and finish-time lookup storage. The default admits 524,288 destinations; a build with more, such as the Unity 6 arm64 `libil2cpp.so` with 559,802 relocations in [#14175](https://github.com/morluto/rea/issues/14175), needs a larger value on the next call. Repeated declarations of one destination share that reservation. This conservative allocation accounting is separate from actual process RSS, host memory and the report allowance; exhaustion returns a typed `native-index-capacity` refusal before another destination is retained, with `reported_limits.boundary` `virtual-pointer-index-bytes` and `details.limit` naming `max_native_index_bytes`, its effective value, its default and its range (1 to `Number.MAX_SAFE_INTEGER`).
 
 Scans yield cooperatively in bounded batches. Name-address retention, reverse-trie construction, and ELF unresolved/zero-fill relocation overlay tracking each default to 65,536 entries/nodes (`max_native_candidates`, CLI `--max-native-candidates`, maximum 65,536, needs `binary_path`) and fallback module-array candidates default to 64 (`max_module_array_candidates`, CLI `--max-module-array-candidates`, up to 4,096, needs `binary_path`); exceeding capacity does not prove absence. Rendered type text has a UTF-8 cache-workspace guard defaulting to 64 MiB (`max_native_type_text_bytes`, CLI `--max-native-type-text-bytes`, maximum 64 MiB, needs `binary_path`), separate from the encoded-report admission (`max_output_bytes`, default and maximum 64 MiB), and a fixed 64-frame recursive rendering depth guard (`type-nesting-capacity`). Genuine cycles are malformed; unsupported type kinds are explicit coverage failures. Native row/text admission runs before allocation or retention. Unused generic parameter names are read on demand from the same stable metadata snapshot. There is no cross-inspection file cache; validated immutable Evidence is reused for session views.
 
@@ -585,7 +591,14 @@ the seeds lists the others, so the kept name is visibly one of several. With
 `--generic-instances`, linked generic instances are seeded after the method
 definitions under their Il2CppDumper-style names; an instance sharing an
 address with a definition or another instance is folded the same way. Ghidra still names a seeded function that is a thunk after its
-target. The file is atomically published with exclusive creation; an existing destination is never replaced. Failed staging retains its cleanup owner for retry. Source digest and link/seed-base comments make the mapping inspectable. Unknown slots are skipped separately from observed no-body slots. `--seed-base` requires `--ghidra-seeds`; overflowing rebased addresses and names/outputs beyond the existing Ghidra protocol limits (2,000 name characters, 32 MiB file, 1,000,000 entries) are refused before publication. The CLI and reusable service use one formatter and owned output workflow; ordinary MCP inspection remains read-only.
+target. The file is atomically published with exclusive creation; an existing destination is never replaced.
+
+The reusable writer accepts one export at a time. Wait for an active export to
+finish before retrying with an unused path. Closing the writer stops new exports
+and waits for the accepted one. If staging cleanup fails, retry close on the
+same writer. The destination may already contain the published file.
+
+Source digest and link/seed-base comments make the mapping inspectable. Unknown slots are skipped separately from observed no-body slots. `--seed-base` requires `--ghidra-seeds`; overflowing rebased addresses and names/outputs beyond the existing Ghidra protocol limits (2,000 name characters, 32 MiB file, 1,000,000 entries) are refused before publication. The CLI and reusable service use one formatter and owned output workflow; ordinary MCP inspection remains read-only.
 
 ## Failures
 
@@ -601,6 +614,14 @@ includes partial observations only when the assumed header and sections
 validate. Other unsupported versions return `unsupported-version` without
 partial observations.
 
+`unsupported-layout` means a version 24 file has a 272-byte header, but its
+record tables fit both or neither of `24.0` and `24.1`. The file may be intact.
+
+Giving `binary_path` with one of those two layouts is an `invalid_input` error
+on `binary_path`. Those builds keep one method pointer table for all images; REA
+links only the per-module tables of later builds. Omit `binary_path` to read the
+metadata tables.
+
 Damaged metadata is refused as a malformed target: an `unsupported_target`
 refusal whose `details.path` is the metadata file, `details.format` is
 `il2cpp-metadata`, `details.failure_kind` is `truncated` for
@@ -610,7 +631,7 @@ reason. The request is not at fault, so no input recovery is offered:
 | Reason                            | Meaning                                                                                                                                    |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `truncated-header`                | The file is shorter than the header.                                                                                                       |
-| `unexpected-header-size`          | `stringLiterals.offset` is not the header size: 264 bytes for version 24, 256 for 27, 29 and 31, 380 for 39.                               |
+| `unexpected-header-size`          | `stringLiterals.offset` is not the header size: 264 or 272 bytes for version 24, 256 for 27, 29 and 31, 380 for 39.                        |
 | `section-out-of-bounds`           | A section extends beyond the file, or a non-empty section starts inside the header.                                                        |
 | `section-overlap`                 | Two sections overlap. Zero-size sections are exempt and gaps are allowed.                                                                  |
 | `record-size-mismatch`            | A section size does not divide into its records, or the record size differs from the one the index widths imply.                           |
@@ -648,6 +669,14 @@ inspections. Ownership assignment also yields to cancellation. MCP also applies 
 [response transport budget](reference/mcp-contracts.md); a complete report within the
 report limit can still require the summary and paging path.
 
+A file-size refusal reports the selected budget and, when known, the input's
+size in `details.reported_limits.observed_file_bytes`. If that size fits within
+the corresponding ceiling, retry with `details.limit.required_value` as
+`--max-file-bytes` for metadata or `--max-binary-bytes` for the companion binary.
+A larger file reports `details.refusal.kind: "fixed_ceiling"` with its byte
+ceiling in `details.refusal.limit`. Choose a matching input within that ceiling.
+See [per-call resource policies](reference/limits-and-recovery.md#per-call-resource-policies-and-selection).
+
 ## Outside this tool
 
 - Decrypting or deobfuscating protected metadata.
@@ -655,6 +684,7 @@ report limit can still require the summary and paging path.
   packed (APS1) relocations, and 32-bit images; adjustor thunks and invokers;
   generic method instances for metadata versions 24 and 39 or builds without a static
   CodeRegistration.
+- Linking a binary to version 24 metadata with the 272-byte header.
 - Full method signatures beyond the rendered field, parameter and return type
   names, and type names for metadata version 27.
 - Running Ghidra or another disassembler. `--ghidra-seeds` only writes a seed

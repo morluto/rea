@@ -51,11 +51,11 @@ interface MappingProjection {
   readonly candidateEvaluations: number;
 }
 
-export const compareSourceToBundle = (
+export function* compareSourceToBundleSteps(
   input: SourceToBundleComparisonInput,
-): SourceToBundleComparisonResult => {
+): Generator<void, SourceToBundleComparisonResult> {
   const projection = projectComparison(input);
-  const mappings = compareMappings(input, projection);
+  const mappings = yield* compareMappingSteps(input, projection);
   const mappedCurrentIds = new Set<string>();
   for (const { current_node_ids: nodeIds, candidates } of mappings.items) {
     for (const id of nodeIds) mappedCurrentIds.add(id);
@@ -95,7 +95,7 @@ export const compareSourceToBundle = (
     ...semanticResult,
     comparison_id: `stbc_${digestCanonicalValue(semanticResult, "Source-to-bundle comparison")}`,
   });
-};
+}
 
 const projectComparison = (
   input: SourceToBundleComparisonInput,
@@ -113,10 +113,10 @@ const projectComparison = (
   };
 };
 
-const compareMappings = (
+function* compareMappingSteps(
   input: SourceToBundleComparisonInput,
   projection: ComparisonProjection,
-): MappingProjection => {
+): Generator<void, MappingProjection> {
   const belongsToLongerPath = longerPathOwnership(
     input.reference.entries,
     projection.index,
@@ -126,14 +126,17 @@ const compareMappings = (
   for (const source of projection.sources) {
     const candidateIds = candidateIdsForSource(source, projection.index);
     candidateEvaluations += candidateIds.length;
-    const scored = candidateIds
-      .map((nodeId) =>
-        scoreSourceToBundleCandidate(source, nodeId, projection.index),
-      )
-      .filter(
-        (candidate): candidate is SourceToBundleCandidate => candidate !== null,
-      )
-      .sort(compareCandidates);
+    const scored: SourceToBundleCandidate[] = [];
+    for (const nodeId of candidateIds) {
+      const candidate = scoreSourceToBundleCandidate(
+        source,
+        nodeId,
+        projection.index,
+      );
+      if (candidate !== null) scored.push(candidate);
+      yield;
+    }
+    scored.sort(compareCandidates);
     const classification = classifyMapping(
       scored,
       projection.absenceComplete,
@@ -159,12 +162,13 @@ const compareMappings = (
       mapping_id: mappingId(input, semantic),
       ...semantic,
     });
+    yield;
   }
   return {
     items: markMergedMappings(input, provisionalItems),
     candidateEvaluations,
   };
-};
+}
 
 const comparisonCoverage = (
   projection: ComparisonProjection,

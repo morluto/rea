@@ -9,10 +9,12 @@ import {
   searchGuidanceLimitSchema,
   searchGuidanceInputSchema,
 } from "../contracts/guidanceContracts.js";
+import { APPLICATION_TOOL_CONTRACTS } from "../contracts/applicationToolContracts.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import { logCliResult } from "../cliLogging.js";
 import type { Logger } from "pino";
 import { registerCliCommand } from "./commandRegistry.js";
+import { contractNamed } from "./contractCliDescription.js";
 import type { CliInstance } from "./types.js";
 import { cliDecimalField } from "./options.js";
 import { ownCliProcessResource } from "./cliResources.js";
@@ -132,6 +134,13 @@ export const registerGuidanceCommands = (
           },
         },
       ],
+      source: {
+        kind: "host",
+        outputContracts: [
+          contractNamed(APPLICATION_TOOL_CONTRACTS, "search_guidance"),
+          contractNamed(APPLICATION_TOOL_CONTRACTS, "read_guidance_section"),
+        ],
+      },
     },
   );
 };

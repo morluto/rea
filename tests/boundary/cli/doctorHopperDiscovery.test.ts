@@ -1,5 +1,6 @@
 import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { expect } from "vitest";
 import { z } from "zod";
@@ -55,6 +56,10 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
       expect(doctor.exitCode).toBe(1);
       expect(doctor.json).toMatchObject({
         healthy: false,
+        native_analysis: {
+          available_providers: expect.not.arrayContaining(["hopper"]),
+          target_support: "not_checked",
+        },
         scope_checks: expect.arrayContaining([
           expect.objectContaining({
             name: "hopper-startup-timeout",
@@ -91,6 +96,10 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
     expect(invalid.exitCode, invalid.stderr).toBe(1);
     expect(invalid.json).toMatchObject({
       healthy: false,
+      native_analysis: {
+        status: "blocked",
+        blocking_checks: ["runtime-configuration:REA_ANALYSIS_PROVIDER"],
+      },
       scope_checks: expect.arrayContaining([
         expect.objectContaining({
           name: "runtime-configuration:REA_ANALYSIS_PROVIDER",
@@ -260,5 +269,53 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
     });
     if (process.platform === "linux")
       expect(await readFile(loaderMarker, "utf8")).toBe(launcher);
+  },
+);
+
+cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
+  "checks the saved client settings over the shell without changing the registration",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-doctor-client-");
+    await mkdir(join(home, ".cursor"));
+    const config = join(home, ".cursor", "mcp.json");
+    const launcher = fileURLToPath(
+      new URL("../../../scripts/rea.mjs", import.meta.url),
+    );
+    for (const [saved, shell, healthy] of [
+      ["warn", "verbose", true],
+      ["verbose", "warn", false],
+    ] as const) {
+      const file = JSON.stringify({
+        mcpServers: {
+          rea: {
+            command: process.execPath,
+            args: [launcher, "mcp"],
+            env: { REA_LOG_LEVEL: saved },
+          },
+        },
+      });
+      await writeFile(config, file);
+      const result = await cli.run({
+        arguments: ["doctor", "--client", "cursor", "--json"],
+        cwd: home,
+        environment: {
+          HOME: home,
+          USERPROFILE: home,
+          XDG_CONFIG_HOME: join(home, ".config"),
+          GHIDRA_INSTALL_DIR: join(home, "missing-ghidra"),
+          HOPPER_LAUNCHER_PATH: join(home, "missing-hopper"),
+          REA_LOG_LEVEL: shell,
+        },
+      });
+      expect(result.exitCode, result.stderr).toBe(healthy ? 0 : 1);
+      expect(result.json).toMatchObject({
+        healthy,
+        native_analysis: {
+          blocking_checks: [],
+          ...(healthy ? {} : { status: "unknown", available_providers: [] }),
+        },
+      });
+      expect(await readFile(config, "utf8")).toBe(file);
+    }
   },
 );

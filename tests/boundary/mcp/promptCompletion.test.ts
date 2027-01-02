@@ -30,6 +30,7 @@ import { jsonValueSchema } from "../../../src/domain/jsonValue.js";
 import { PROCESS_PROVIDER } from "../../../src/domain/process/processEvidenceProvider.js";
 import { digestCanonicalValue } from "../../../src/domain/canonicalDigest.js";
 import * as processEvidence from "../../../src/application/process/ProcessEvidence.js";
+import * as request from "../../../src/server/ErrorEvidenceTransport.js";
 import { createPromptCompletionSource } from "../../../src/server/promptCompletion.js";
 import {
   createFixtureProviderIdentity,
@@ -341,7 +342,7 @@ describe("guided prompt completion from investigation records", () => {
 });
 
 describe("guided prompt completion from retained records", () => {
-  it("offers identifiers from every authenticated page in one inspection inventory", async () => {
+  it("shares one inventory across authenticated pages when the first completion cancels", async () => {
     const session = createTestBinarySession(() => client([]));
     const { evidence: inspectionEvidence, inventory: completeInventory } =
       await createPagedInspectionEvidence();
@@ -361,25 +362,39 @@ describe("guided prompt completion from retained records", () => {
       artifactInventoryResultSchema.parse(laterPage).occurrences.length,
     ).toBeGreaterThan(0);
 
-    const parses = vi.spyOn(
-      artifactInventoryEvidence,
-      "parseArtifactInventoryEvidence",
-    );
+    const controller = new AbortController();
+    const signal = vi
+      .spyOn(request, "currentMcpRequestSignal")
+      .mockReturnValueOnce(controller.signal);
+    const parse = artifactInventoryEvidence.parseArtifactInventoryEvidenceSteps;
+    const parses = vi
+      .spyOn(artifactInventoryEvidence, "parseArtifactInventoryEvidenceSteps")
+      .mockImplementationOnce(function* (...args) {
+        queueMicrotask(() => controller.abort());
+        yield;
+        return yield* parse(...args);
+      });
     onTestFinished(() => {
       parses.mockRestore();
+      signal.mockRestore();
     });
     const manifest = completeInventory.manifest.manifest_id;
     const ids = completeInventory.occurrences
       .map(({ occurrence_id }) => occurrence_id)
       .sort();
+    const [cancelled, joined] = await Promise.all([
+      completion.complete("manifest", "agm_"),
+      completion.complete("occurrence", "occ_"),
+    ]);
+    expect(cancelled).toEqual([]);
+    expect(joined).toEqual(ids);
     expect(await completion.complete("manifest", "agm_")).toEqual([manifest]);
     expect(await completion.complete("manifest", manifest)).toEqual([manifest]);
-    expect(await completion.complete("occurrence", "occ_")).toEqual(ids);
     for (const id of ids) {
       const exact = await completion.complete("occurrence", id.toUpperCase());
       expect(exact).toEqual([id]);
     }
-    expect(parses).toHaveBeenCalledTimes(2);
+    expect(parses).toHaveBeenCalledOnce();
     expect((await session.resetInvestigation()).ok).toBe(true);
     expect(await completion.complete("occurrence", "")).toEqual([]);
 
@@ -502,10 +517,12 @@ describe("guided prompt completion from complete inventories", () => {
       "Ａpp",
     ]);
 
-    const malformed = createPromptCompletionSource({
-      execute: () => Promise.resolve(observed(["valid", 1])),
-    });
-    expect(await malformed.complete("document", "")).toEqual([]);
+    for (const invalid of [1, ""]) {
+      const malformed = createPromptCompletionSource({
+        execute: () => Promise.resolve(observed(["valid", invalid])),
+      });
+      expect(await malformed.complete("document", "val")).toEqual([]);
+    }
   });
 });
 

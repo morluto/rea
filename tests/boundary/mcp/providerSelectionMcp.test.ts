@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import {
   supportedFixtureTarget,
   fixtureAddressNameCapability as capability,
@@ -17,6 +18,7 @@ import type { CallToolResult } from "@modelcontextprotocol/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
+import * as jsonSerialization from "../../../src/domain/jsonSerialization.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { digestCanonicalValue } from "../../../src/domain/canonicalDigest.js";
 import { sha256Hex } from "../../../src/kernel/sha256Hex.js";
@@ -61,6 +63,8 @@ import {
 } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
 import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
 import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 
 const resources: Array<{ close(): Promise<unknown> }> = [];
 afterEach(async () => {
@@ -1207,6 +1211,74 @@ const structured = (result: CallToolResult): Record<string, unknown> =>
     : z.record(z.string(), z.unknown()).parse(result.structuredContent);
 
 it.each(["off", "compact"])(
+  "reuses only matching binary_session inventories with output schemas %s",
+  async (profile) => {
+    const target = await createStubHopperProject("rea-session-metadata-");
+    const session = composeBinarySession(
+      new AnalysisProviderRegistry([candidate("alpha", [])]),
+    );
+    const { client } = await createApplicationMcpHarness({
+      session,
+      serverOptions: {
+        environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: profile },
+      },
+    });
+    await succeed(client, "open_binary", { path: target });
+    const lookup = (args: Record<string, unknown>, digest: string) =>
+      client.callTool({
+        name: "binary_session",
+        arguments: args,
+        _meta: { "rea.tools/known-metadata": digest },
+      });
+    const initial = (await sessionStatusOf(client, {})).raw.result;
+    const { capabilities, tool_availability } = initial;
+    const digest = digestCanonicalValue({ capabilities, tool_availability });
+    const refresh = { refresh_candidates: true };
+    const hit = await lookup(refresh, digest);
+    const refreshed = (await sessionStatusOf(client, refresh)).raw;
+    expect(initial.analysis_provider_candidates_observed).toBe(
+      "target_selection",
+    );
+    expect(refreshed.result.analysis_provider_candidates_observed).toBe(
+      "status_request",
+    );
+    if (profile === "compact") {
+      expect(hit.structuredContent).toEqual(refreshed);
+      return;
+    }
+    const { session_metadata_ref, ...live } = jsonObjectSchema.parse(
+      structured(hit).result,
+    );
+    expect(session_metadata_ref).toBe(digest);
+    expect(live).not.toHaveProperty("capabilities");
+    expect(live).not.toHaveProperty("tool_availability");
+    expect({ ...live, capabilities, tool_availability }).toEqual(
+      refreshed.result,
+    );
+    expect(hit.content[0]).toEqual({
+      type: "text",
+      text: JSON.stringify(hit.structuredContent),
+    });
+    const complete = { detail: "complete" };
+    const full = (await sessionStatusOf(client, complete)).raw;
+    expect((await lookup(complete, digest)).structuredContent).toEqual(full);
+    const fullDigest = digestCanonicalValue({
+      capabilities,
+      tool_availability: full.result.tool_availability,
+    });
+    expect(
+      (await lookup(complete, fullDigest)).structuredContent,
+    ).toMatchObject({
+      result: { detail: "complete", session_metadata_ref: fullDigest },
+    });
+    await succeed(client, "close_binary");
+    expect((await lookup({}, digest)).structuredContent).toEqual(
+      (await sessionStatusOf(client, {})).raw,
+    );
+  },
+);
+
+it.each(["off", "compact"])(
   "references only acknowledged metadata and retains complete Evidence with output schemas %s",
   async (profile) => {
     const target = await createStubHopperProject("rea-known-metadata-");
@@ -1312,95 +1384,211 @@ it.each(["off", "compact"])(
   },
 );
 
-it.each(["compact"] as const)(
-  "keeps provider-owned release verification bound to the selected session (%s)",
-  async (profile) => {
-    const target = await createStubHopperProject("rea-provider-verification-");
-    const starts: string[] = [];
-    const alpha = candidate("alpha", starts);
-    const verification = {
-      status: "unverified" as const,
-      basis: "reported_version" as const,
-      reported_version: "1",
-      verified_version: "2",
-      explanation: "The reported version does not authenticate the executable.",
-      remediation:
-        "Continue with the selected version or choose another explicitly.",
-    };
-    const session = composeBinarySession(
-      new AnalysisProviderRegistry([
-        {
-          ...alpha,
-          resolveAnalysisProfile: async (...args) => {
-            const resolved = await alpha.resolveAnalysisProfile(...args);
-            return resolved.ok
-              ? ok({ ...resolved.value, releaseVerification: verification })
-              : resolved;
-          },
-        },
-        candidate("beta", starts),
-      ]),
-    );
-    const server = createServer(
-      { kind: "session", session },
+it("stops encoding a known-metadata reply when the MCP caller cancels", async () => {
+  const target = await createStubHopperProject("rea-known-metadata-cancel-");
+  const provider = candidate("hopper", []);
+  let strings: { address: string; value: string }[] = [];
+  const session = composeBinarySession(
+    new AnalysisProviderRegistry([
       {
-        logger: silentLogger,
-        environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: profile },
+        ...provider,
+        capabilities: () => [
+          { ...capability(provider.identity()), operation: "search_strings" },
+        ],
+        createClient: (_target, profile) => ({
+          execute: async () =>
+            ok(
+              createAnalysisExecution(
+                strings,
+                profile?.provider ?? provider.identity(),
+                { limitations: ["Defined strings only"] },
+              ),
+            ),
+          close: async () => ok(null),
+        }),
       },
-    );
-    const mcp = new Client(
-      { name: "provider-verification", version: "1" },
-      {
-        jsonSchemaValidator: new AjvJsonSchemaValidator(),
-      },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    resources.push(mcp, server, { close: () => session.close() });
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
-    const definitions = new Map(
-      (await mcp.listTools()).tools.map((tool) => [tool.name, tool]),
-    );
-    const call = (name: string, args: Record<string, unknown> = {}) => {
-      const definition = definitions.get(name);
-      if (definition === undefined) throw new Error(`Missing tool ${name}`);
-      return mcp.callTool(
-        { name, arguments: args },
-        { toolDefinition: withCanonicalOutputSchema(definition) },
-      );
-    };
-    expect(structured(await call("binary_session")).result).toMatchObject({
-      analysis_provider_binding: null,
+    ]),
+  );
+  const { client } = await createApplicationMcpHarness({
+    session,
+    testDelivery: "budgeted",
+    serverOptions: {
+      environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "off" },
+      delivery: createToolResultDelivery(undefined, {
+        REA_AGENT_RESULT_BUDGET_BYTES: "1048576",
+      }),
+    },
+  });
+  const opened = await client.callTool({
+    name: "open_binary",
+    arguments: { path: target },
+  });
+  expect(opened.isError).not.toBe(true);
+  const query = { name: "search_strings", arguments: { pattern: "first" } };
+  const first = await client.callTool(query);
+  const { analysis_profile, provider_selection, limitations } = parseEvidence(
+    first.structuredContent,
+  );
+  expect(analysis_profile).not.toBeNull();
+  const metadata = { analysis_profile, provider_selection, limitations };
+  const digest = digestCanonicalValue(metadata);
+  const next = {
+    ...query,
+    arguments: { pattern: "next" },
+    _meta: { "rea.tools/known-metadata": digest },
+  };
+  strings = Array.from({ length: 1_024 }, (_, index) => ({
+    address: `0x${(0x1000 + index * 320).toString(16)}`,
+    value: `next ${index}: ${"x".repeat(300)}`,
+  }));
+  const controller = new AbortController();
+  const reason = new Error("stop encoding the known-metadata reply");
+  const observed = observeToolCall(query.name, { kind: "none" });
+  const jsonParts = jsonSerialization.jsonParts;
+  let retainedId: string | undefined;
+  let closed = false;
+  let exhausted = false;
+  const parts = vi
+    .spyOn(jsonSerialization, "jsonParts")
+    .mockImplementation(function* (value, pretty) {
+      if (
+        retainedId !== undefined ||
+        value === null ||
+        typeof value !== "object" ||
+        !("session_metadata_ref" in value) ||
+        value.session_metadata_ref !== digest ||
+        !("evidence_id" in value) ||
+        typeof value.evidence_id !== "string"
+      )
+        return yield* jsonParts(value, pretty);
+      retainedId = value.evidence_id;
+      setImmediate(() => controller.abort(reason));
+      try {
+        yield* jsonParts(value, pretty);
+        exhausted = true;
+      } finally {
+        closed = true;
+      }
     });
-    expect(
-      (await call("open_binary", { path: target, provider_id: "alpha" }))
-        .isError,
-    ).toBeFalsy();
-    for (const detail of ["summary", "complete"]) {
-      expect(
-        structured(await call("binary_session", { detail })).result,
-      ).toMatchObject({
-        analysis_provider_binding: {
-          provider: { id: "alpha" },
-          release_verification: verification,
+  try {
+    const outcome = await client
+      .callTool(next, { signal: controller.signal })
+      .then(
+        () => "replied",
+        (cause: unknown) => {
+          expect(cause).toMatchObject({
+            code: "REQUEST_TIMEOUT",
+            message: expect.stringContaining(reason.message),
+          });
+          return "cancelled";
         },
-      });
-    }
+      );
+    if (retainedId === undefined)
+      throw new Error("Expected known-metadata encoding");
+    expect(outcome).toBe("cancelled");
+    const waiting = new Promise<never>(() => undefined);
+    await observed.cancelled(waiting, query.name);
+    await observed.settled(waiting, query.name);
+    expect({ closed, exhausted }).toEqual({ closed: true, exhausted: false });
+    expect(observed.replies).toEqual([]);
+    const retained = session.evidenceForAnalysis(retainedId);
+    expect(retained?.normalized_result).toEqual(strings);
+    await expect(client.ping()).resolves.toEqual({});
+
+    const retry = structured(await client.callTool(next));
+    const { session_metadata_ref, ...projection } = retry;
+    expect(session_metadata_ref).toBe(digest);
+    expect({ ...projection, ...metadata }).toEqual(retained);
+  } finally {
+    parts.mockRestore();
+    observed.restore();
+  }
+});
+
+it("keeps provider-owned release verification bound to the selected session", async () => {
+  const target = await createStubHopperProject("rea-provider-verification-");
+  const starts: string[] = [];
+  const alpha = candidate("alpha", starts);
+  const verification = {
+    status: "unverified" as const,
+    basis: "reported_version" as const,
+    reported_version: "1",
+    verified_version: "2",
+    explanation: "The reported version does not authenticate the executable.",
+    remediation:
+      "Continue with the selected version or choose another explicitly.",
+  };
+  const session = composeBinarySession(
+    new AnalysisProviderRegistry([
+      {
+        ...alpha,
+        resolveAnalysisProfile: async (...args) => {
+          const resolved = await alpha.resolveAnalysisProfile(...args);
+          return resolved.ok
+            ? ok({ ...resolved.value, releaseVerification: verification })
+            : resolved;
+        },
+      },
+      candidate("beta", starts),
+    ]),
+  );
+  const server = createServer(
+    { kind: "session", session },
+    {
+      logger: silentLogger,
+      environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" },
+    },
+  );
+  const mcp = new Client(
+    { name: "provider-verification", version: "1" },
+    {
+      jsonSchemaValidator: new AjvJsonSchemaValidator(),
+    },
+  );
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  resources.push(mcp, server, { close: () => session.close() });
+  await server.connect(serverTransport);
+  await mcp.connect(clientTransport);
+  const definitions = new Map(
+    (await mcp.listTools()).tools.map((tool) => [tool.name, tool]),
+  );
+  const call = (name: string, args: Record<string, unknown> = {}) => {
+    const definition = definitions.get(name);
+    if (definition === undefined) throw new Error(`Missing tool ${name}`);
+    return mcp.callTool(
+      { name, arguments: args },
+      { toolDefinition: withCanonicalOutputSchema(definition) },
+    );
+  };
+  expect(structured(await call("binary_session")).result).toMatchObject({
+    analysis_provider_binding: null,
+  });
+  expect(
+    (await call("open_binary", { path: target, provider_id: "alpha" })).isError,
+  ).toBeFalsy();
+  for (const detail of ["summary", "complete"]) {
     expect(
-      (await call("open_binary", { path: target, provider_id: "beta" }))
-        .isError,
-    ).toBeFalsy();
-    const status = toolContract("binary_session").outputSchema.parse(
-      (await call("binary_session")).structuredContent,
-    );
-    expect(status.result.analysis_provider_binding?.provider.id).toBe("beta");
-    expect(status.result.analysis_provider_binding).not.toHaveProperty(
-      "release_verification",
-    );
-    expect((await call("close_binary")).isError).toBeFalsy();
-  },
-);
+      structured(await call("binary_session", { detail })).result,
+    ).toMatchObject({
+      analysis_provider_binding: {
+        provider: { id: "alpha" },
+        release_verification: verification,
+      },
+    });
+  }
+  expect(
+    (await call("open_binary", { path: target, provider_id: "beta" })).isError,
+  ).toBeFalsy();
+  const status = toolContract("binary_session").outputSchema.parse(
+    (await call("binary_session")).structuredContent,
+  );
+  expect(status.result.analysis_provider_binding?.provider.id).toBe("beta");
+  expect(status.result.analysis_provider_binding).not.toHaveProperty(
+    "release_verification",
+  );
+  expect((await call("close_binary")).isError).toBeFalsy();
+});
 
 const checkQueuedSwitchReceipt = async (
   mcp: Client,
@@ -1620,11 +1808,8 @@ it("preserves the bound client when a candidate refresh is cancelled during fina
   const starts: string[] = [];
   const base = candidate("alpha", starts);
   let hold = false;
-  let finalized!: () => void;
   const candidateRefresh = phaseGate();
-  const done = new Promise<void>((resolve) => {
-    finalized = resolve;
-  });
+  const done = createDeferred<void>();
   const { mcp } = await connectProviders({
     ...base,
     inspectAvailability: async ({
@@ -1633,7 +1818,7 @@ it("preserves the bound client when a candidate refresh is cancelled during fina
       const result = await base.inspectAvailability();
       if (!hold) return result;
       await candidateRefresh.hold();
-      finalized();
+      done.resolve();
       if (signal?.aborted)
         throw new AnalysisCancelledError("binary_session", {
           cause: signal.reason,
@@ -1659,7 +1844,7 @@ it("preserves the bound client when a candidate refresh is cancelled during fina
       message: expect.stringContaining("AbortError"),
     });
     candidateRefresh.release();
-    await done;
+    await done.promise;
     hold = false;
     expect((await reply(mcp, "binary_session")).result).toMatchObject({
       analysis_provider_binding: { provider: { id: "alpha" } },
@@ -1752,11 +1937,15 @@ it("does not cancel an already admitted prompt lookup for a candidate refresh", 
       };
     },
   });
-  let lookup: ReturnType<typeof session.executeIfProviderReady> | undefined;
+  let lookup: ReturnType<typeof session.withReadyProviderResult> | undefined;
   try {
     await succeed(mcp, "open_binary", { path: target, provider_id: "alpha" });
     await succeed(mcp, "address_name");
-    lookup = session.executeIfProviderReady("address_name", {});
+    lookup = session.withReadyProviderResult(
+      "address_name",
+      {},
+      async (execution) => execution,
+    );
     await promptLookup.reached(lookup, "prompt lookup");
     await succeed(mcp, "binary_session", { refresh_candidates: true });
     promptLookup.release();

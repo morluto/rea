@@ -88,6 +88,11 @@ name it `.har`.
   refused; pass `--name`.
 - `--package-tarball` works as for the export, and `--capture-timeout-ms`
   as for `inspect-web-network-capture`.
+- `--max-projection-bytes` sets the budget each of the manifest and state
+  projections may use (96 MiB by default, at most 1 GiB). A manifest that
+  exceeds it refuses the build and names the flag; a state that exceeds it is
+  reported as unavailable and the bundle serves replay. The value is recorded in
+  the manifest's `view`, so a served bundle derives its state within it.
 - `--dry-run` runs every stage and prints the report with `status: "planned"`
   and the files a build would write, but writes nothing and does not check the
   directory, which may then be omitted. It reads and hashes a
@@ -234,8 +239,9 @@ bundle as `--detail complete --format json` writes it, so the bundle is the one
 `environment-build` writes from that file. `output_directory` must be an
 absolute path that does not exist yet, whose parent does; the tool creates it
 and refuses an existing directory, empty or not. `name`, `template_rules`,
-`package_tarball` and `dry_run` work as `--name`, `--template-rule`,
-`--package-tarball` and `--dry-run` do, and retained Evidence has no file to
+`package_tarball`, `max_projection_bytes` and `dry_run` work as `--name`,
+`--template-rule`, `--package-tarball`, `--max-projection-bytes` and
+`--dry-run` do, and retained Evidence has no file to
 name the environment after, so a loopback or IP origin needs `name`. Unlike
 `--dry-run`, `dry_run` still checks `output_directory`. Destination refusals
 name `export_environment_bundle`; the others name their stage as
@@ -473,7 +479,11 @@ bytes in base64, never a lossy decoding. A retained base64 body is decoded only 
 tools are accepted and ignored: nothing is written, and no call changes what a
 later call returns. Arguments the tool's input schema does not name are
 refused by the MCP server as invalid arguments, so a misspelled parameter never
-degrades into an omitted one.
+degrades into an omitted one. If a call fails this check, read the JSON in
+the error's text block. It gives the `invalid_request` code, the tool name
+in `details.operation` and the validation diagnostic in `details.issues`.
+Call `tools/list` on the same environment and check the tool's input schema
+before trying again. The rejected call makes no change to the environment.
 
 Replay is not emulation. A served environment does not establish the
 application's authorization model, response semantics or state transitions,
@@ -1235,7 +1245,8 @@ a manifest projected from a different capture is refused before any port is
 opened. The state is derived once, in-process and before binding, from the
 already authenticated capture: it is projected as retained Evidence, so the
 capture's strings are not charged again as inline view input, and the view's
-96 MiB budget bounds the derivation. Because authentication covers the capture's records, a manifest whose
+projection budget bounds the derivation: the manifest's recorded
+`max_projection_bytes`, or 96 MiB when it records none. Because authentication covers the capture's records, a manifest whose
 parent check passes cites only records the capture retains. The server keeps
 only the cited records' request lines and response text in memory, plus the
 live state when it serves from one: the derived initial state, or one

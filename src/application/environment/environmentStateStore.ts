@@ -354,7 +354,7 @@ export class EnvironmentStateStore {
       return ok(undefined);
     }
     const touchedCollections = new Set<string>();
-    for (const [held, entity] of replaced) {
+    for (const entity of replaced.values()) {
       const key = entityKey(entity);
       const collKey = environmentCollectionKey(entity.type, entity.collection);
       touchedCollections.add(collKey);

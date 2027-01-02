@@ -46,6 +46,24 @@ const clip = (all: number, ...actions: number[]) => [
 const handler = clip(3, ...record(3, [7, 0]));
 const movie = (bytes: number[]) => swfMovie([swfTag(26, Buffer.from(bytes))]);
 
+it.each([
+  { code: 26, minimum: 3, bytes: Buffer.of(2, 9, 0, 23, 0) },
+  { code: 70, minimum: 8, bytes: Buffer.of(2, 0, 9, 0, 23, 0) },
+  { code: 94, minimum: 19, bytes: Buffer.of(2, 0, 9, 0, 23, 0) },
+])(
+  "checks the version of placement tag $code without clip actions at SWF $minimum",
+  ({ code, minimum, bytes }) => {
+    const data = swfMovie([swfTag(code, bytes)]);
+    data[3] = minimum - 1;
+    expect(decode(data)).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
+    });
+    data[3] = minimum;
+    expect(decode(data)).toMatchObject({ ok: true });
+  },
+);
+
 it.each(["FWS", "CWS"])(
   "extracts separate load and key handlers from a sprite placement in %s",
   (signature) => {
@@ -225,6 +243,8 @@ it("counts each handler against the shared action list allowance", () => {
 });
 
 it.each([
+  [0x82, 0, 0, 23, 0, ...handler],
+  [0x82, 4, 0, 0, 0, ...handler],
   [...placement, 1, 0, ...handler.slice(2)],
   [...placement, ...clip(1, ...record(2, [7, 0]))],
   [...placement, ...clip(1, ...record(1, []))],

@@ -19,7 +19,10 @@ import {
   type KunaInventoryLayout,
   type KunaSelectedPlacement,
 } from "./KunaInventoryPlacement.js";
-import type { KunaInventoryFunction } from "./KunaProjectFiles.js";
+import type {
+  KunaInventory,
+  KunaInventoryFunction,
+} from "./KunaProjectFiles.js";
 import {
   ambiguousKunaNameMessage,
   KUNA_PROCEDURE_MISSING_ADDRESS_REMEDIATION,
@@ -29,7 +32,7 @@ import {
 } from "./KunaSelectorGuidance.js";
 
 export interface KunaInventoryIndex {
-  readonly inventory: readonly KunaInventoryFunction[];
+  readonly inventory: KunaInventory;
   readonly layout: KunaInventoryLayout;
   readonly data: ReadonlyMap<KunaInventoryFunction, KunaDataPlacement>;
   readonly unplaced: ReadonlySet<KunaInventoryFunction>;
@@ -55,13 +58,13 @@ const indexInventoryAlias = (
 };
 
 export const buildKunaInventoryIndex = (
-  inventory: readonly KunaInventoryFunction[],
+  inventory: KunaInventory,
   layout: KunaInventoryLayout,
 ): KunaInventoryIndex => {
-  const { data, unplaced } = placeKunaInventory(inventory, layout);
+  const { data, unplaced } = placeKunaInventory(inventory.functions, layout);
   const byAddress = new Map<string, KunaInventoryFunction>();
   const byName = new Map<string, KunaInventoryFunction[]>();
-  for (const entry of inventory) {
+  for (const entry of inventory.functions) {
     byAddress.set(entry.address, entry);
     appendToMapList(byName, entry.name, entry);
     reduceProcedureAliases(

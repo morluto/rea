@@ -117,7 +117,7 @@ export const readRecordedStart = (
       readonly interpretation: "recorded-iso" | "native-date";
     }
   | undefined => {
-  const inspected = inspectRecordedDateTime(value);
+  const inspected = inspectRecordedDateTime(value.trim());
   if (inspected.kind === "valid")
     return {
       instant: inspected.reading.instant,

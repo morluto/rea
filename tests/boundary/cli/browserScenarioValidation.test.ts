@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -15,14 +16,11 @@ const serveJson = async (
   command: string,
   input: unknown,
 ): Promise<unknown> => {
-  let stdout = "";
-  await registered.cli.serve([command, JSON.stringify(input), "--json"], {
-    env: {},
-    stdout: (text) => {
-      stdout += text;
-    },
-    exit: () => undefined,
-  });
+  const { stdout } = await serveInProcessCli(registered.cli, [
+    command,
+    JSON.stringify(input),
+    "--json",
+  ]);
   expect(registered.createProvider).not.toHaveBeenCalled();
   expect(registered.readSecret).not.toHaveBeenCalled();
   return JSON.parse(stdout) as unknown;

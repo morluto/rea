@@ -193,6 +193,57 @@ describe("draftTaskFiles for markup boundaries and incomplete XML", () => {
 });
 
 describe("draftTaskFiles for added lines", () => {
+  it("rejects missing or extra copies of a newly recorded expense", () => {
+    const file = "Documents/budget.csv";
+    const header = "date,item,amount";
+    const coffee = "2026-12-26,coffee,5";
+    const taxi = "2026-12-26,taxi,20";
+    const ledger = (...rows: string[]) =>
+      textView([header, ...rows].join("\r\n"));
+    const after = ledger(coffee, taxi, coffee);
+    const { suggested, guards } = draftFile(file, "text", ledger(), after);
+    const accepts = (view: ReturnType<typeof ledger>) =>
+      passing(file, view, [...suggested, ...guards], "text").every(Boolean);
+    expect(accepts(ledger(coffee, taxi))).toBe(false);
+    expect(accepts(ledger(coffee, taxi, coffee, coffee))).toBe(false);
+    expect(accepts(ledger(coffee, coffee))).toBe(false);
+    expect(accepts(after)).toBe(true);
+    expect(suggested).toEqual([
+      { kind: "lines_present", file, lines: [taxi] },
+      { kind: "line_count", file, exact: coffee, equals: 2 },
+    ]);
+  });
+
+  it("keeps all new lines and the removal check when counts fill the draft", () => {
+    const rows = Array.from(
+      { length: 10 },
+      (_, index) => `item ${String(index)}`,
+    );
+    const after = [...rows, ...rows].join("\n");
+    const file = drafted("old", after);
+    expect(
+      passingLines(file, after.slice(after.indexOf("\n") + 1)).every(Boolean),
+    ).toBe(false);
+    expect(passingLines(file, after).every(Boolean)).toBe(true);
+    expect(passingLines(file, `old\n${after}`).every(Boolean)).toBe(false);
+    for (const row of rows) {
+      const missing = rows.filter((line) => line !== row);
+      expect(
+        passingLines(file, [...missing, ...missing].join("\n")).every(Boolean),
+      ).toBe(false);
+    }
+  });
+
+  it("checks repeated text in a newly created file alongside file presence", () => {
+    const [created] = draftOf({
+      [FILE]: statePath("document", "text", null, textView("晚餐\n晚餐")),
+    });
+    expect(created?.suggested).toEqual([
+      { kind: "file_present", file: FILE },
+      { kind: "line_count", file: FILE, exact: "晚餐", equals: 2 },
+    ]);
+  });
+
   it("recognizes Unicode XML names before a malformed closing tag", () => {
     const opening = "<máp>\n";
     const file = drafted(`${opening}</máp>`, `${opening}${xmlNode}\n</wrong>`);
@@ -299,6 +350,19 @@ describe("draftTaskFiles for added lines", () => {
 });
 
 describe("draftTaskFiles for lines added to a text file longer than its view", () => {
+  it("uses presence when only the start of a repeated addition was read", () => {
+    const before = textView("header");
+    const after = textView("header\ncoffee\ncoffee\ncoffee");
+    const partial = {
+      lines: ["header", "coffee", "coffee"],
+      truncated: true,
+      line_count: 4,
+    };
+    const file = draftFile(FILE, "text", before, partial);
+    expect(file.suggested).toEqual([expectedPresentLine("coffee")]);
+    expect(passing(FILE, after, file.suggested, "text")).toEqual([true]);
+  });
+
   it("counts no lines a view cut short, since a count there is undecided", () => {
     const long = (...added: string[]) =>
       [

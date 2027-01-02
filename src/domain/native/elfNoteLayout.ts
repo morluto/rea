@@ -1,4 +1,5 @@
 import { createBinaryReaderCache } from "../binaryContainer.js";
+import { truncatedElfRecord } from "../elfRecord.js";
 import { err, ok } from "../result.js";
 import { partitionPoint } from "../../kernel/partitionPoint.js";
 
@@ -25,11 +26,23 @@ export const readElfNoteHeader = (
   bytes: Uint8Array,
   littleEndian: boolean,
   offset = 0,
+  remaining = bytes.byteLength - offset,
 ) => {
-  if (offset < 0 || bytes.byteLength - offset < ELF_NOTE_HEADER_BYTES)
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > bytes.byteLength)
     return err({
       kind: "malformed" as const,
-      message: "ELF note header is truncated",
+      message: "Invalid ELF note header offset",
+    });
+  if (!Number.isSafeInteger(remaining) || remaining < 0)
+    return err({
+      kind: "malformed" as const,
+      message: "Invalid ELF note table length",
+    });
+  const availableBytes = Math.min(bytes.byteLength - offset, remaining);
+  if (availableBytes < ELF_NOTE_HEADER_BYTES)
+    return truncatedElfRecord("ELF note header is truncated", {
+      availableBytes,
+      requiredBytes: ELF_NOTE_HEADER_BYTES,
     });
   const reader = littleEndian
     ? littleEndianNoteReader(bytes)
@@ -48,7 +61,7 @@ export const readElfNoteFrame = (
   remaining: number,
   offset = 0,
 ) => {
-  const header = readElfNoteHeader(bytes, littleEndian, offset);
+  const header = readElfNoteHeader(bytes, littleEndian, offset, remaining);
   if (!header.ok) return header;
   const { namesz, descsz, type } = header.value;
   const endOfName = ELF_NOTE_HEADER_BYTES + namesz;

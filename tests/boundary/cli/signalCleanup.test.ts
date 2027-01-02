@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { expect, it } from "vitest";
@@ -41,22 +42,13 @@ it.each([
         close: async () => {},
       },
     );
-    let stdout = "";
-    await cli.serve(
-      [
-        "decode-signal-recording",
-        "recording.vcd",
-        ...flags,
-        "--format",
-        "json",
-      ],
-      {
-        stdout: (text) => {
-          stdout += text;
-        },
-        exit: () => {},
-      },
-    );
+    const { stdout } = await serveInProcessCli(cli, [
+      "decode-signal-recording",
+      "recording.vcd",
+      ...flags,
+      "--format",
+      "json",
+    ]);
     expect(called).toBe(false);
     expect(stdout).toContain(message);
   },

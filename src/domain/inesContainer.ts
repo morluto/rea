@@ -185,11 +185,16 @@ const classicDeclaration = (
       offset: 7,
       field: "flags 7",
     });
-  if (reader.range(12, 4, "reserved header bytes").some((byte) => byte !== 0))
+  const reservedStart = 12;
+  const reserved = reader.range(reservedStart, 4, "reserved header bytes");
+  const reservedOffset = reserved.findIndex((byte) => byte !== 0);
+  if (reservedOffset !== -1) {
+    const offset = reservedStart + reservedOffset;
     return malformed(
-      "ambiguous iNES mapper: reserved header bytes 12..15 are nonzero",
-      { offset: 12, field: "bytes 12..15" },
+      `ambiguous iNES mapper: reserved header byte ${String(offset)} is nonzero`,
+      { offset, field: "bytes 12..15" },
     );
+  }
   if (prgUnits === 0)
     return malformed("iNES requires at least one PRG-ROM unit", {
       offset: 4,

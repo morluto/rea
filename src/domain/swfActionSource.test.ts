@@ -61,24 +61,24 @@ it("accounts for escaped pool text even when it is never pushed", () => {
   });
 });
 
-const deleteAction = (code: number[], version = 7, limit = 1024) =>
+const inferActions = (code: number[], version = 7, limit = 1024) =>
   inferAvm1(Buffer.from([...code, 0]), version, new Budget(limit));
 const field = [...read, ...push(0, ...Buffer.from("a.b"), 0), 0x3a];
 const unqualified = [...push(...x), 0x3b];
 it("keeps a dotted key literal and the Boolean result of each deletion", () => {
-  expect(deleteAction([...field, 0x26, ...unqualified, 0x17], 5)).toEqual({
+  expect(inferActions([...field, 0x26, ...unqualified, 0x17], 5)).toEqual({
     status: "inferred",
     source: 'trace(delete (x)["a.b"]);\ndelete x;',
   });
 });
 it("uses a computed key and keeps a discarded deletion", () => {
-  expect(deleteAction([...read, ...push(0, 121, 0), 0x1c, 0x3a, 0x17])).toEqual(
+  expect(inferActions([...read, ...push(0, 121, 0), 0x1c, 0x3a, 0x17])).toEqual(
     {
       status: "inferred",
       source: "delete (x)[y];",
     },
   );
-  expect(deleteAction([...unqualified, 0x26])).toEqual({
+  expect(inferActions([...unqualified, 0x26])).toEqual({
     status: "inferred",
     source: "trace(delete x);",
   });
@@ -86,10 +86,10 @@ it("uses a computed key and keeps a discarded deletion", () => {
 it.each([field, unqualified])(
   "requires SWF 5 and a listing allowance for deletion %#",
   (...code) => {
-    expect(deleteAction([...code, 0x17], 4)).toMatchObject({
+    expect(inferActions([...code, 0x17], 4)).toMatchObject({
       status: "unsupported",
     });
-    expect(deleteAction([...code, 0x17], 7, code.length + 2)).toMatchObject({
+    expect(inferActions([...code, 0x17], 7, code.length + 2)).toMatchObject({
       status: "limited",
     });
   },
@@ -97,7 +97,7 @@ it.each([field, unqualified])(
 it.each([[0x3a], [0x3b], [...push(...x), 0x3a]])(
   "requires all deletion operands %#",
   (...code) => {
-    expect(deleteAction([...code, 0x26])).toMatchObject({
+    expect(inferActions([...code, 0x26])).toMatchObject({
       status: "malformed",
     });
   },
@@ -106,15 +106,15 @@ it.each(["this", "a.b", "clip:x", "register.1", "trace", "_root"])(
   "declines ambiguous unqualified target %s",
   (name) => {
     expect(
-      deleteAction([...push(0, ...Buffer.from(name), 0), 0x3b, 0x17]),
+      inferActions([...push(0, ...Buffer.from(name), 0), 0x3b, 0x17]),
     ).toMatchObject({ status: "unsupported" });
   },
 );
 it("declines a computed variable path and a read deferred past deletion", () => {
-  expect(deleteAction([...read, 0x3b, 0x17])).toMatchObject({
+  expect(inferActions([...read, 0x3b, 0x17])).toMatchObject({
     status: "unsupported",
   });
-  expect(deleteAction([...read, ...unqualified, 0x17, 0x26])).toMatchObject({
+  expect(inferActions([...read, ...unqualified, 0x17, 0x26])).toMatchObject({
     status: "unsupported",
   });
 });
@@ -161,11 +161,7 @@ const float = (value: number) => {
   return [...bytes];
 };
 const binary = (op: number, version: number) =>
-  inferAvm1(
-    Buffer.from([...push(1, ...float(1), 1, ...float(2)), op, 0x26, 0]),
-    version,
-    new Budget(1024),
-  );
+  inferActions([...push(1, ...float(1), 1, ...float(2)), op, 0x26], version);
 it.each([
   [0x3f, 5],
   [0x47, 5],
@@ -186,3 +182,45 @@ it.each([
     expect(binary(op, introduced)).toMatchObject({ status: "inferred" });
   },
 );
+
+it.each([
+  ["string", x, 4],
+  ["float", [1, ...float(1.5)], 4],
+  ["null", [2], 5],
+  ["undefined", [3], 5],
+  ["Boolean", [5, 1], 5],
+  ["double", [6, 0, 0, 0, 0, 0, 0, 0, 0], 5],
+  ["integer", [7, 1, 0, 0, 0], 5],
+] as const)(
+  "requires the introducing version for an ActionPush %s",
+  (_name, value, version) => {
+    const code = [...push(...value), 0x26];
+    expect(inferActions(code, version - 1)).toEqual({
+      status: "unsupported",
+      offset: 0,
+    });
+    expect(inferActions(code, version)).toMatchObject({ status: "inferred" });
+  },
+);
+it.each([4, 8, 9])(
+  "checks the SWF version before reading ActionPush type %i",
+  (kind) => {
+    const code = push(...x, kind);
+    expect(inferActions(code, 4)).toEqual({ status: "unsupported", offset: 0 });
+    expect(inferActions(code, 5)).toEqual({ status: "malformed", offset: 0 });
+  },
+);
+const pool = [0x88, 4, 0, 1, 0, 120, 0];
+it("requires SWF 5 for ActionConstantPool", () => {
+  expect(inferActions(pool, 4)).toEqual({ status: "unsupported", offset: 0 });
+  expect(inferActions(pool, 5)).toEqual({ status: "inferred", source: "" });
+});
+it.each([
+  [8, 0],
+  [9, 0, 0],
+])("reads a SWF 5 constant pool reference %#", (...value) => {
+  expect(inferActions([...pool, ...push(...value), 0x26], 5)).toEqual({
+    status: "inferred",
+    source: 'trace("x");',
+  });
+});
