@@ -128,7 +128,12 @@ it("registers Cline CLI in the settings file selected by its environment", async
       throw new Error("Missing selected Cline CLI client");
     expect(
       await registerMcpClientOnHost(client, launcher, undefined, resources),
-    ).toEqual(ok({ status: unchanged ? "unchanged" : "configured" }));
+    ).toEqual(
+      ok({
+        status: unchanged ? "unchanged" : "configured",
+        configPath: expected,
+      }),
+    );
     expect(JSON.parse(await readFile(expected, "utf8"))).toMatchObject({
       mcpServers: { rea: launcher },
     });
@@ -420,7 +425,11 @@ describe("Selected argv and client metadata preservation", () => {
     const { path, directory } = await settingsFixture(original);
     const result = await register(path, launcher);
     expect(result).toEqual(
-      ok({ status: "configured", backupPath: `${path}.rea.backup` }),
+      ok({
+        status: "configured",
+        configPath: path,
+        backupPath: `${path}.rea.backup`,
+      }),
     );
     expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
       ...document,
@@ -438,7 +447,9 @@ describe("Selected argv and client metadata preservation", () => {
     ).toBe(false);
     const beforeRepeat = await stat(path);
     const contents = await readdir(directory);
-    expect(await register(path, launcher)).toEqual(ok({ status: "unchanged" }));
+    expect(await register(path, launcher)).toEqual(
+      ok({ status: "unchanged", configPath: path }),
+    );
     expect(await stat(path)).toMatchObject({
       ino: beforeRepeat.ino,
       mtimeMs: beforeRepeat.mtimeMs,
@@ -450,7 +461,7 @@ describe("Selected argv and client metadata preservation", () => {
     const fixture = await settingsFixture();
     const path = join(fixture.directory, "new", "settings.json");
     expect(await register(path, launcher)).toEqual(
-      ok({ status: "configured" }),
+      ok({ status: "configured", configPath: path }),
     );
     expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
       "amp.mcpServers": { rea: launcher },

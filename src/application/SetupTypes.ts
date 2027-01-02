@@ -34,19 +34,27 @@ export interface SetupInitialState {
   readonly doctor: DoctorReport;
 }
 
+export interface ClientConfigurationPartialWrite {
+  readonly path: string;
+  readonly backupPath?: string;
+}
+
 export type ClientConfigurationResult =
   | {
       readonly status: "failed";
+      readonly partialWrite?: ClientConfigurationPartialWrite;
       readonly reason: "registration_ownership" | "invalid_configuration";
       readonly detail: string;
     }
   | {
       readonly status: "failed";
+      readonly partialWrite?: ClientConfigurationPartialWrite;
       readonly reason: "read_only_override";
       readonly detail: string;
     }
   | {
       readonly status: "failed";
+      readonly partialWrite?: ClientConfigurationPartialWrite;
       readonly reason: "conflict";
       readonly backupPath?: string;
     }
@@ -56,26 +64,31 @@ export type ClientConfigurationResult =
     }
   | {
       readonly status: "failed";
+      readonly partialWrite?: ClientConfigurationPartialWrite;
       readonly reason: "path" | "target_changed" | "backup";
     }
   | {
       readonly status: "failed";
+      readonly partialWrite?: ClientConfigurationPartialWrite;
       readonly reason: "write";
       readonly failure?: ClientConfigurationWriteProblem;
       readonly backupPath?: string;
     }
   | {
       readonly status: "failed";
+      readonly partialWrite?: ClientConfigurationPartialWrite;
       readonly reason: "shadowed_member";
       readonly path: readonly string[];
     }
   | {
       readonly status: "failed";
+      readonly partialWrite?: ClientConfigurationPartialWrite;
       readonly reason: "readback";
       readonly backupPath?: string;
     }
   | {
       readonly status: "failed";
+      readonly partialWrite?: ClientConfigurationPartialWrite;
       readonly reason: "target_unavailable";
       readonly failure: {
         readonly kind: "inspect";
@@ -85,6 +98,7 @@ export type ClientConfigurationResult =
     }
   | {
       readonly status: "failed";
+      readonly partialWrite?: ClientConfigurationPartialWrite;
       readonly reason: "rollback";
       readonly backupPath?: string;
       readonly failure: {
@@ -94,15 +108,25 @@ export type ClientConfigurationResult =
       };
     };
 
+export interface SetupActionTarget {
+  readonly path: string;
+  readonly operation: "create" | "update";
+  readonly backupPath?: string;
+}
+
 export type ClientConfigurationInspection =
   | {
       readonly status: "already_current";
       readonly targetClient?: SetupClient;
+      readonly additionalTargetPath?: string;
+      readonly targets?: readonly SetupActionTarget[];
     }
   | {
       readonly status: "create" | "update";
       readonly backupPath?: string;
       readonly targetClient?: SetupClient;
+      readonly additionalTargetPath?: string;
+      readonly targets?: readonly SetupActionTarget[];
     }
   | {
       readonly status: "invalid";
@@ -234,6 +258,7 @@ export interface SetupAction {
   readonly external: boolean;
   readonly operation: "create" | "update" | "install";
   readonly backupPath?: string;
+  readonly targets?: readonly SetupActionTarget[];
   readonly networkOrigins?: readonly string[];
   readonly commands?: readonly string[];
   readonly toolFamilies?: string;

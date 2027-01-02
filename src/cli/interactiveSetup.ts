@@ -436,7 +436,10 @@ const renderPreflight = (actions: readonly SetupAction[]): void => {
     writeLine(`│  ${reviewTitle(action)}`);
     if (action.prerequisite !== undefined)
       writeLine(`│     Before you approve: ${action.prerequisite}`);
-    writeLine(`│     ${reviewTarget(action)}`);
+    if (action.targets !== undefined && action.targets.length > 0)
+      for (const target of action.targets)
+        writeLine(`│     ${reviewFileTarget(target)}`);
+    else writeLine(`│     ${reviewTarget(action)}`);
     if (action.toolFamilies !== undefined) {
       const pack = MCP_TOOL_PACKS.find(
         ({ families }) => families.join(",") === action.toolFamilies,
@@ -470,6 +473,17 @@ const reviewTitle = (action: SetupAction): string => {
       return "Create REA's build-computer archive";
   }
 };
+
+const reviewFileTarget = (target: {
+  readonly path: string;
+  readonly operation: "create" | "update";
+  readonly backupPath?: string;
+}): string =>
+  target.backupPath !== undefined
+    ? `Changes ${target.path} (a backup is kept at ${target.backupPath})`
+    : target.operation === "create"
+      ? `Adds ${target.path}`
+      : `Changes ${target.path}`;
 
 const reviewTarget = (action: SetupAction): string => {
   if (action.backupPath !== undefined)

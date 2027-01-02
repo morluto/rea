@@ -58,7 +58,11 @@ import {
   inlineRegistrationOrigins,
   inlineSources,
   effectiveClientConfiguration,
+  mergeClientConfigurationDocuments,
+  mimoCodeNormalizedEntryDocument,
   projectDocumentFormat,
+  readApplicableMimoCodeClaudeImport,
+  readMimoCodeProjectRegistration,
   readEffectiveClientRegistrationConfiguration,
   type ClientConfigurationSource,
 } from "./ClientConfigurationFiles.js";
@@ -66,8 +70,13 @@ import {
   clientRegistrationOwnership,
   parseClientRegistrationActivation,
 } from "./ClientRegistration.js";
+import {
+  mimoCodeClaudeImportDocument,
+  readMimoCodeClaudeImport,
+} from "./MimoCodeClaudeImport.js";
 
 import { PRODUCT_IDENTITY } from "../identity.js";
+import { isRecord } from "../kernel/isRecord.js";
 import { readSkillFile, skillDestinationSelection } from "./SetupSkill.js";
 import { dshDocument } from "./DshCordisPatch.js";
 import { isMissingPathError } from "../filesystem/isMissingPathError.js";
@@ -778,7 +787,9 @@ export const systemUninstallHost = (
           }
         }
         if (
-          (client.format === "opencode" || client.format === "kilo") &&
+          (client.format === "opencode" ||
+            client.format === "kilo" ||
+            client.format === "mimo_code") &&
           (removal.value.removeNative || removal.value.legacyPath !== undefined)
         ) {
           const originalLayers: ClientConfigurationSource[] = [];
@@ -840,6 +851,117 @@ export const systemUninstallHost = (
             inlineRegistrationOrigins(client).length > 0
               ? inline.path
               : undefined;
+          if (client.format === "mimo_code" && remaining === undefined) {
+            const imported = await readApplicableMimoCodeClaudeImport(
+              client,
+              process.cwd(),
+              platform,
+              resources,
+            );
+            if (!imported.ok)
+              return item(client.name, "failed", imported.error.detail);
+            const homeImported = await readMimoCodeClaudeImport(
+              client.claudeImportPaths ?? [],
+              resources,
+            );
+            if (!homeImported.ok)
+              return item(client.name, "failed", homeImported.error.detail);
+            const project = await readMimoCodeProjectRegistration(
+              client,
+              process.cwd(),
+              platform,
+              resources,
+            );
+            if (!project.ok)
+              return item(client.name, "failed", project.error.detail);
+            const overridePaths = new Set(
+              client.openCodeUserOverridePaths ?? [],
+            );
+            const surviving = (override: boolean) =>
+              remainingLayers.filter(
+                ({ sourcePath }) =>
+                  sourcePath !== undefined &&
+                  overridePaths.has(sourcePath) === override,
+              );
+            const inlineLayers = remainingLayers.filter(
+              ({ sourcePath }) => sourcePath === undefined,
+            );
+            const projectDocument =
+              project.value === undefined
+                ? []
+                : [mimoCodeNormalizedEntryDocument(project.value.entry)];
+            const exposedIn = (
+              documents: readonly ClientConfigurationDocument[],
+            ): boolean => {
+              const merged = mergeClientConfigurationDocuments(
+                documents,
+                platform,
+              );
+              const entry =
+                merged === undefined
+                  ? undefined
+                  : effectiveClientServer(
+                      merged,
+                      PRODUCT_IDENTITY.mcpServerKey,
+                    );
+              return (
+                enabledRegistration(entry) &&
+                !(
+                  typeof entry === "object" &&
+                  entry !== null &&
+                  "disabled" in entry &&
+                  entry.disabled === true
+                )
+              );
+            };
+            const exposed = [imported.value, homeImported.value].find(
+              (candidate) => {
+                if (candidate === undefined) return false;
+                const importDocument = mimoCodeClaudeImportDocument(candidate);
+                const importIsHome = (client.claudeImportPaths ?? []).includes(
+                  candidate.path,
+                );
+                const projectEntry = project.value?.entry;
+                const projectLauncherSupersedes =
+                  isRecord(projectEntry) &&
+                  (Object.hasOwn(projectEntry, "command") ||
+                    Object.hasOwn(projectEntry, "url"));
+                if (!importIsHome)
+                  return (
+                    !projectLauncherSupersedes &&
+                    exposedIn([
+                      ...surviving(false),
+                      importDocument,
+                      ...projectDocument,
+                      ...surviving(true),
+                      ...inlineLayers,
+                    ])
+                  );
+                return (
+                  exposedIn([
+                    importDocument,
+                    ...surviving(false),
+                    ...surviving(true),
+                    ...inlineLayers,
+                  ]) ||
+                  (!projectLauncherSupersedes &&
+                    exposedIn([
+                      importDocument,
+                      ...surviving(false),
+                      ...projectDocument,
+                      ...surviving(true),
+                      ...inlineLayers,
+                    ]))
+                );
+              },
+            );
+            if (exposed !== undefined)
+              return item(
+                client.name,
+                "failed",
+                `Removing REA's native MiMo Code registration would expose the "${PRODUCT_IDENTITY.mcpServerKey}" registration MiMo Code imports from Claude Code settings in ${exposed.path}, which REA does not edit, so it would stay in effect; no change was made. Remove that registration from ${exposed.path}, then rerun uninstall.`,
+              );
+          }
           if (altersEffectiveRegistration)
             return item(
               client.name,
@@ -848,7 +970,9 @@ export const systemUninstallHost = (
                 ? `${overriding} sets REA's ${PRODUCT_IDENTITY.mcpServerKey} registration and REA does not edit it, so it stays in effect; no change was made. Remove the ${PRODUCT_IDENTITY.mcpServerKey} server from ${overriding}, then rerun uninstall.${inlineCaution(client)}`
                 : client.format === "opencode"
                   ? "Removing REA's registration would activate or change an unowned OpenCode registration in another configuration layer, including a possible V1 fallback; no change was made. Remove or replace that registration manually, then rerun uninstall."
-                  : `Removing REA's registration would activate or change a registration that another Kilo configuration layer${inline === undefined ? "" : ` or ${inline.origin}, which REA does not edit,`} keeps in effect; no change was made. Remove or replace that registration manually, then rerun uninstall.`,
+                  : client.format === "mimo_code"
+                    ? "Removing REA's registration would activate or change an unowned MiMo Code registration in another configuration layer; no change was made. Remove or replace that registration manually, then rerun uninstall."
+                    : `Removing REA's registration would activate or change a registration that another Kilo configuration layer${inline === undefined ? "" : ` or ${inline.origin}, which REA does not edit,`} keeps in effect; no change was made. Remove or replace that registration manually, then rerun uninstall.`,
             );
         }
         if (client.readOnlyLowerLayers === true && removal.value.removeNative) {

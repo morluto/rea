@@ -64,6 +64,15 @@ const setupPlanSchema = z.object({
       external: z.literal(false),
       operation: z.enum(["create", "update", "install"]),
       backupPath: z.string().optional(),
+      targets: z
+        .array(
+          z.object({
+            path: z.string(),
+            operation: z.enum(["create", "update"]),
+            backupPath: z.string().optional(),
+          }),
+        )
+        .optional(),
       commands: z.array(z.string()).optional(),
     }),
   ),
@@ -255,9 +264,19 @@ export const planIntegrationMaintenance = async (
       scope,
       command,
       plannedActions: plan.data.plannedActions.map(
-        ({ backupPath, commands, ...action }) => ({
+        ({ backupPath, targets, commands, ...action }) => ({
           ...action,
           ...(backupPath === undefined ? {} : { backupPath }),
+          ...(targets === undefined
+            ? {}
+            : {
+                targets: targets.map(({ backupPath: targetBackup, ...t }) => ({
+                  ...t,
+                  ...(targetBackup === undefined
+                    ? {}
+                    : { backupPath: targetBackup }),
+                })),
+              }),
           ...(commands === undefined ? {} : { commands }),
         }),
       ),

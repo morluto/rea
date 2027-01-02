@@ -221,6 +221,66 @@ describe("setup workflow", () => {
     ).toEqual([agentPath]);
   });
 
+  it("shows both MiMo Code files setup will update for approval", async () => {
+    const host = new FakeSetupHost();
+    host.hopper = "/Applications/Hopper";
+    const client: SetupClient = setupClientAt(
+      "mimo_code",
+      "/fixture/home/.mimocode/mimocode.jsonc",
+    );
+    const baselinePath = "/fixture/home/.config/mimocode/mimocode.jsonc";
+    host.clients = [client];
+    host.clientInspections.set("mimo_code", {
+      status: "update",
+      backupPath: `${client.configPath}.bak`,
+      targetClient: client,
+      additionalTargetPath: baselinePath,
+      targets: [
+        { path: baselinePath, operation: "create" },
+        {
+          path: client.configPath,
+          operation: "update",
+          backupPath: `${client.configPath}.bak`,
+        },
+      ],
+    });
+    const configure = vi.spyOn(host, "configureClient");
+    const confirm = vi.fn<SetupConfirmation>((actions) => {
+      const action = actions.find(
+        ({ id }) => id === "configure_client:mimo_code",
+      );
+      expect(action?.target).toBe(client.configPath);
+      expect(action?.detail).toContain(baselinePath);
+      expect(action?.targets).toEqual([
+        { path: baselinePath, operation: "create" },
+        {
+          path: client.configPath,
+          operation: "update",
+          backupPath: `${client.configPath}.bak`,
+        },
+      ]);
+      expect(configure).not.toHaveBeenCalled();
+      return Promise.resolve(true);
+    });
+
+    const result = await runSetup(
+      {
+        ...options(false),
+        structured: false,
+        clientIds: ["mimo_code"],
+        installSkill: false,
+      },
+      host,
+      confirm,
+    );
+
+    expect(result.status).toBe("ready");
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(
+      configure.mock.calls.map(([selected]) => selected.configPath),
+    ).toEqual([client.configPath]);
+  });
+
   it("plans a client update when Hopper installation changes its desired environment", async () => {
     const host = new FakeSetupHost();
     host.clients = [codexClient()];

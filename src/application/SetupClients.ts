@@ -1,4 +1,5 @@
 import type {
+  ClientConfigurationPartialWrite,
   ClientConfigurationResult,
   SetupHost,
   SetupProviderEnvironment,
@@ -8,7 +9,7 @@ import type { SetupClient } from "./SupportedClients.js";
 import { clientEnvironment } from "./SetupPlan.js";
 import { assertSetupActive } from "../domain/setupCancellation.js";
 
-export const failedConfigurationMessage = (
+const failedConfigurationDetail = (
   result: Extract<ClientConfigurationResult, { readonly status: "failed" }>,
 ): string => {
   switch (result.reason) {
@@ -57,6 +58,56 @@ export const failedConfigurationMessage = (
   }
 };
 
+export const partialWriteDetail = (
+  partial: ClientConfigurationPartialWrite,
+): string =>
+  `Setup had already updated ${partial.path} before this failure${
+    partial.backupPath === undefined
+      ? ""
+      : `, and its backup remains at ${partial.backupPath}`
+  }; that change remains in place.`;
+
+export const clientConfigurationPartialWrite = (
+  cause: unknown,
+): ClientConfigurationPartialWrite | undefined => {
+  const seen = new Set<unknown>();
+  const pending: unknown[] = [cause];
+  while (pending.length > 0) {
+    const current = pending.pop();
+    if (
+      current === null ||
+      (typeof current !== "object" && typeof current !== "function") ||
+      seen.has(current)
+    )
+      continue;
+    seen.add(current);
+    const partial = Reflect.get(current, "partialWrite") as unknown;
+    if (
+      partial !== null &&
+      typeof partial === "object" &&
+      typeof Reflect.get(partial, "path") === "string"
+    ) {
+      const backupPath = Reflect.get(partial, "backupPath") as unknown;
+      return {
+        path: Reflect.get(partial, "path") as string,
+        ...(typeof backupPath === "string" ? { backupPath } : {}),
+      };
+    }
+    pending.push(Reflect.get(current, "cause"));
+    if (current instanceof AggregateError) pending.push(...current.errors);
+  }
+  return undefined;
+};
+
+export const failedConfigurationMessage = (
+  result: Extract<ClientConfigurationResult, { readonly status: "failed" }>,
+): string => {
+  const message = failedConfigurationDetail(result);
+  const partial = result.partialWrite;
+  if (partial === undefined) return message;
+  return `${message.replaceAll("no change was made", "that file was not changed")} ${partialWriteDetail(partial)}`;
+};
+
 export const configureDetectedClients = async (options: {
   readonly host: SetupHost;
   readonly detectedClients: readonly SetupClient[];
@@ -76,13 +127,35 @@ export const configureDetectedClients = async (options: {
     const actionId = `configure_client:${client.name}`;
     const label = client.displayName ?? client.name;
     options.onProgress?.({ actionId, label, state: "started" });
-    const result = await options.host.configureClient(
-      client,
-      clientEnvironment(options, client),
-      options.command,
-    );
+    let result: ClientConfigurationResult;
+    try {
+      result = await options.host.configureClient(
+        client,
+        clientEnvironment(options, client),
+        options.command,
+      );
+    } catch (cause: unknown) {
+      const partial = clientConfigurationPartialWrite(cause);
+      if (partial !== undefined) {
+        const action = `configured_${client.name}`;
+        if (!options.appliedActions.includes(action))
+          options.appliedActions.push(action);
+        const detail = partialWriteDetail(partial);
+        if (cause instanceof Error && !cause.message.includes(partial.path))
+          cause.message = `${cause.message} ${detail}`;
+        options.onProgress?.({
+          actionId,
+          label,
+          state: "failed",
+          detail: cause instanceof Error ? cause.message : detail,
+        });
+      }
+      throw cause;
+    }
     options.clients[client.name] = result;
     if (result.status === "failed") {
+      if (result.partialWrite !== undefined)
+        options.appliedActions.push(`configured_${client.name}`);
       failure ??= failedConfigurationMessage(result);
       options.onProgress?.({
         actionId,

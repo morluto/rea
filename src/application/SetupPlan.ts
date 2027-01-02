@@ -13,6 +13,7 @@ import {
   SYSTEM_PACKAGE_MANAGER_TARGET,
   type ClientConfigurationInspection,
   type SetupAction,
+  type SetupActionTarget,
   type SetupClientState,
   type SetupHost,
   type SetupProviderEnvironment,
@@ -256,9 +257,14 @@ export const planSetupActions = async (input: {
       : undefined) ??
     redirectedWriteBlocker(
       appDataRedirection(input.discovery.clients),
-      plannedActions
-        .filter(({ kind }) => kind !== "install_hopper")
-        .map(({ target }) => target),
+      [
+        ...plannedActions
+          .filter(({ kind }) => kind !== "install_hopper")
+          .map(({ target }) => target),
+        ...clientPlans.flatMap(({ additionalTargetPath }) =>
+          additionalTargetPath === undefined ? [] : [additionalTargetPath],
+        ),
+      ],
       "setup",
     );
   return {
@@ -386,6 +392,27 @@ const plannedClientWrites = (
             inspection.backupPath !== undefined
               ? { backupPath: inspection.backupPath }
               : {}),
+            ...(inspection.additionalTargetPath === undefined
+              ? {}
+              : { additionalTargetPath: inspection.additionalTargetPath }),
+            ...(inspection.targets === undefined ||
+            inspection.targets.length === 0
+              ? inspection.additionalTargetPath === undefined ||
+                inspection.status !== "already_current"
+                ? {}
+                : {
+                    targets: [
+                      {
+                        path: inspection.additionalTargetPath,
+                        operation: "update" as const,
+                      },
+                      {
+                        path: (inspection.targetClient ?? client).configPath,
+                        operation: "update" as const,
+                      },
+                    ],
+                  }
+              : { targets: inspection.targets }),
           },
         ]
       : [],
@@ -402,6 +429,8 @@ const setupPlan = (input: {
     readonly client: SetupClient;
     readonly operation: "create" | "update";
     readonly backupPath?: string;
+    readonly additionalTargetPath?: string;
+    readonly targets?: readonly SetupActionTarget[];
   }[];
   readonly providerEnvironment: SetupProviderEnvironment;
   readonly clientEnvironments?:
@@ -439,28 +468,37 @@ const setupPlan = (input: {
     : []),
   ...input.clients
     .filter(({ client }) => client.format !== "unsupported")
-    .map(({ client, operation, backupPath }): SetupAction => {
-      const prerequisite = quitBeforeSetupPrerequisite(client);
-      const environment = clientEnvironment(input, client);
-      const toolFamilies = environment.REA_MCP_TOOL_FAMILIES;
-      return {
-        id: `configure_client:${client.name}`,
-        kind: "configure_client",
-        label: client.displayName ?? client.name,
-        target: client.configPath,
-        detail: clientConfigurationDetail(
-          client,
-          input.command,
-          environment,
-          input.installHopper,
-        ),
-        ...(toolFamilies === undefined ? {} : { toolFamilies }),
-        external: false,
+    .map(
+      ({
+        client,
         operation,
-        ...(backupPath === undefined ? {} : { backupPath }),
-        ...(prerequisite === undefined ? {} : { prerequisite }),
-      };
-    }),
+        backupPath,
+        additionalTargetPath,
+        targets,
+      }): SetupAction => {
+        const prerequisite = quitBeforeSetupPrerequisite(client);
+        const environment = clientEnvironment(input, client);
+        const toolFamilies = environment.REA_MCP_TOOL_FAMILIES;
+        return {
+          id: `configure_client:${client.name}`,
+          kind: "configure_client",
+          label: client.displayName ?? client.name,
+          target: client.configPath,
+          detail: `${clientConfigurationDetail(
+            client,
+            input.command,
+            environment,
+            input.installHopper,
+          )}${additionalTargetPath === undefined ? "" : ` Setup also updates the REA registration in ${additionalTargetPath}, which loads before project configuration, so project settings keep precedence.`}`,
+          ...(toolFamilies === undefined ? {} : { toolFamilies }),
+          external: false,
+          operation,
+          ...(backupPath === undefined ? {} : { backupPath }),
+          ...(targets === undefined ? {} : { targets }),
+          ...(prerequisite === undefined ? {} : { prerequisite }),
+        };
+      },
+    ),
   ...(input.installSkill
     ? input.skillDestinations.map(({ client, path }): SetupAction => ({
         id: client === "shared" ? "install_skill" : `install_skill:${client}`,

@@ -23,7 +23,10 @@ import {
 } from "./ClientRegistrationEnvironment.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
-import { mergeEnvironmentOverrides } from "../process/snapshotEnvironment.js";
+import {
+  environmentKey,
+  mergeEnvironmentOverrides,
+} from "../process/snapshotEnvironment.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -34,6 +37,13 @@ import { canonicalCallerPath } from "../filesystem/canonicalCallerPath.js";
 import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import { isEnoentError } from "./ClientConfigPath.js";
 import { gitWorktreeRootOrCwd } from "./McpRegistrationGit.js";
+import { mergeRegistrationEnvironment } from "./UserConfigurationLocation.js";
+import {
+  mimoCodeClaudeImportDocument,
+  mimoCodeClaudeImportPaths,
+  readMimoCodeClaudeImport,
+  type MimoCodeClaudeImport,
+} from "./MimoCodeClaudeImport.js";
 
 export type ClientRegistrationScope = "user" | "project";
 
@@ -218,7 +228,9 @@ export const readClientConfigurationFiles = async (
       overrides: path === client.configPath ? writeOverrides : undefined,
     });
   const deferFragmentValidation =
-    client.format === "opencode" || client.name === "kiro";
+    client.format === "opencode" ||
+    client.format === "mimo_code" ||
+    client.name === "kiro";
   const documents = await readUserConfigurationSources(
     client,
     resources,
@@ -247,6 +259,7 @@ export const readClientConfigurationFiles = async (
       const path = source.sourcePath;
       if (
         path === undefined ||
+        client.format === "mimo_code" ||
         (replacesRows && !(writing && path === client.configPath))
       )
         continue;
@@ -254,6 +267,7 @@ export const readClientConfigurationFiles = async (
       if (failure !== undefined) return err(failure);
     }
   }
+  if (client.format === "mimo_code") return documents;
   const failure = configurationEnvironmentFailure(client, platform, {
     path: client.configPath,
     document: effective,
@@ -679,6 +693,24 @@ export const launchedRegistrationEntry = (
   };
 };
 
+const mimoCodeNativeServers = (
+  servers: Record<string, unknown>,
+): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(servers).map(([name, value]) => {
+      if (!isRecord(value) || value.disabled === undefined)
+        return [name, value];
+      const { disabled, ...row } = value;
+      return [
+        name,
+        {
+          ...row,
+          enabled: typeof disabled === "boolean" ? !disabled : disabled,
+        },
+      ];
+    }),
+  );
+
 const effectiveServerEntries = (source: ClientConfigurationDocument) =>
   [
     ...new Set([
@@ -733,7 +765,7 @@ export const mergeClientConfigurationDocuments = (
   return {
     ...last,
     dialect,
-    servers,
+    servers: dialect === "mimo_code" ? mimoCodeNativeServers(servers) : servers,
     legacyServers: {},
   };
 };
@@ -759,6 +791,7 @@ export interface EffectiveClientRegistrationConfiguration {
     readonly source: ClientConfigurationSource;
   }[];
   readonly preservesOriginalRegistration?: true;
+  readonly importedRegistration?: true;
 }
 
 export const hasProjectRegistrationContribution = ({
@@ -799,6 +832,7 @@ const supportsProjectConfigurationWalk = (
   client: Pick<SetupClient, "name" | "format">,
 ): boolean =>
   client.format === "opencode" ||
+  client.format === "mimo_code" ||
   client.format === "pi" ||
   client.format === "mastracode" ||
   client.name === "antigravity" ||
@@ -927,10 +961,15 @@ export const readEffectiveClientRegistrationConfiguration = async (
         candidates.set(path, publication);
     }
   if (layers.length === 0 && userAliasPaths.size === 0) {
+    const pathApi = platform === "win32" ? win32 : posix;
     const user = await readEffectiveUserConfiguration(
       client,
       resources,
       platform,
+      client.format === "mimo_code" &&
+        (client.claudeImportPaths?.length ?? 0) > 0
+        ? pathApi.join(project.projectDirectory, ".claude.json")
+        : undefined,
     );
     return user.ok && client.format === "pi" && paths.value.length > 0
       ? ok(projectViewOfUserRegistration(user.value, "evaluated"))
@@ -1044,6 +1083,80 @@ export const readEffectiveClientRegistrationConfiguration = async (
   }
   sources.push(...upper);
 
+  let importedRegistration = false;
+  const nativeDeclarations = serverDeclarations(sources);
+  if (
+    client.format === "mimo_code" &&
+    (client.claudeImportPaths?.length ?? 0) > 0 &&
+    !nativeDeclarations.some(declaresLauncher)
+  ) {
+    const paths = platform === "win32" ? win32 : posix;
+    const nativeProject = nativeDeclarations.some(
+      ({ source }) => source.scope === "project",
+    );
+    const nativeUser = nativeDeclarations.some(
+      ({ source }) => source.scope !== "project",
+    );
+    const projectImportPath = paths.join(
+      project.projectDirectory,
+      ".claude.json",
+    );
+    const importPaths = [
+      ...(nativeUser ? [] : (client.claudeImportPaths ?? [])),
+      ...(nativeProject ||
+      (client.claudeImportPaths ?? []).includes(projectImportPath)
+        ? []
+        : [projectImportPath]),
+    ];
+    const imported =
+      importPaths.length === 0
+        ? ok(undefined)
+        : await readMimoCodeClaudeImport(importPaths, resources);
+    if (!imported.ok)
+      return err({
+        kind: "unreadable",
+        scope: (client.claudeImportPaths ?? []).includes(imported.error.path)
+          ? "user"
+          : "project",
+        ...imported.error,
+      });
+    if (imported.value !== undefined) {
+      importedRegistration = true;
+      const scope = (client.claudeImportPaths ?? []).includes(
+        imported.value.path,
+      )
+        ? "user"
+        : "project";
+      const importSource: ClientConfigurationSource = {
+        ...mimoCodeClaudeImportDocument(imported.value),
+        sourcePath: imported.value.path,
+        scope,
+      };
+      const preProject = user.value.filter(
+        ({ inlineOrigin, sourcePath }) =>
+          inlineOrigin === undefined &&
+          (sourcePath === undefined || !userOverrides.has(sourcePath)),
+      );
+      const postProject = user.value.filter(
+        ({ sourcePath }) =>
+          sourcePath !== undefined && userOverrides.has(sourcePath),
+      );
+      const nativeProjectSources = [...projectSources.values()].filter(
+        (source) => source !== undefined,
+      );
+      sources.splice(
+        0,
+        sources.length,
+        ...(scope === "user" ? [importSource] : []),
+        ...preProject,
+        ...(scope === "project" ? [importSource] : []),
+        ...nativeProjectSources,
+        ...postProject,
+        ...upper,
+      );
+    }
+  }
+
   if (client.name === "kiro" && project.mode !== "ownership") {
     const agent = selectKiroAgentConfigurationPath(sources, client, platform);
     if (!agent.ok) return agent;
@@ -1115,6 +1228,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
     ...(preservesOriginalRegistration
       ? { preservesOriginalRegistration: true as const }
       : {}),
+    ...(importedRegistration ? { importedRegistration: true as const } : {}),
     ...(environmentError === undefined ? {} : { environmentError }),
     ...(userAliases.length === 0 ? {} : { projectUserAliases: userAliases }),
   };
@@ -1165,7 +1279,7 @@ const projectRegistration = (
       : override;
   }
   const document =
-    client.format === "opencode"
+    client.format === "opencode" || client.format === "mimo_code"
       ? mergeClientConfigurationDocuments(sources, platform)
       : replacedServerConfiguration(sources);
   const upperAmbiguity = ambiguousOpenCodeUpperRow(document, sources);
@@ -1173,7 +1287,7 @@ const projectRegistration = (
   return ok({
     active: activeDeclarations(
       declarations,
-      client.format !== "opencode" ||
+      (client.format !== "opencode" && client.format !== "mimo_code") ||
         clientServerRowsReplace(document?.dialect),
     ),
     document,
@@ -1236,6 +1350,7 @@ const readEffectiveUserConfiguration = async (
   client: SetupClient,
   resources: ArtifactResourceScope | undefined,
   platform: NodeJS.Platform,
+  mimoProjectImportPath?: string,
 ): Promise<
   Result<EffectiveClientRegistrationConfiguration, ClientConfigurationFileError>
 > => {
@@ -1269,6 +1384,110 @@ const readEffectiveUserConfiguration = async (
     configPath: client.configPath,
     declarations,
   };
+  if (
+    client.format === "mimo_code" &&
+    !declarations.some(declaresLauncher) &&
+    (client.claudeImportPaths?.length ?? 0) > 0
+  ) {
+    const importScope = (path: string): ClientRegistrationScope =>
+      client.claudeImportPaths?.includes(path) === true ? "user" : "project";
+    const importPaths = [
+      ...(declarations.length === 0 ? (client.claudeImportPaths ?? []) : []),
+      ...(mimoProjectImportPath === undefined ||
+      (client.claudeImportPaths ?? []).includes(mimoProjectImportPath)
+        ? []
+        : [mimoProjectImportPath]),
+    ];
+    const imported =
+      importPaths.length === 0
+        ? ok(undefined)
+        : await readMimoCodeClaudeImport(importPaths, resources);
+    if (!imported.ok)
+      return err({
+        kind: "unreadable",
+        scope: importScope(imported.error.path),
+        ...imported.error,
+      });
+    if (imported.value !== undefined) {
+      const importedDocument = mimoCodeClaudeImportDocument(imported.value);
+      const scope = importScope(imported.value.path);
+      const source: ClientConfigurationSource = {
+        ...importedDocument,
+        sourcePath: imported.value.path,
+        ...(mimoProjectImportPath === undefined ? {} : { scope }),
+      };
+      const overrides = new Set(client.openCodeUserOverridePaths);
+      const preProject = nativeSources.value.filter(
+        ({ inlineOrigin, sourcePath }) =>
+          inlineOrigin === undefined &&
+          (sourcePath === undefined || !overrides.has(sourcePath)),
+      );
+      const postProject = nativeSources.value.filter(
+        ({ sourcePath }) =>
+          sourcePath !== undefined && overrides.has(sourcePath),
+      );
+      const inline = nativeSources.value.filter(
+        ({ inlineOrigin }) => inlineOrigin !== undefined,
+      );
+      const ordered =
+        scope === "project"
+          ? [...preProject, source, ...postProject, ...inline]
+          : [source, ...preProject, ...postProject, ...inline];
+      const document = mergeClientConfigurationDocuments(ordered, platform);
+      const mergedDeclarations = activeDeclarations(
+        serverDeclarations(ordered),
+        false,
+      );
+      const failure = configurationEnvironmentFailure(client, platform, {
+        path: imported.value.path,
+        document,
+        validation: "effective",
+      });
+      if (failure !== undefined)
+        return err(
+          mimoProjectImportPath === undefined ? failure : { ...failure, scope },
+        );
+      const last = mergedDeclarations.at(-1);
+      const launcher = mergedDeclarations.findLast(declaresLauncher) ?? last;
+      const activation =
+        mergedDeclarations.findLast(declaresActivation) ?? last;
+      return ok({
+        ...overridingFileFact(mergedDeclarations),
+        ...upperLayerCaution(nativeSources.value),
+        document,
+        configPath:
+          declarations.length === 0
+            ? imported.value.path
+            : (last?.source.sourcePath ?? client.configPath),
+        ...(mimoProjectImportPath === undefined
+          ? {}
+          : {
+              scope: last?.source.scope ?? "user",
+              ...(scope === "project" || declarations.length > 0
+                ? {
+                    launcherScope: launcher?.source.scope ?? "user",
+                    launcherConfigPath:
+                      launcher?.source.sourcePath ?? imported.value.path,
+                    activationScope: activation?.source.scope ?? "user",
+                    activationConfigPath:
+                      activation?.source.sourcePath ?? imported.value.path,
+                  }
+                : {}),
+              projectInspection: "evaluated" as const,
+            }),
+        importedRegistration: true as const,
+        declarations: mergedDeclarations,
+      });
+    }
+  }
+  if (client.format === "mimo_code") {
+    const failure = configurationEnvironmentFailure(client, platform, {
+      path: client.configPath,
+      document: nativeDocument,
+      validation: "effective",
+    });
+    if (failure !== undefined) return err(failure);
+  }
   const fallbackPath =
     client.format === "zcode" ? client.zcodeFallbackPath : undefined;
   if (
@@ -1508,6 +1727,714 @@ const presentProjectSources = async (
       return source === undefined ? [] : [source];
     }),
   );
+};
+
+export interface MimoCodeProjectRegistration {
+  readonly entry: unknown;
+  readonly paths: readonly string[];
+}
+
+export const mimoCodeNormalizedEntryDocument = (
+  entry: unknown,
+): ClientConfigurationDocument => {
+  const normalized =
+    isRecord(entry) &&
+    typeof entry.disabled === "boolean" &&
+    entry.enabled === undefined
+      ? (({ disabled, ...row }) => ({ ...row, enabled: !disabled }))(entry)
+      : entry;
+  return {
+    document: { mcp: { [PRODUCT_IDENTITY.mcpServerKey]: normalized } },
+    servers: { [PRODUCT_IDENTITY.mcpServerKey]: normalized },
+    serversPath: ["mcp"],
+    dialect: "mimo_code",
+    environmentKey: "environment",
+    legacyServers: {},
+  };
+};
+
+const mimoCodeOwnedLocalEntry = (
+  entry: unknown,
+  owned: (entry: unknown) => boolean,
+): boolean =>
+  isRecord(entry) &&
+  (entry.type === undefined || entry.type === "local") &&
+  !Object.hasOwn(entry, "url") &&
+  owned(entry);
+
+export const mimoCodeNativeRegistration = (
+  sources: readonly ClientConfigurationSource[],
+): { readonly row: boolean; readonly launcher: boolean } => {
+  const declarations = serverDeclarations(sources);
+  return {
+    row: declarations.length > 0,
+    launcher: declarations.some(declaresLauncher),
+  };
+};
+
+export const withoutMimoCodeProjectOverrides = (
+  desired: Record<string, unknown>,
+  projectEntry: unknown,
+  targetEntry: unknown,
+  platform: NodeJS.Platform,
+): Record<string, unknown> => {
+  if (!isRecord(projectEntry)) return desired;
+  const target = isRecord(targetEntry) ? targetEntry : {};
+  const result = { ...desired };
+  for (const key of Object.keys(projectEntry)) {
+    if (key === "type" || key === "command" || key === "url") continue;
+    const projectValue = projectEntry[key];
+    if (
+      key === "environment" &&
+      isRecord(projectValue) &&
+      isRecord(result.environment)
+    ) {
+      const targetEnvironment = isRecord(target.environment)
+        ? target.environment
+        : {};
+      const projectNames = new Set(
+        Object.keys(projectValue).map((name) => environmentKey(name, platform)),
+      );
+      const targetNames = new Set(
+        Object.keys(targetEnvironment).map((name) =>
+          environmentKey(name, platform),
+        ),
+      );
+      const environment = Object.fromEntries(
+        Object.entries(result.environment).filter(
+          ([name]) =>
+            !projectNames.has(environmentKey(name, platform)) ||
+            targetNames.has(environmentKey(name, platform)),
+        ),
+      );
+      if (Object.keys(environment).length === 0) delete result.environment;
+      else result.environment = environment;
+      continue;
+    }
+    if (key === "enabled" || key === "disabled") {
+      if (
+        !Object.hasOwn(target, "enabled") &&
+        !Object.hasOwn(target, "disabled")
+      ) {
+        delete result.enabled;
+        delete result.disabled;
+      }
+      continue;
+    }
+    if (!Object.hasOwn(target, key)) delete result[key];
+  }
+  return result;
+};
+
+const mimoCodeNativeEntry = (
+  entry: Record<string, unknown>,
+): Record<string, unknown> => {
+  const { disabled: _disabled, ...row } = entry;
+  return row;
+};
+
+export const mergeMimoCodeNativeEntryLayers = (
+  lower: Record<string, unknown>,
+  upper: Record<string, unknown>,
+  platform: NodeJS.Platform,
+): Record<string, unknown> => {
+  const merged = mergeClientConfigurationDocuments(
+    [
+      mimoCodeNormalizedEntryDocument(mimoCodeNativeEntry(lower)),
+      mimoCodeNormalizedEntryDocument(mimoCodeNativeEntry(upper)),
+    ],
+    platform,
+  );
+  const entry =
+    merged === undefined
+      ? undefined
+      : effectiveClientServer(merged, PRODUCT_IDENTITY.mcpServerKey);
+  if (!isRecord(entry)) return { ...lower, ...upper };
+  if (typeof entry.disabled !== "boolean" || entry.enabled !== undefined)
+    return entry;
+  const { disabled, ...row } = entry;
+  return { ...row, enabled: !disabled };
+};
+
+export interface MimoCodeBaselineWrite {
+  readonly client: SetupClient;
+  readonly refreshClient?: SetupClient;
+  readonly refusal?: string;
+}
+
+export const mimoCodeEarlierUserOverrideEntry = (
+  client: Pick<
+    SetupClient,
+    "configPath" | "configPaths" | "openCodeUserOverridePaths"
+  >,
+  sources: readonly ClientConfigurationSource[],
+  platform: NodeJS.Platform,
+): unknown => {
+  const overrides = new Set(client.openCodeUserOverridePaths ?? []);
+  if (!overrides.has(client.configPath)) return undefined;
+  const writeIndex = (client.configPaths ?? []).indexOf(client.configPath);
+  const earlier = sources.filter(
+    ({ sourcePath }) =>
+      sourcePath !== undefined &&
+      overrides.has(sourcePath) &&
+      (client.configPaths ?? []).indexOf(sourcePath) < writeIndex,
+  );
+  const merged = mergeClientConfigurationDocuments(earlier, platform);
+  return merged === undefined
+    ? undefined
+    : effectiveClientServer(merged, PRODUCT_IDENTITY.mcpServerKey);
+};
+
+const mimoCodeRemoteTransportRefusal = (
+  client: Pick<SetupClient, "configPath" | "configPaths">,
+  writePath: string,
+  sources: readonly ClientConfigurationSource[],
+): string | undefined => {
+  const paths = client.configPaths ?? [client.configPath];
+  const writeIndex = paths.indexOf(writePath);
+  if (writeIndex < 0) return undefined;
+  const layers = sources.flatMap((source) => {
+    const path = source.sourcePath;
+    const index = path === undefined ? -1 : paths.indexOf(path);
+    if (path === undefined || index < 0 || index > writeIndex) return [];
+    const entry = effectiveClientServer(source, PRODUCT_IDENTITY.mcpServerKey);
+    return isRecord(entry) ? [{ path, entry }] : [];
+  });
+  const typeLayer = layers.findLast(({ entry }) =>
+    Object.hasOwn(entry, "type"),
+  );
+  if (typeLayer?.entry.type === "local") return undefined;
+  const declaring =
+    typeLayer ?? layers.findLast(({ entry }) => Object.hasOwn(entry, "url"));
+  if (declaring === undefined) return undefined;
+  return `MiMo Code user configuration in ${declaring.path} defines the "${PRODUCT_IDENTITY.mcpServerKey}" registration with a non-local transport, so writing ${writePath} would replace that registration instead of repairing REA's local entry. Rename or remove the "${PRODUCT_IDENTITY.mcpServerKey}" registration in ${declaring.path}, then rerun.`;
+};
+
+const mimoCodeEarlierOverrideRefusal = ({
+  client,
+  writePath,
+  sources,
+  platform,
+  owned,
+}: {
+  readonly client: SetupClient;
+  readonly writePath: string;
+  readonly sources: readonly ClientConfigurationSource[];
+  readonly platform: NodeJS.Platform;
+  readonly owned: (entry: unknown) => boolean;
+}): string | undefined => {
+  const overrides = new Set(client.openCodeUserOverridePaths ?? []);
+  const writeIndex = (client.configPaths ?? []).indexOf(writePath);
+  const target = sources.find(({ sourcePath }) => sourcePath === writePath);
+  const targetEntry =
+    target === undefined
+      ? undefined
+      : effectiveClientServer(target, PRODUCT_IDENTITY.mcpServerKey);
+  if (
+    isRecord(targetEntry) &&
+    (Object.hasOwn(targetEntry, "command") || Object.hasOwn(targetEntry, "url"))
+  )
+    return undefined;
+  const earlierLaunchers = sources
+    .filter(
+      ({ sourcePath }) =>
+        sourcePath !== undefined &&
+        overrides.has(sourcePath) &&
+        (client.configPaths ?? []).indexOf(sourcePath) < writeIndex,
+    )
+    .filter((source) => {
+      const entry = effectiveClientServer(
+        source,
+        PRODUCT_IDENTITY.mcpServerKey,
+      );
+      return (
+        isRecord(entry) &&
+        (Object.hasOwn(entry, "command") || Object.hasOwn(entry, "url"))
+      );
+    })
+    .map(({ sourcePath }) => sourcePath)
+    .filter((path): path is string => path !== undefined);
+  if (earlierLaunchers.length === 0) return undefined;
+  const merged = mergeClientConfigurationDocuments(
+    sources.filter(
+      ({ sourcePath }) =>
+        sourcePath === undefined ||
+        !overrides.has(sourcePath) ||
+        (client.configPaths ?? []).indexOf(sourcePath) <= writeIndex,
+    ),
+    platform,
+  );
+  const entry =
+    merged === undefined
+      ? undefined
+      : effectiveClientServer(merged, PRODUCT_IDENTITY.mcpServerKey);
+  if (mimoCodeOwnedLocalEntry(entry, owned)) return undefined;
+  return `MiMo Code user configuration in ${earlierLaunchers.join(", ")} defines the "${PRODUCT_IDENTITY.mcpServerKey}" registration and loads after the global configuration, so writing ${writePath} would replace that registration instead of repairing REA's local entry. Rename or remove the "${PRODUCT_IDENTITY.mcpServerKey}" registration in ${earlierLaunchers.join(", ")}, then rerun.`;
+};
+
+export const mimoCodeBaselineWriteClient = async (
+  client: SetupClient,
+  explicitEnvironment: Readonly<Record<string, string>>,
+  platform: NodeJS.Platform,
+  owned: (entry: unknown) => boolean,
+  resources?: ArtifactResourceScope,
+): Promise<Result<MimoCodeBaselineWrite, ClientConfigurationFileError>> => {
+  const overrides = new Set(client.openCodeUserOverridePaths ?? []);
+  if (client.format !== "mimo_code") return ok({ client });
+  if (!overrides.has(client.configPath)) {
+    if (client.configPathError !== undefined) return ok({ client });
+    const files = await readClientConfigurationFiles(
+      client,
+      resources,
+      platform,
+      { writeOverrides: explicitEnvironment },
+    );
+    if (!files.ok) return files;
+    const refusal = mimoCodeRemoteTransportRefusal(
+      client,
+      client.configPath,
+      files.value,
+    );
+    return ok(refusal === undefined ? { client } : { client, refusal });
+  }
+  const lowerPath = (client.configPaths ?? [])
+    .filter((path) => !overrides.has(path))
+    .at(-1);
+  if (lowerPath === undefined) return ok({ client });
+  const project = await readMimoCodeProjectRegistration(
+    client,
+    process.cwd(),
+    platform,
+    resources,
+  );
+  if (!project.ok) return project;
+  const files = await readClientConfigurationFiles(
+    client,
+    resources,
+    platform,
+    { writeOverrides: explicitEnvironment },
+  );
+  if (!files.ok) return files;
+  const sources = files.value;
+  const remote = mimoCodeRemoteTransportRefusal(
+    client,
+    client.configPath,
+    sources,
+  );
+  if (remote !== undefined) return ok({ client, refusal: remote });
+  if (project.value === undefined) {
+    const refusal = mimoCodeEarlierOverrideRefusal({
+      client,
+      writePath: client.configPath,
+      sources,
+      platform,
+      owned,
+    });
+    return ok(refusal === undefined ? { client } : { client, refusal });
+  }
+  const native = mimoCodeNativeRegistration(sources);
+  const imported = native.launcher
+    ? ok(undefined)
+    : await readApplicableMimoCodeClaudeImport(
+        client,
+        process.cwd(),
+        platform,
+        resources,
+        native.row,
+      );
+  if (!imported.ok) return imported;
+  const writeIndex = (client.configPaths ?? []).indexOf(client.configPath);
+  const lowerSources = sources.filter(
+    ({ sourcePath }) => sourcePath !== undefined && !overrides.has(sourcePath),
+  );
+  const earlierOverrides = sources.filter(
+    ({ sourcePath }) =>
+      sourcePath !== undefined &&
+      overrides.has(sourcePath) &&
+      (client.configPaths ?? []).indexOf(sourcePath) < writeIndex,
+  );
+  const target = sources.find(
+    ({ sourcePath }) => sourcePath === client.configPath,
+  );
+  const importDocument =
+    imported.value === undefined
+      ? []
+      : [mimoCodeClaudeImportDocument(imported.value)];
+  const importIsHome =
+    imported.value !== undefined &&
+    (client.claudeImportPaths ?? []).includes(imported.value.path);
+  const merged = mergeClientConfigurationDocuments(
+    [
+      ...(importIsHome ? importDocument : []),
+      ...lowerSources,
+      ...(importIsHome ? [] : importDocument),
+      ...earlierOverrides,
+      ...(target === undefined ? [] : [target]),
+    ],
+    platform,
+  );
+  const mergedEntry =
+    merged === undefined
+      ? undefined
+      : effectiveClientServer(merged, PRODUCT_IDENTITY.mcpServerKey);
+  const baselineEnvironment = mergeRegistrationEnvironment(
+    isRecord(mergedEntry) && isRecord(mergedEntry.environment)
+      ? (mergedEntry.environment as Record<string, string>)
+      : {},
+    explicitEnvironment,
+    platform,
+  ).values;
+  const baseline: Record<string, unknown> = {
+    ...(isRecord(mergedEntry) ? mergedEntry : {}),
+    ...(Object.keys(baselineEnvironment).length === 0
+      ? {}
+      : { environment: baselineEnvironment }),
+  };
+  if (Object.keys(baseline).length === 0) return ok({ client });
+  const targetEntry =
+    target === undefined
+      ? undefined
+      : effectiveClientServer(target, PRODUCT_IDENTITY.mcpServerKey);
+  const filtered = withoutMimoCodeProjectOverrides(
+    baseline,
+    project.value.entry,
+    targetEntry,
+    platform,
+  );
+  const filteredEnvironment = new Map(
+    isRecord(filtered.environment)
+      ? Object.entries(filtered.environment).map(
+          ([name, value]) => [environmentKey(name, platform), value] as const,
+        )
+      : [],
+  );
+  const dropped: readonly (readonly [string, unknown])[] = [
+    ...Object.entries(baseline).filter(
+      ([key, value]) =>
+        key !== "environment" &&
+        !(key === "enabled" && value === true) &&
+        !(key === "disabled" && value === false) &&
+        !clientConfigurationValuesEqual(filtered[key], value),
+    ),
+    ...(isRecord(baseline.environment)
+      ? Object.entries(baseline.environment)
+          .filter(
+            ([name, value]) =>
+              !clientConfigurationValuesEqual(
+                filteredEnvironment.get(environmentKey(name, platform)),
+                value,
+              ),
+          )
+          .map(([name, value]) => [`environment.${name}`, value] as const)
+      : []),
+  ];
+  if (dropped.length === 0) return ok({ client });
+  if (
+    isRecord(project.value.entry) &&
+    (Object.hasOwn(project.value.entry, "command") ||
+      Object.hasOwn(project.value.entry, "url"))
+  ) {
+    const projectMerged = mergeClientConfigurationDocuments(
+      [
+        ...lowerSources,
+        mimoCodeNormalizedEntryDocument(project.value.entry),
+        ...earlierOverrides,
+      ],
+      platform,
+    );
+    const projectEntry =
+      projectMerged === undefined
+        ? undefined
+        : effectiveClientServer(projectMerged, PRODUCT_IDENTITY.mcpServerKey);
+    if (!mimoCodeOwnedLocalEntry(projectEntry, owned)) return ok({ client });
+  }
+  const postProjectLaunchers = [
+    ...earlierOverrides,
+    ...(target === undefined ? [] : [target]),
+  ]
+    .filter((source) => {
+      const entry = effectiveClientServer(
+        source,
+        PRODUCT_IDENTITY.mcpServerKey,
+      );
+      return (
+        isRecord(entry) &&
+        (Object.hasOwn(entry, "command") || Object.hasOwn(entry, "url"))
+      );
+    })
+    .map(({ sourcePath }) => sourcePath)
+    .filter((path): path is string => path !== undefined);
+  if (
+    postProjectLaunchers.length > 0 &&
+    !mimoCodeOwnedLocalEntry(mergedEntry, owned)
+  )
+    return ok({
+      client,
+      refusal: `MiMo Code user configuration in ${postProjectLaunchers.join(", ")} defines the "${PRODUCT_IDENTITY.mcpServerKey}" registration and loads after project configuration, so the local registration saved below it would not be the one MiMo Code uses. Rename or remove the "${PRODUCT_IDENTITY.mcpServerKey}" registration in ${postProjectLaunchers.join(", ")}, then rerun.`,
+    });
+  if (targetEntry === undefined) {
+    const earlierPath = earlierOverrides.findLast(
+      (source) =>
+        effectiveClientServer(source, PRODUCT_IDENTITY.mcpServerKey) !==
+        undefined,
+    )?.sourcePath;
+    return ok({
+      client: { ...client, configPath: lowerPath },
+      ...(earlierPath === undefined ||
+      !mimoCodeOwnedLocalEntry(mergedEntry, owned)
+        ? {}
+        : { refreshClient: { ...client, configPath: earlierPath } }),
+    });
+  }
+  const lowerMerged = mergeClientConfigurationDocuments(lowerSources, platform);
+  const lowerEntry =
+    lowerMerged === undefined
+      ? undefined
+      : effectiveClientServer(lowerMerged, PRODUCT_IDENTITY.mcpServerKey);
+  const lowerEnvironment = new Map(
+    isRecord(lowerEntry) && isRecord(lowerEntry.environment)
+      ? Object.entries(lowerEntry.environment).map(
+          ([name, value]) => [environmentKey(name, platform), value] as const,
+        )
+      : [],
+  );
+  const persistedBelow = dropped.every(([key, value]) => {
+    if (!isRecord(lowerEntry)) return false;
+    if (key.startsWith("environment."))
+      return clientConfigurationValuesEqual(
+        lowerEnvironment.get(
+          environmentKey(key.slice("environment.".length), platform),
+        ),
+        value,
+      );
+    return clientConfigurationValuesEqual(lowerEntry[key], value);
+  });
+  return ok(
+    persistedBelow
+      ? { client }
+      : { client: { ...client, configPath: lowerPath }, refreshClient: client },
+  );
+};
+
+export const readMimoCodeProjectRegistration = async (
+  client: SetupClient,
+  projectDirectory: string,
+  platform: NodeJS.Platform,
+  resources?: ArtifactResourceScope,
+): Promise<
+  Result<MimoCodeProjectRegistration | undefined, ClientConfigurationFileError>
+> => {
+  const paths = await presentProjectSources(client, projectDirectory, platform);
+  if (!paths.ok) return paths;
+  const sources: ProjectConfigurationSource[] = [];
+  for (const { path, userPath } of paths.value) {
+    if (userPath !== undefined) continue;
+    const configuration = await readConfigurationFile(
+      path,
+      projectDocumentFormat(client),
+      resources,
+    );
+    if (!configuration.ok)
+      return err({ scope: "project", ...configuration.error });
+    if (
+      configuration.value !== undefined &&
+      effectiveClientServer(
+        configuration.value,
+        PRODUCT_IDENTITY.mcpServerKey,
+      ) !== undefined
+    )
+      sources.push({
+        ...configuration.value,
+        sourcePath: path,
+        scope: "project",
+      });
+  }
+  if (sources.length === 0) return ok(undefined);
+  const document = mergeClientConfigurationDocuments(sources, platform);
+  return ok({
+    entry:
+      document === undefined
+        ? undefined
+        : effectiveClientServer(document, PRODUCT_IDENTITY.mcpServerKey),
+    paths: sources.map(({ sourcePath }) => sourcePath),
+  });
+};
+
+const nativeProjectRegistrationPresent = async (
+  client: SetupClient,
+  projectDirectory: string,
+  platform: NodeJS.Platform,
+  resources?: ArtifactResourceScope,
+): Promise<Result<boolean, ClientConfigurationFileError>> => {
+  const registration = await readMimoCodeProjectRegistration(
+    client,
+    projectDirectory,
+    platform,
+    resources,
+  );
+  return registration.ok ? ok(registration.value !== undefined) : registration;
+};
+
+export const mimoCodePostProjectWriteBlocker = async ({
+  client,
+  writePath,
+  sources,
+  projectDirectory,
+  platform,
+  owned,
+  resources,
+}: {
+  readonly client: SetupClient;
+  readonly writePath: string;
+  readonly sources: readonly ClientConfigurationSource[];
+  readonly projectDirectory: string;
+  readonly platform: NodeJS.Platform;
+  readonly owned: (entry: unknown) => boolean;
+  readonly resources?: ArtifactResourceScope | undefined;
+}): Promise<Result<string | undefined, ClientConfigurationFileError>> => {
+  if (client.format !== "mimo_code") return ok(undefined);
+  const remote = mimoCodeRemoteTransportRefusal(client, writePath, sources);
+  if (remote !== undefined) return ok(remote);
+  if (!(client.openCodeUserOverridePaths ?? []).includes(writePath))
+    return ok(undefined);
+  const target = sources.find(({ sourcePath }) => sourcePath === writePath);
+  const targetEntry =
+    target === undefined
+      ? undefined
+      : effectiveClientServer(target, PRODUCT_IDENTITY.mcpServerKey);
+  if (
+    isRecord(targetEntry) &&
+    (Object.hasOwn(targetEntry, "command") || Object.hasOwn(targetEntry, "url"))
+  )
+    return ok(undefined);
+  const project = await readMimoCodeProjectRegistration(
+    client,
+    projectDirectory,
+    platform,
+    resources,
+  );
+  if (!project.ok) return project;
+  if (project.value === undefined)
+    return ok(
+      mimoCodeEarlierOverrideRefusal({
+        client,
+        writePath,
+        sources,
+        platform,
+        owned,
+      }),
+    );
+  const overrides = new Set(client.openCodeUserOverridePaths);
+  const writeIndex = (client.configPaths ?? []).indexOf(writePath);
+  const preceding = sources.filter(
+    ({ sourcePath }) =>
+      sourcePath !== undefined &&
+      sourcePath !== writePath &&
+      (!overrides.has(sourcePath) ||
+        (client.configPaths ?? []).indexOf(sourcePath) < writeIndex),
+  );
+  const merged = mergeClientConfigurationDocuments(
+    [
+      ...preceding.filter(
+        ({ sourcePath }) =>
+          sourcePath === undefined || !overrides.has(sourcePath),
+      ),
+      mimoCodeNormalizedEntryDocument(project.value.entry),
+      ...preceding.filter(
+        ({ sourcePath }) =>
+          sourcePath !== undefined && overrides.has(sourcePath),
+      ),
+    ],
+    platform,
+  );
+  const entry =
+    merged === undefined
+      ? undefined
+      : effectiveClientServer(merged, PRODUCT_IDENTITY.mcpServerKey);
+  if (mimoCodeOwnedLocalEntry(entry, owned)) return ok(undefined);
+  if (
+    isRecord(entry) &&
+    !Object.hasOwn(entry, "command") &&
+    !Object.hasOwn(entry, "url")
+  ) {
+    if (mimoCodeNativeRegistration(sources).row) return ok(undefined);
+    const home = await readMimoCodeClaudeImport(
+      client.claudeImportPaths ?? [],
+      resources,
+    );
+    if (!home.ok)
+      return err({ kind: "unreadable", scope: "user", ...home.error });
+    if (home.value === undefined || owned(home.value.entry))
+      return ok(undefined);
+    return ok(
+      `MiMo Code imports the "${PRODUCT_IDENTITY.mcpServerKey}" registration from Claude Code settings in ${home.value.path}, and that registration is not REA-owned, so writing ${writePath} would shadow it with a native entry. Rename or remove that registration in ${home.value.path}, then rerun.`,
+    );
+  }
+  return ok(
+    `MiMo Code project configuration in ${project.value.paths.join(", ")} defines the "${PRODUCT_IDENTITY.mcpServerKey}" registration, and ${writePath} loads after project configuration, so writing it would override that registration. Rename or remove the "${PRODUCT_IDENTITY.mcpServerKey}" registration in ${project.value.paths.join(", ")}, then rerun.`,
+  );
+};
+
+export const readApplicableMimoCodeClaudeImport = async (
+  client: SetupClient,
+  projectDirectory: string,
+  platform: NodeJS.Platform,
+  resources?: ArtifactResourceScope,
+  nativeUserRow = false,
+): Promise<
+  Result<MimoCodeClaudeImport | undefined, ClientConfigurationFileError>
+> => {
+  if (
+    client.format !== "mimo_code" ||
+    (client.claudeImportPaths?.length ?? 0) === 0
+  )
+    return ok(undefined);
+  const native = await nativeProjectRegistrationPresent(
+    client,
+    projectDirectory,
+    platform,
+    resources,
+  );
+  if (!native.ok) return native;
+  const homePaths = nativeUserRow ? [] : (client.claudeImportPaths ?? []);
+  const importPaths = native.value
+    ? homePaths
+    : mimoCodeClaudeImportPaths(homePaths, projectDirectory, platform);
+  if (importPaths.length === 0) return ok(undefined);
+  const imported = await readMimoCodeClaudeImport(importPaths, resources);
+  if (imported.ok) return imported;
+  return err({
+    kind: "unreadable",
+    path: imported.error.path,
+    detail: imported.error.detail,
+    ...(imported.error.cleanupFailure === undefined
+      ? {}
+      : { cleanupFailure: imported.error.cleanupFailure }),
+    scope: (client.claudeImportPaths ?? []).includes(imported.error.path)
+      ? "user"
+      : "project",
+  });
+};
+
+export const readShadowedMimoCodeHomeClaudeImport = async (
+  client: SetupClient,
+  imported: MimoCodeClaudeImport | undefined,
+  resources?: ArtifactResourceScope,
+): Promise<
+  Result<MimoCodeClaudeImport | undefined, ClientConfigurationFileError>
+> => {
+  if (
+    imported === undefined ||
+    (client.claudeImportPaths ?? []).includes(imported.path)
+  )
+    return ok(undefined);
+  const home = await readMimoCodeClaudeImport(
+    client.claudeImportPaths ?? [],
+    resources,
+  );
+  return home.ok
+    ? home
+    : err({ kind: "unreadable", scope: "user", ...home.error });
 };
 
 const readPiTrustDocument = async (

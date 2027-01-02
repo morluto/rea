@@ -67,6 +67,7 @@ export const MCP_REGISTRATION_CLIENTS = {
   mastracode: "mastracode",
   "muse-code": "muse",
   mcporter: "mcporter",
+  "mimo-code": "mimo_code",
   opencode: "opencode",
   pi: "pi",
   vscode: "vscode",
