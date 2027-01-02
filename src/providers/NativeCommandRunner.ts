@@ -1,4 +1,5 @@
 import { isAborted } from "../domain/analysisErrorCore.js";
+import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import {
   fileStatStamp,
   sameFileStatStamp,
@@ -234,7 +235,14 @@ export class XcrunCommandRunner implements NativeCommandRunner {
     arguments_: readonly string[],
     options: NativeCommandOptions,
   ): Promise<Result<NativeCommandCapture, NativeCommandFailure>> {
-    const pendingFailures = await this.retryCleanup();
+    const pending = await waitForAbortable(this.retryCleanup(), options.signal);
+    if (pending instanceof AbortedWait)
+      return err(
+        new NativeCommandFailure(tool, "cancelled", null, {
+          cancellation: { reason: pending.carried },
+        }),
+      );
+    const pendingFailures = pending;
     if (pendingFailures.length > 0)
       return err(commandCleanupFailure(tool, pendingFailures));
     const resolved = await this.resolveTool(
