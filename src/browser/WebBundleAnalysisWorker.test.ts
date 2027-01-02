@@ -1,6 +1,7 @@
 import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { ProcessOwnershipInspectionCancelled } from "../process/ProcessInspectionCancellation.js";
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -46,6 +47,7 @@ import {
   javaScriptMemberMutationRefusal,
 } from "../domain/javascript/javascriptSemanticWorkAllowance.js";
 import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 import { expectRemoved } from "../../tests/support/expectRemoved.js";
 
 const sourceWorkerProgram = (
@@ -1295,3 +1297,61 @@ it.each(["typed", "physical"] as const)(
     }
   },
 );
+
+it("cancels analysis waiting for retained ownership-helper cleanup", async () => {
+  const controller = new AbortController();
+  const reason = new Error("cancel during retained ownership cleanup");
+  const cleanup = new ProviderCleanupError(
+    "process-ownership",
+    ["helper-root"],
+    {},
+    { operation: "prepare_owned_process" },
+  );
+  const retry = phaseGate();
+  let closes = 0;
+  let failing = true;
+  const prepare = vi
+    .spyOn(ownershipObservation, "prepareProcessOwnershipInspection")
+    .mockImplementation(async () => {
+      if (!failing) return;
+      failing = false;
+      throw new DarwinProcessOwnershipInspectionError("helper cleanup failed", {
+        cleanupFailure: cleanup,
+        cleanupOwner: {
+          close: async () => {
+            closes += 1;
+            await retry.hold();
+            releaseOwnedCleanup(cleanup);
+          },
+        },
+      });
+    });
+  const worker = new WebBundleAnalysisWorker(
+    128,
+    launcherFor({ kind: "source" }),
+  );
+  let pending: ReturnType<typeof worker.analyze> | undefined;
+  try {
+    const first = failureOf(await worker.analyze(makeScript("0"), 5_000));
+    expect(first.cleanupIncomplete).toBe(true);
+    pending = worker.analyze(makeScript("0"), 5_000, controller.signal);
+    await retry.reached(pending, "retained ownership cleanup retry");
+    expect(closes).toBe(1);
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      pending,
+      delay(5_000, "waiting for retained cleanup" as const),
+    ]);
+    if (typeof outcome === "string") throw new Error(outcome);
+    if (outcome.ok) throw new Error("Expected cancellation during cleanup");
+    const error = outcome.error.error;
+    expect(primaryAnalysisError(error)).toBeInstanceOf(AnalysisCancelledError);
+    expect(primaryAnalysisError(error).cause).toBe(reason);
+    expect(error.cleanupIncomplete).toBe(true);
+  } finally {
+    retry.release();
+    await pending?.catch(() => undefined);
+    await worker.close();
+    prepare.mockRestore();
+  }
+});

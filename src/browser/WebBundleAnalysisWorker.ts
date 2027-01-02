@@ -384,12 +384,14 @@ export class WebBundleAnalysisWorker {
         throw new TypeError("Web analyzer resources were not acquired");
       supervisor.resetOutput();
       const source = await this.#files
-        .run(() =>
-          this.#writeSource(
-            join(root, `${id}.source`),
-            script,
-            deadline!.signal,
-          ),
+        .run(
+          () =>
+            this.#writeSource(
+              join(root, `${id}.source`),
+              script,
+              deadline!.signal,
+            ),
+          deadline!.signal,
         )
         .catch((cause: unknown) => {
           artifactFailure = true;
@@ -458,14 +460,16 @@ export class WebBundleAnalysisWorker {
           { measuredExhaustion: true },
         );
       const stored = await this.#files
-        .run(() =>
-          readStableArtifact(
-            join(root, `${id}.result`),
-            descriptor.bytes,
-            deadline!.signal,
-            undefined,
-            this.#files,
-          ),
+        .run(
+          () =>
+            readStableArtifact(
+              join(root, `${id}.result`),
+              descriptor.bytes,
+              deadline!.signal,
+              undefined,
+              this.#files,
+            ),
+          deadline!.signal,
         )
         .catch((cause: unknown) => {
           artifactFailure = true;
