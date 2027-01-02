@@ -2,6 +2,7 @@ import {
   retryNativeRuntimeCleanup,
   type NativeRuntimeCleanupFailure,
 } from "./retryNativeRuntimeCleanup.js";
+import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import { SerialTaskQueue } from "../kernel/SerialTaskQueue.js";
 import type { NativeUiToolName } from "../contracts/native/nativeToolContracts.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -13,6 +14,7 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   cancelledBy,
+  carriedReason,
   isAborted,
 } from "../domain/analysisErrorCore.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
@@ -186,9 +188,14 @@ class NativeUiClient implements AnalysisClient {
             "Native UI provider client is closed",
           ),
         );
-      const earlierCleanupFailures = await retryNativeRuntimeCleanup(
-        this.#pendingRuntimes,
+      const earlierCleanupFailures = await waitForAbortable(
+        retryNativeRuntimeCleanup(this.#pendingRuntimes),
+        signal,
       );
+      if (earlierCleanupFailures instanceof AbortedWait)
+        return err(
+          cancelledBy(operation, carriedReason(earlierCleanupFailures.carried)),
+        );
       if (earlierCleanupFailures.length > 0)
         return err(this.#cleanupFailure(earlierCleanupFailures, operation));
       const deadline = readNativeDeadline(

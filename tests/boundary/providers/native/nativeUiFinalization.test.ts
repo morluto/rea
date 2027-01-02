@@ -6,6 +6,8 @@ import { NativeUiProvider } from "../../../../src/native/NativeUiProvider.js";
 import { nativeMachoTarget } from "../../../fixtures/nativeCommands.js";
 import { ExecFileOutputCancelledError } from "../../../../src/process/ExecFileOutput.js";
 import { resolvedAnalysisError } from "../../../../src/domain/analysisErrorBase.js";
+import { expectCancellationDuringRetry } from "../../../fixtures/descriptorCloseFailure.js";
+import { phaseGate } from "../../../support/lifecycleHarness.js";
 
 const target = nativeMachoTarget("/fixture/App");
 const input = {
@@ -151,6 +153,42 @@ it("resolves every native UI cleanup error only after its exact runtime releases
     expect(error.cleanupResources).toEqual([]);
     expect(resolvedAnalysisError(error).cleanupIncomplete).toBe(false);
   }
+});
+
+it("cancels an observation waiting for retained runtime cleanup", async () => {
+  let allowClose = false;
+  const retry = phaseGate();
+  const runtime = controlledRuntime(async () => {
+    if (!allowClose) throw new Error("controlled native UI cleanup failure");
+    await retry.hold();
+  });
+  const factory = vi
+    .spyOn(runtimes, "createNativeUiHelperRuntime")
+    .mockReturnValue(runtime);
+  const client = new NativeUiProvider({}, "darwin").createClient(target);
+  onTestFinished(async () => {
+    allowClose = true;
+    retry.release();
+    await client.close();
+    factory.mockRestore();
+  });
+  const observed = await client.execute("observe_native_ui", input);
+  if (observed.ok) throw new Error("Expected retained runtime cleanup");
+  expect(observed.error.cleanupIncomplete).toBe(true);
+  expect(observed.error.cleanupResources).toEqual(["controlled-ui-runtime"]);
+  allowClose = true;
+  await expectCancellationDuringRetry(
+    retry,
+    (signal) => client.execute("observe_native_ui", input, { signal }),
+    (held) => {
+      expect(held).toBeUndefined();
+      expect(observed.error.cleanupIncomplete).toBe(true);
+    },
+  );
+  expect(runtime.invoke).toHaveBeenCalledTimes(1);
+  retry.release();
+  expect((await client.close()).ok).toBe(true);
+  expect(observed.error.cleanupIncomplete).toBe(false);
 });
 
 it("retains a completed standalone report and its exact runtime after cleanup failure", async () => {
