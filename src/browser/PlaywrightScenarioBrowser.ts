@@ -1170,10 +1170,11 @@ interface OwnedPlaywrightBrowserLaunch {
 export const abortableOperation = async <T>(
   signal: AbortSignal | undefined,
   operation: BrowserObservationOperation,
-  work: Promise<T>,
+  work: () => Promise<T>,
 ): Promise<T> => {
   throwIfOperationCancelled(signal, operation);
-  if (signal === undefined) return await work;
+  const pending = work();
+  if (signal === undefined) return await pending;
   return await new Promise<T>((resolve, reject) => {
     const subscription = addAbortListener(signal, () => {
       try {
@@ -1182,7 +1183,7 @@ export const abortableOperation = async <T>(
         reject(cause);
       }
     });
-    work.then(
+    pending.then(
       (value) => {
         subscription[Symbol.dispose]();
         resolve(value);
@@ -1285,23 +1286,41 @@ export const launchOwnedPlaywrightBrowser = async (
       { profile_preparation_elapsed_ms: profilePreparationElapsedMs },
       operation,
     );
-    context = await abortableOperation(options.signal, operation, launching);
+    context = await abortableOperation(
+      options.signal,
+      operation,
+      () => launching,
+    );
   } catch (cause: unknown) {
-    if (
+    const lateLaunch =
       launchOperation !== undefined &&
       !launchSettled &&
       scenarioCommandPending(cause) === undefined
-    )
-      ownLateScenarioCommand(
-        cause,
-        options.retainCleanup,
-        "browser_process",
-        launchOperation,
-      );
-    const cleanup = new AnalysisCleanupLease(async () => {
-      await releaseLateScenarioCommand(cause);
-      await removeDirectory(profilePath);
-    }, ["browser_profile"]);
+        ? launchOperation
+        : undefined;
+    const lateClose =
+      lateLaunch === undefined ? undefined : new RetryableClose();
+    const cleanup = new AnalysisCleanupLease(
+      async () => {
+        if (lateLaunch === undefined || lateClose === undefined) {
+          await releaseLateScenarioCommand(cause);
+        } else {
+          await lateClose.run(async () => {
+            const lateContext = await lateLaunch.catch(() => undefined);
+            if (lateContext === undefined) return;
+            try {
+              await lateContext.close();
+            } catch {
+              await lateContext.close();
+            }
+          });
+        }
+        await removeDirectory(profilePath);
+      },
+      lateLaunch === undefined
+        ? ["browser_profile"]
+        : ["browser_process", "browser_profile"],
+    );
     const primary =
       launchStarted && !(cause instanceof AnalysisError)
         ? new ProviderAdapterError(launch.providerId, operation, {
@@ -1314,6 +1333,11 @@ export const launchOwnedPlaywrightBrowser = async (
             },
           })
         : cause;
+    if (lateLaunch !== undefined) {
+      options.retainCleanup?.(cleanup);
+      void cleanup.release().catch(() => undefined);
+      throw primary;
+    }
     return await failBrowserOpen(
       cleanup,
       primary,

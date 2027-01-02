@@ -409,10 +409,13 @@ describe("captureOwnedPlaywrightScreenshot", () => {
     });
   });
 
-  it("cancels a pending launch and closes the browser that starts after cancellation", async () => {
+  it("cancels a pending launch and removes its profile only after the late browser closes", async () => {
+    const events: string[] = [];
     const controller = new AbortController();
     const retained: AnalysisCleanupLease[] = [];
-    const close = vi.fn(async () => {});
+    const close = vi.fn(async () => {
+      events.push("context.close");
+    });
     let profilePath = "";
     let settleLaunch!: (context: BrowserContext) => void;
     const launch = vi.fn<ScenarioBrowserLauncher["launchPersistentContext"]>(
@@ -434,7 +437,10 @@ describe("captureOwnedPlaywrightScreenshot", () => {
         platform: "linux",
         signal: controller.signal,
         retainCleanup: (lease) => retained.push(lease),
-        removeDirectory: (path) => rm(path, { recursive: true, force: true }),
+        removeDirectory: async (path) => {
+          events.push("removeDirectory");
+          await rm(path, { recursive: true, force: true });
+        },
       },
     ).catch((cause: unknown) => cause);
     await waitFor(() => expect(launch).toHaveBeenCalledOnce());
@@ -444,12 +450,18 @@ describe("captureOwnedPlaywrightScreenshot", () => {
       operation: "capture_web_screenshot",
     });
     await waitFor(() => expect(retained).toHaveLength(1));
-    expect(retained[0]!.cleanupResources).toEqual(["browser_process"]);
+    expect(retained[0]!.cleanupResources).toEqual([
+      "browser_process",
+      "browser_profile",
+    ]);
     expect(close).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
+    await expect(access(profilePath)).resolves.toBeUndefined();
     await new Promise((resolve) => setTimeout(resolve, 80));
     settleLaunch({ close } as unknown as BrowserContext);
-    await waitFor(() => expect(close).toHaveBeenCalledOnce());
     await waitFor(() => expect(retained[0]!.released).toBe(true));
+    expect(close).toHaveBeenCalledOnce();
+    expect(events).toEqual(["context.close", "removeDirectory"]);
     await expect(access(profilePath)).rejects.toMatchObject({
       code: "ENOENT",
     });
@@ -597,6 +609,36 @@ describe("captureOwnedPlaywrightScreenshot", () => {
     expect(retained[0]!.cleanupResources).toContain("browser_transport");
     resolveDetach?.();
     await waitFor(() => expect(retained[0]!.released).toBe(true));
+  });
+
+  it("does not leave an unhandled rejection when cancellation precedes a failing detach", async () => {
+    const fake = fakeContext();
+    const controller = new AbortController();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (cause: unknown): void => {
+      unhandled.push(cause);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      fake.cdp.send.mockImplementationOnce(async () => {
+        controller.abort("stop");
+        throw new Error("version failed");
+      });
+      fake.cdp.detach.mockRejectedValueOnce(new Error("detach failed"));
+      const failure = await run(
+        { url: "https://app.example.test/", command_timeout_ms: 4_000 },
+        fake,
+        { signal: controller.signal },
+      ).catch((cause: unknown) => cause);
+      expect(failure).toMatchObject({
+        reason: "cancelled",
+        operation: "capture_web_screenshot",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+    expect(unhandled).toEqual([]);
   });
 
   it("preserves a CDP command failure when detach also hangs and retains the session", async () => {

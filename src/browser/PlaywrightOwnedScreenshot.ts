@@ -89,8 +89,7 @@ const requireExecutable = (
 const abortable = <T>(
   signal: AbortSignal | undefined,
   work: () => Promise<T>,
-): Promise<T> =>
-  abortableOperation(signal, OPERATION, Promise.resolve().then(work));
+): Promise<T> => abortableOperation(signal, OPERATION, work);
 
 const protocolError = (cause?: unknown): BrowserObservationError =>
   new BrowserObservationError(OPERATION, "protocol_error", { cause });
