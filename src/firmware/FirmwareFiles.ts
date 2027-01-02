@@ -17,6 +17,7 @@ import { firmwareStagingBudgetLimit } from "../domain/firmware/firmwareAnalysis.
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { readLinuxResourceLimits } from "../process/LinuxResourceLimits.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
+import { inheritedFileSizeRecovery } from "./FirmwareFileSizeCap.js";
 import { FIRMWARE_LIMITS } from "./FirmwareRelease.js";
 import {
   firmwareLimitRecovery,
@@ -27,6 +28,7 @@ import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import {
   type SafeOutputTree,
   readArtifactFileChunks,
+  ArtifactReaderFailure,
   ArtifactResourceScope,
   withArtifactRegularFile,
   assertArtifactReadActive,
@@ -81,7 +83,7 @@ export class FirmwareFileAccess {
   }
 
   async fileSizeCeiling(signal?: AbortSignal): Promise<number> {
-    return this.resources.run(async () => {
+    const read = async () => {
       assertArtifactReadActive(signal);
       const limits = await readLinuxResourceLimits(
         {
@@ -93,11 +95,12 @@ export class FirmwareFileAccess {
       );
       assertArtifactReadActive(signal);
       return limits.file_bytes;
-    });
+    };
+    return this.resources.run(read, signal);
   }
 
   hash(path: string, signal?: AbortSignal): Promise<string> {
-    return this.resources.run(() => this.#hash(path, signal));
+    return this.resources.run(() => this.#hash(path, signal), signal);
   }
 
   async #hash(path: string, signal?: AbortSignal): Promise<string> {
@@ -118,7 +121,8 @@ export class FirmwareFileAccess {
   }
 
   snapshot(request: FirmwareRequest, root: string, signal: AbortSignal) {
-    return this.resources.run(() => this.#snapshot(request, root, signal));
+    const read = () => this.#snapshot(request, root, signal);
+    return this.resources.run(read, signal);
   }
 
   async #snapshot(request: FirmwareRequest, root: string, signal: AbortSignal) {
@@ -223,7 +227,7 @@ export class FirmwareFileAccess {
     tree: SafeOutputTree,
     signal: AbortSignal,
   ) {
-    return this.resources.run(() =>
+    const read = () =>
       withArtifactRegularFile(
         entry.path,
         this.resources,
@@ -243,30 +247,40 @@ export class FirmwareFileAccess {
             },
             signal,
           ),
-      ),
-    );
+      );
+    return this.resources.run(read, signal);
   }
 
   async report(
     path: string,
     operation: string,
     signal?: AbortSignal,
+    reportBytes: number = FIRMWARE_LIMITS.reportBytes,
   ): Promise<unknown> {
-    return this.resources.run(() =>
+    const read = () =>
       withArtifactRegularFile(
         path,
         this.resources,
         signal,
-        async ({ handle }) => {
-          const bytes = await readBoundedFileBytes(
-            handle,
-            FIRMWARE_LIMITS.reportBytes,
-          );
+        async ({ handle, initial }) => {
+          const bytes =
+            initial.size > reportBytes
+              ? undefined
+              : await readBoundedFileBytes(handle, reportBytes, {
+                  signal,
+                  expectedSize: initial.size,
+                  cancellationFailure: (reason) =>
+                    new ArtifactReaderFailure(
+                      "cancelled",
+                      "Artifact read cancelled",
+                      { cause: reason },
+                    ),
+                });
           if (bytes === undefined)
             throw firmwareReportFailure(
               operation,
               "oversized",
-              `Report exceeded ${FIRMWARE_LIMITS.reportBytes} bytes`,
+              `Report exceeded ${String(reportBytes)} bytes`,
             );
           assertArtifactReadActive(signal);
           if (bytes.length === 0)
@@ -304,8 +318,8 @@ export class FirmwareFileAccess {
                 )
               : primary,
         );
-      }),
-    );
+      });
+    return this.resources.run(read, signal);
   }
 }
 
@@ -511,7 +525,7 @@ export const firmwareFileSizeLimitReached = (
     {
       retryable: false,
       measuredExhaustion: true,
-      remediationAction: `REA inherited a ${String(fileSizeBytes)}-byte file-size limit (RLIMIT_FSIZE), so it could not keep one byte of headroom above max_output_bytes and the report and diagnostic allowances. A staged file that reaches the limit cannot be told apart from one the kernel cut short. Raise the file-size limit REA inherits (for example ulimit -f in the launching shell or service) above the largest file the extraction needs. analysis_timeout_ms does not raise it, and repeating the unchanged request fails the same way.`,
+      remediationAction: `${inheritedFileSizeRecovery(fileSizeBytes)} REA could not keep one byte of headroom above max_output_bytes and the report and diagnostic allowances, so a staged file that reaches the limit cannot be told apart from one the kernel cut short. analysis_timeout_ms does not raise it, and repeating the unchanged request fails the same way.`,
     },
   );
 

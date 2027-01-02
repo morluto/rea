@@ -2,21 +2,37 @@
 set -euo pipefail
 
 report="$HOME/rea-ci"
-exec > "$report/run.log" 2>&1
-trap 'result=$?; printf "%s\n" "$result" > "$report/status"' EXIT
+if [[ "${1:-}" != --verify ]]; then
+  exec </dev/null > "$report/run.log" 2>&1
+  trap 'printf "%s\n" "$?" > "$report/status"' EXIT
+fi
 set -x
-[[ "$(id -u)" != 0 ]]
-export DEBIAN_FRONTEND=noninteractive
+if (( EUID == 0 )); then
+  echo 'Run Termux verification as the app user' >&2
+  exit 1
+fi
+if [[ "${1:-}" != --verify ]]; then
+  export DEBIAN_FRONTEND=noninteractive
+  pkg_options=(-y -o Dpkg::Options::=--force-confnew)
+  pkg update -y
+  pkg upgrade "${pkg_options[@]}"
+  pkg install "${pkg_options[@]}" nodejs-lts npm git x11-repo termux-exec
+  pkg install "${pkg_options[@]}" chromium
+  "$PREFIX/bin/login" "$0" --verify
+  exit
+fi
+
 export HUSKY=0
-pkg update -y
-pkg upgrade -y
-pkg install -y nodejs-lts npm git x11-repo termux-exec
-pkg install -y chromium
 mkdir -p "$report/source"
 tar -xf "$report/source.tar" -C "$report/source"
 cd "$report/source"
-node -e 'if (process.platform !== "android") throw new Error("Expected Android Node.js")'
-node -e 'const expected = require("node:fs").readFileSync(".nvmrc", "utf8").trim().replace(/^v/, ""); if (process.versions.node !== expected) throw new Error(`Termux Node ${process.versions.node} differs from .nvmrc ${expected}`)'
+node --input-type=module -e '
+  import pkg from "./package.json" with { type: "json" };
+  import { unsupportedRuntimeMessage } from "./scripts/lib/runtime-admission.mjs";
+  if (process.platform !== "android") throw new Error("Expected Android Node.js");
+  const problem = unsupportedRuntimeMessage(pkg.engines.node, process.versions.node);
+  if (problem) throw new Error(problem);
+'
 npm_bin=$(node scripts/ci/install-npm-toolchain.mjs "$report")
 export PATH="$npm_bin:$PATH"
 node --version

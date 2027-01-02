@@ -31,14 +31,14 @@ it("parses NSO segment headers, flags and the module id", () => {
       segment.name,
       segment.memoryOffset,
       segment.size,
-      segment.compressed,
+      segment.compression,
       segment.hashChecked,
       segment.truncated,
     ]),
   ).toEqual([
-    ["text", 0, 32, true, true, false],
-    ["rodata", 0x1000, 22, false, true, false],
-    ["data", 0x2000, 13, true, true, false],
+    ["text", 0, 32, "lz4", true, false],
+    ["rodata", 0x1000, 22, "none", true, false],
+    ["data", 0x2000, 13, "lz4", true, false],
   ]);
   expect(parsed.value.segments[0]?.fileSize).toBe(34);
 });
@@ -56,6 +56,32 @@ it("keeps unknown NSO flag bits and marks a short segment as truncated", () => {
         { truncated: true },
       ],
     },
+  });
+});
+
+it("recognizes NSO flag bit 7 as ZBIC compression", () => {
+  const bytes = buildNso({ extraFlags: 0x80 });
+  const parsed = parseNsoHeader(bytes, bytes.length);
+  if (!parsed.ok) throw parsed.error;
+  expect(parsed.value).toMatchObject({
+    flags: 0x80 | 0b111101,
+    unknownFlags: 0,
+  });
+  expect(
+    parsed.value.segments.map((segment) => [segment.name, segment.compression]),
+  ).toEqual([
+    ["text", "zbic"],
+    ["rodata", "none"],
+    ["data", "zbic"],
+  ]);
+
+  expect(parsed.value.segments[0]?.fileSize).toBe(34);
+
+  const withUnknown = buildNso({ extraFlags: 0x1c0 });
+  const parsedUnknown = parseNsoHeader(withUnknown, withUnknown.length);
+  expect(parsedUnknown).toMatchObject({
+    ok: true,
+    value: { unknownFlags: 0x140 },
   });
 });
 
@@ -168,6 +194,32 @@ it("returns no asset section when the trailer is not ASET", () => {
   });
 });
 
+it.each([
+  ["text", 0x20, NRO_HEADER_SIZE - 0x10, 0x20],
+  ["text", 0x20, 0, NRO_HEADER_SIZE - 1],
+  ["rodata", 0x28, 0, NRO_HEADER_SIZE],
+  ["data", 0x30, NRO_HEADER_SIZE - 1, 1],
+] as const)(
+  "refuses an NRO %s segment at field %i that overlaps the header from %i for %i bytes",
+  (name, offset, start, size) => {
+    const bytes = buildNro();
+    bytes.writeUInt32LE(start, offset);
+    bytes.writeUInt32LE(size, offset + 4);
+    const parsed = parseNroHeader(bytes, bytes.length);
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) {
+      expect(parsed.error).toBeInstanceOf(ParseFailureError);
+      expect(parsed.error.failure).toEqual({
+        kind: "malformed",
+        format: "nro",
+        detail: expect.stringContaining("overlaps the header"),
+        offset,
+        field: `${name}_segment.file_offset`,
+      });
+    }
+  },
+);
+
 it("refuses an NRO whose segment ends past the declared image size", () => {
   const bytes = buildNro();
   bytes.writeUInt32LE(0x1000, 0x34);
@@ -185,79 +237,74 @@ it("refuses an NRO whose segment ends past the declared image size", () => {
   }
 });
 
-it("reports structured parse failure facts for missing magic, small NRO size, and truncated headers", () => {
-  const missingNsoMagic = parseNsoHeader(Buffer.alloc(0x100), 0x100);
-  expect(missingNsoMagic.ok).toBe(false);
-  if (!missingNsoMagic.ok) {
-    expect(missingNsoMagic.error).toBeInstanceOf(ParseFailureError);
-    expect(missingNsoMagic.error.failure).toEqual({
+it.each([
+  {
+    name: "a missing NSO magic",
+    parse: () => parseNsoHeader(Buffer.alloc(0x100), 0x100),
+    failure: {
       kind: "malformed",
       format: "nso",
       detail: "NSO magic NSO0 is missing",
       offset: 0,
       field: "magic",
-    });
-  }
-
-  const missingNroMagic = parseNroHeader(Buffer.alloc(0x80), 0x80);
-  expect(missingNroMagic.ok).toBe(false);
-  if (!missingNroMagic.ok) {
-    expect(missingNroMagic.error).toBeInstanceOf(ParseFailureError);
-    expect(missingNroMagic.error.failure).toEqual({
+    },
+  },
+  {
+    name: "a missing NRO magic",
+    parse: () => parseNroHeader(Buffer.alloc(0x80), 0x80),
+    failure: {
       kind: "malformed",
       format: "nro",
       detail: "NRO magic NRO0 is missing",
       offset: 0x10,
       field: "magic",
-    });
-  }
-
-  const truncatedNro = parseNroHeader(buildNro().subarray(0, 0x40), 0x40);
-  expect(truncatedNro.ok).toBe(false);
-  if (!truncatedNro.ok) {
-    expect(truncatedNro.error).toBeInstanceOf(ParseFailureError);
-    expect(truncatedNro.error.failure).toEqual({
+    },
+  },
+  {
+    name: "a cut NRO header",
+    parse: () => parseNroHeader(buildNro().subarray(0, 0x40), 0x40),
+    failure: {
       kind: "truncated",
       format: "nro",
       detail: expect.stringContaining("truncated"),
       offset: 0,
       field: "header",
       extent: { availableBytes: 0x40, requiredBytes: NRO_HEADER_SIZE },
-    });
-  }
-
-  const smallNro = buildNro();
-  smallNro.writeUInt32LE(0x40, 0x18);
-  const parsedSmallNro = parseNroHeader(smallNro, smallNro.length);
-  expect(parsedSmallNro.ok).toBe(false);
-  if (!parsedSmallNro.ok) {
-    expect(parsedSmallNro.error).toBeInstanceOf(ParseFailureError);
-    expect(parsedSmallNro.error.failure).toEqual({
+    },
+  },
+  {
+    name: "an NRO size below its header",
+    parse: () => {
+      const bytes = buildNro();
+      bytes.writeUInt32LE(0x40, 0x18);
+      return parseNroHeader(bytes, bytes.length);
+    },
+    failure: {
       kind: "malformed",
       format: "nro",
       detail: expect.stringContaining("smaller than"),
       offset: 0x18,
       field: "size",
-    });
-  }
-
-  const truncatedAset = parseNroAssetSection(
-    Buffer.from("ASET\0\0\0\0"),
-    0x100,
-    0x108,
-  );
-  expect(truncatedAset.ok).toBe(false);
-  if (!truncatedAset.ok) {
-    expect(truncatedAset.error).toBeInstanceOf(ParseFailureError);
-    expect(truncatedAset.error.failure).toEqual({
+    },
+  },
+  {
+    name: "a cut NRO asset header",
+    parse: () =>
+      parseNroAssetSection(Buffer.from("ASET\0\0\0\0"), 0x100, 0x108),
+    failure: {
       kind: "truncated",
       format: "nro",
       detail: expect.stringContaining("truncated"),
       offset: 0x100,
       field: "asset_header",
       extent: { availableBytes: 8, requiredBytes: 0x38 },
-    });
-  }
+    },
+  },
+])("reports $name as a structured parse failure", ({ parse, failure }) => {
+  const result = parse();
+  if (result.ok) throw new Error("Expected a parse failure");
+  expect(result.error).toBeInstanceOf(ParseFailureError);
+  expect(result.error.failure).toEqual(failure);
 });
 
 it("reads the MOD0 offset at text+4 only from a full text prefix", () => {

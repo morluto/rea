@@ -70,16 +70,18 @@ const evidence = {
   evidence_links: ["ev_" + "b".repeat(64)],
 };
 
-export const nativeCleanupState = {
-  fault: "none",
-  events: [],
-  workspace: undefined,
-  clientCloseCalls: 0,
-  transportCloseCalls: 0,
-  primary: new Error("inert connection failure"),
-  cleanup: new Error("inert client close failure"),
-  transportFailure: new Error("inert transport close failure"),
-};
+export const nativeCleanupState = {};
+export const resetNativeCleanup = (fault) =>
+  Object.assign(nativeCleanupState, {
+    fault,
+    events: [],
+    workspace: undefined,
+    clientCloseCalls: 0,
+    transportCloseCalls: 0,
+    primary: new Error("inert connection failure"),
+    cleanup: new Error("inert client close failure"),
+    transportFailure: new Error("inert transport close failure"),
+  });
 
 export const mkdir = fs.mkdir;
 export const readdir = fs.readdir;

@@ -1,7 +1,6 @@
 import { artifactComparisonPageViewResultSchema } from "./artifactComparisonView.js";
 import { bundleComparisonPageViewResultSchema } from "./bundleComparisonView.js";
 import { nativeInventoryOperationSchema } from "../native/nativeInventory.js";
-import type { NativeObservationOperation } from "../native/nativeOperations.js";
 import { z } from "zod";
 import { fileStringsPageViewResultSchema } from "./summarySchemas/fileStringsSummarySchema.js";
 import { SHARED_VIEW_PARENT_OPERATIONS } from "./retainedViewOperations.js";
@@ -19,6 +18,7 @@ import { nativeFunctionMatchingContextSchema } from "../native/functionMatching.
 import {
   analysisViewCoverageSchema,
   nullableCollectionViewCoverageSchema,
+  unknownableViewCoverageSchema,
 } from "./analysisViewCoverage.js";
 import {
   artifactSchema,
@@ -47,6 +47,7 @@ import {
   browserScenarioViewItemsSchema,
   browserScenarioViewRequestSchema,
 } from "./browserScenarioViewSchemas.js";
+import { nativeUiScenarioPageViewResultSchema } from "./nativeUiScenarioView.js";
 import {
   cycloneDxDocumentSchema,
   cycloneDxSourceCoverageSchema,
@@ -225,7 +226,7 @@ import { featureTraceViewResultSchema } from "./summarySchemas/featureTraceSumma
 import { gpuCodeObjectsPageViewResultSchema } from "./summarySchemas/gpuCodeObjectsSummarySchemas.js";
 import { javaScriptRoutesViewResultSchema } from "./summarySchemas/javascriptRoutesSummarySchema.js";
 import { modelArtifactPageViewResultSchema } from "./summarySchemas/modelArtifactSummarySchemas.js";
-import { nativeObservationSummaryViewResultSchemas } from "./summarySchemas/nativeObservationSummarySchemas.js";
+import { nativeObservationVariants } from "./summarySchemas/nativeObservationSummarySchemas.js";
 import { playwrightTracePageViewResultSchema } from "./summarySchemas/playwrightTraceSummarySchemas.js";
 import { pythonPycCodeObjectsViewResultSchema } from "./summarySchemas/pythonPycSummarySchemas.js";
 import { rustBinaryPageViewResultSchema } from "./summarySchemas/rustBinarySummarySchemas.js";
@@ -245,26 +246,16 @@ const viewResultBase = {
   parent_operation: z.enum(SHARED_VIEW_PARENT_OPERATIONS),
 } as const;
 
-const nativeObservationPageFor = <Operation extends NativeObservationOperation>(
-  operation: Operation,
-) =>
-  nativeObservationSummaryViewResultSchemas[operation]
-    .omit({ kind: true, view: true })
-    .extend({
-      kind: z.literal("native-observation"),
-      view: nativeObservationViewRequestSchema,
-    });
 const nativeObservationPageViewResultSchema = z.discriminatedUnion(
   "parent_operation",
-  [
-    nativeObservationPageFor("procedure_address"),
-    nativeObservationPageFor("procedure_callees"),
-    nativeObservationPageFor("procedure_callers"),
-    nativeObservationPageFor("xrefs"),
-    nativeObservationPageFor("resolve_containing_procedure"),
-    nativeObservationPageFor("get_call_graph"),
-  ],
+  nativeObservationVariants((summary) =>
+    summary.omit({ kind: true, view: true }).extend({
+      kind: z.literal("native-observation"),
+      view: nativeObservationViewRequestSchema,
+    }),
+  ),
 );
+
 const nativeContextFor = <Facet extends keyof typeof nativeContextItemsSchemas>(
   facet: Facet,
 ) =>
@@ -645,6 +636,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     artifact: z.null(),
     parent_operation: z.literal("capture_browser_scenario"),
   }),
+  nativeUiScenarioPageViewResultSchema,
   z.strictObject({
     kind: z.literal("qlog"),
     view: qlogViewRequestSchema,
@@ -729,6 +721,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     view: evmViewRequestSchema,
     item: evmViewItemSchema,
     ...viewResultBase,
+    coverage: unknownableViewCoverageSchema,
     parent_operation: z.literal("inspect_evm_interface"),
   }),
   z.strictObject({

@@ -159,16 +159,16 @@ describe("served objects that repeat a named entity, and sorted arrays", () => {
       name: "Map Room",
       floor: "upper",
     });
-    const listed = books.answer("get_books").body as JsonValue[];
-    expect(listed.at(-1)).toMatchObject({
+    const listed = books.answer("get_books").body;
+    if (!Array.isArray(listed)) throw new Error("Expected the book list");
+    expect(listed.at(-1)).toEqual({
+      ...created,
       name: "Pilot Guide",
       shelf: { id: 2, name: "Map Room" },
     });
-    expect(JSON.stringify(listed.at(-1))).not.toContain("upper");
     expect(
-      JSON.stringify(
-        books.refusal("post_books", { body: { name: "Lost", shelf_id: 9 } }),
-      ),
+      books.refusal("post_books", { body: { name: "Lost", shelf_id: 9 } })
+        .message,
     ).toContain("names no entity of /api/shelves");
   });
 
@@ -210,13 +210,10 @@ describe("served objects that repeat a named entity, and sorted arrays", () => {
 
   it("stores the tags a create sends in code-point order", () => {
     const books = servedFrom(TAGGED_ROWS);
+    const tags = ["🌊", "wind", "\uFF21", "fog"];
     expect(
-      objectBody(
-        books.answer("post_books", {
-          body: { name: "Logbook", tags: ["wind", "ice", "fog"] },
-        }).body,
-      )["tags"],
-    ).toEqual(["fog", "ice", "wind"]);
+      books.answer("post_books", { body: { name: "Logbook", tags } }).body,
+    ).toMatchObject({ tags: ["fog", "wind", "\uFF21", "🌊"] });
   });
 });
 
@@ -226,10 +223,8 @@ describe("served writes whose answers show the entity otherwise than reads do", 
     const created = objectBody(
       tags.answer("post_tags", { body: { name: "Saltmarsh Gate" } }).body,
     );
-    expect(Object.keys(created).sort()).toEqual(
-      ["created", "id", "name", "slug"].sort(),
-    );
-    expect(created).toMatchObject({
+    expect(created).toEqual({
+      id: expect.any(Number),
       name: "Saltmarsh Gate",
       slug: "saltmarsh-gate",
       created: firstServedClock(READ_BACK_TAG_ROWS).replace("Z", ".000000000Z"),
@@ -282,7 +277,6 @@ describe("served writes whose answers show the entity otherwise than reads do", 
       }).body,
     );
     expect(edited["title"]).toBe("Winter rota v4");
-    expect(edited["updated_at"]).not.toBe(bookClock(4));
     expect(Date.parse(String(edited["updated_at"]))).toBeGreaterThan(
       Date.parse(bookClock(4)),
     );

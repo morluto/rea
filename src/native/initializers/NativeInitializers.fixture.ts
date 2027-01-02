@@ -240,6 +240,21 @@ export const elf64PieInitializers = (
   return file;
 };
 
+export const elf64OverlappedInitArray = (
+  name: string,
+  type: number,
+  flags: number,
+): Buffer => {
+  const file = elf64PieInitializers();
+  const namesSizeAt = 0x800 + 11 * 64 + 32;
+  const nameOffset = Number(file.readBigUInt64LE(namesSizeAt));
+  file.write(name, 0x680 + nameOffset, "latin1");
+  file.writeBigUInt64LE(BigInt(nameOffset + name.length + 1), namesSizeAt);
+  file.writeUInt16LE(13, 60);
+  shdr64(file, 12, 0x800, nameOffset, type, flags, 0x200, 0x200, 16);
+  return file;
+};
+
 export const elf64AliasedInitializers = (): Buffer => {
   const file = elf64PieInitializers();
   file.writeUInt16LE(3, 56);

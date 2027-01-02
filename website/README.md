@@ -50,6 +50,11 @@ to rebuild the preview. On startup, `serve` runs `sync` before preparing the
 site. This can rewrite shared regions in `website/public/`. To review drift
 without changing source files, run `python3 scripts/website.py sync --check`
 before starting the server.
+
+To reopen a preview of an existing `website/_site` without rebuilding, run
+`python3 scripts/website.py serve --reuse-build`. This serves the previous
+build, not any newer source edits. To test the GitHub Pages prefix, add
+`--base-path /rea/` and open <http://127.0.0.1:4173/rea/>.
 Keep the virtual environment active when preparing assets. CairoSVG needs the
 native Cairo library; the sharing card uses DejaVu Sans. On Debian or Ubuntu,
 install them with `sudo apt-get install libcairo2 fonts-dejavu-core`. On an
@@ -701,8 +706,11 @@ times while a run is in progress.
 
 The [website check workflow](../.github/workflows/website-check.yml) verifies
 links, HTML fragments, SVG, and sharing metadata. It installs production npm
-dependencies and checks browser behavior in Chromium. With the preview
-environment active, run the site checks locally:
+dependencies and checks browser behavior in Chromium. When Chrome is missing,
+the workflow passes `--install-chromium` to the check command. This installs
+the Playwright headless shell and system packages after the site is built
+and verified, while Python tests finish. The local command below skips
+browser installation. Run it with the preview environment active.
 
 ```sh
 python3 scripts/website.py check

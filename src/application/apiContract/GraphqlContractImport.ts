@@ -19,6 +19,7 @@ import { apiContractEvidence } from "./ApiContractEvidence.js";
 import {
   apiContractFormatFailure,
   apiContractParseMemoryFailure,
+  decodeApiContractSnapshot,
   readApiContract,
 } from "./ApiContractRead.js";
 
@@ -74,6 +75,7 @@ const retainFailure = (
         artifact,
         secondary,
         version,
+        input.max_fact_bytes,
         input.operations_path !== undefined,
       ).finish(true);
   const projected = apiContractEvidence(input, report);
@@ -89,7 +91,9 @@ export const importGraphqlContract = async (
   const loaded = await readApiContract(input, resources, signal);
   if (!loaded.ok) return loaded;
   const { artifact, bytes: schemaBytes } = loaded.value;
-  const schemaText = decode(schemaBytes, "path");
+  const schemaText = await decodeApiContractSnapshot(signal, () =>
+    decode(schemaBytes, "path"),
+  );
   if (!schemaText.ok)
     return retainFailure(schemaText.error, input, artifact, null);
   let operations: { artifact: ApiContractArtifact; text: string } | undefined;
@@ -105,13 +109,19 @@ export const importGraphqlContract = async (
     );
     if (!second.ok) return retainFailure(second.error, input, artifact, null);
     const { artifact: secondArtifact, bytes: operationsBytes } = second.value;
-    const text = decode(operationsBytes, "operations_path");
+    const text = await decodeApiContractSnapshot(signal, () =>
+      decode(operationsBytes, "operations_path"),
+    );
     if (!text.ok)
       return retainFailure(text.error, input, artifact, secondArtifact);
     operations = { artifact: secondArtifact, text: text.value };
   }
   const parsed = await completeApiContractSteps(
-    parseGraphqlContractSteps({ artifact, text: schemaText.value }, operations),
+    parseGraphqlContractSteps(
+      { artifact, text: schemaText.value },
+      operations,
+      input.max_fact_bytes,
+    ),
     signal,
   );
   if (!parsed.ok)

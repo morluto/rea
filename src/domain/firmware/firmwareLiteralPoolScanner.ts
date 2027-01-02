@@ -1,3 +1,6 @@
+import { jsonByteLength } from "../jsonSerialization.js";
+import { jsonValueByteLengthSteps } from "../jsonValueByteLength.js";
+import { jsonStringByteLength } from "../jsonStringByteLength.js";
 import { readUint32At } from "../binaryContainer.js";
 import type { AnalysisInputIssue } from "../analysisErrorCore.js";
 import { knownCoverage } from "../coverageAccumulator.js";
@@ -19,6 +22,8 @@ import {
 } from "./firmwareLiteralPoolRegions.js";
 import {
   DEFAULT_MMIO_REPRESENTATION_BYTES,
+  firmwareMmioAccessSchema,
+  firmwareMmioPeripheralGroupSchema,
   formatHexAddress,
   isMmioRegionKind,
   type FirmwareLiteralPoolArchitecture,
@@ -27,7 +32,7 @@ import {
 } from "./firmwareMmio.js";
 import {
   buildMmioPeripheralGroups,
-  maxUnnamedGroupBytes,
+  MAX_UNNAMED_GROUP_BYTES,
   MmioGroupIndex,
   mmioGroupIdentity,
 } from "./firmwareMmioGroups.js";
@@ -57,6 +62,12 @@ export type FirmwareLiteralPoolScanError =
   | ParseFailureError<"limit">;
 
 const CANDIDATE_COOPERATIVE_STEP = 16_384;
+const ACCESS_KEY_BYTES = jsonByteLength(
+  Object.keys(firmwareMmioAccessSchema.shape),
+);
+const GROUP_KEY_BYTES = jsonByteLength(
+  Object.keys(firmwareMmioPeripheralGroupSchema.shape),
+);
 const BASE_ACCESS_JSON_BYTES = 420;
 const BASE_REPORT_JSON_BYTES = 1024;
 const REPRESENTATION_YIELD_BYTES = 262_144;
@@ -246,9 +257,7 @@ const classificationGroup = (
     regionKind: classified.regionKind,
   });
 
-function* measureRepresentationBytesSteps(
-  context: CandidateScanContext,
-): Generator<"step", number, void> {
+function* measureRepresentationBytesSteps(context: CandidateScanContext) {
   const classify = createConstantClassifier({
     isa: context.isa,
     baseAddress: context.baseAddress,
@@ -256,18 +265,19 @@ function* measureRepresentationBytesSteps(
     svdProfile: context.svdProfile,
   });
   const nameBytes = new Map<string, number>();
-  const utf8Length = (text: string | null): number => {
+  const encodedNameBytes = (text: string | null): number => {
     if (text === null) return 0;
     let bytes = nameBytes.get(text);
     if (bytes === undefined) {
-      bytes = Buffer.byteLength(text, "utf8");
+      bytes = jsonStringByteLength(text);
       nameBytes.set(text, bytes);
     }
     return bytes;
   };
   const groups = new MmioGroupIndex<true>();
   const ambiguous = new Set<number>();
-  let totalBytes = BASE_REPORT_JSON_BYTES;
+  let estimatedBytes = BASE_REPORT_JSON_BYTES;
+  let minimumBytes = 0;
   // not-an-allowance: cooperative byte accumulator for yielding during representation measurement
   let bytesSinceYield = 0;
   for (let i = 0; i < context.candidates.length; i += 1) {
@@ -276,7 +286,7 @@ function* measureRepresentationBytesSteps(
       bytesSinceYield >= REPRESENTATION_YIELD_BYTES
     ) {
       bytesSinceYield = 0;
-      yield "step";
+      yield "step" as const;
     }
     const insnOffset = context.candidates.insnOffsetAt(i);
     const insnSize = context.candidates.insnSizeAt(i);
@@ -286,27 +296,31 @@ function* measureRepresentationBytesSteps(
     const classified = classify(loadedValue);
     const isMmio = isMmioRegionKind(classified.regionKind);
     if (context.mmioOnly && !isMmio) continue;
-    let rowBytes =
-      BASE_ACCESS_JSON_BYTES +
-      utf8Length(classified.svdPeripheral) +
-      utf8Length(classified.architecturalBlock);
+    const names =
+      encodedNameBytes(classified.svdPeripheral) +
+      encodedNameBytes(classified.architecturalBlock);
+    let rowBytes = ACCESS_KEY_BYTES + names;
+    estimatedBytes += BASE_ACCESS_JSON_BYTES + names;
     if (classified.svdAmbiguous && !ambiguous.has(loadedValue)) {
       ambiguous.add(loadedValue);
-      rowBytes += Buffer.byteLength(ambiguousSvdAnomaly(loadedValue)) + 8;
+      const messageBytes = jsonStringByteLength(
+        ambiguousSvdAnomaly(loadedValue),
+      );
+      rowBytes += messageBytes;
+      estimatedBytes += messageBytes + 6;
     }
     if (isMmio) {
       const identity = classificationGroup(loadedValue, classified);
       if (groups.get(identity) === undefined) {
         groups.set(identity, true);
-        rowBytes += maxUnnamedGroupBytes(
-          identity.kind === "page" ? 0 : utf8Length(identity.name),
-        );
+        rowBytes += GROUP_KEY_BYTES + names;
+        estimatedBytes += MAX_UNNAMED_GROUP_BYTES + names;
       }
     }
-    totalBytes += rowBytes;
+    minimumBytes += rowBytes;
     bytesSinceYield += rowBytes;
   }
-  return totalBytes;
+  return { minimumBytes, estimatedBytes };
 }
 
 function* collectAccessesSteps(context: CandidateScanContext) {
@@ -476,22 +490,17 @@ export function* scanFirmwareLiteralPoolsSteps(
   };
   const maxRepresentationBytes =
     options.maxRepresentationBytes ?? DEFAULT_MMIO_REPRESENTATION_BYTES;
-  const requiredRepresentationBytes =
+  const { minimumBytes, estimatedBytes } =
     yield* measureRepresentationBytesSteps(context);
-  if (requiredRepresentationBytes > maxRepresentationBytes) {
-    return err(
-      representationLimit(requiredRepresentationBytes, maxRepresentationBytes),
-    );
+  if (minimumBytes > maxRepresentationBytes) {
+    return err(representationLimit(estimatedBytes, maxRepresentationBytes));
   }
   const collected = yield* collectAccessesSteps(context);
-  const peripheralGroups = buildMmioPeripheralGroups(
-    collected.accesses,
-    () => undefined,
-  );
+  const peripheralGroups = buildMmioPeripheralGroups(collected.accesses);
 
   const scanTruncated = scannedBytes < availableFromOffset;
   const totalSuppressed = suppressedCount + rawScan.suppressedForwardOverlaps;
-  return ok({
+  const report: FirmwareMmioReport = {
     artifact: options.artifact,
     architecture: options.architecture,
     base_address: formatHexAddress(baseAddress),
@@ -536,14 +545,14 @@ export function* scanFirmwareLiteralPoolsSteps(
       maxScanBytes: options.maxScanBytes,
       svdSupplied: options.svdSupplied,
     }),
-  });
+  };
+  const measure = jsonValueByteLengthSteps(report);
+  let step = measure.next();
+  while (!step.done) {
+    yield "step";
+    step = measure.next();
+  }
+  return step.value > maxRepresentationBytes
+    ? err(representationLimit(step.value, maxRepresentationBytes))
+    : ok(report);
 }
-
-export const scanFirmwareLiteralPools = (
-  options: ScanFirmwareLiteralPoolsOptions,
-): Result<FirmwareMmioReport, FirmwareLiteralPoolScanError> => {
-  const steps = scanFirmwareLiteralPoolsSteps(options);
-  let next = steps.next();
-  while (!next.done) next = steps.next();
-  return next.value;
-};

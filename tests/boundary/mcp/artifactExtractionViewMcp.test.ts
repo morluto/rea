@@ -1,18 +1,30 @@
 import { readFile } from "node:fs/promises";
 import { receivedEvidence } from "../../fixtures/mcpClientProjection.js";
 import { join } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 
+import { artifactExtractionEvidence } from "../../fixtures/artifactExtraction.js";
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+import {
+  cancelledViewScan,
+  watchRows,
+  watchSafeParse,
+} from "../../support/mcp/cancelledViewScan.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { mcpTest } from "../../support/mcp/mcpFixture.js";
+import * as inventoryPathGlob from "../../../src/domain/analysisView/inventoryPathGlob.js";
+import { createServer } from "../../../src/server/createServer.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 
 const ENTRIES = [
   "AndroidManifest.xml",
   ...Array.from(
-    { length: 400 },
+    { length: 120 },
     (_, index) => `res/raw/item${String(index)}.txt`,
   ),
   "lib/arm64-v8a/libapp.so",
@@ -136,3 +148,99 @@ it("returns a small extraction inline when detail is omitted", async () => {
     },
   });
 });
+
+mcpTest(
+  "stops admitting, filtering and summarizing a retained extraction when MCP cancels",
+  async ({ mcp }) => {
+    const paths = Array.from(
+      { length: 1_100 },
+      (_, index) =>
+        `${index === 0 ? "docs" : "res"}/item${String(index).padStart(4, "0")}.txt`,
+    );
+    const session = closedAfterTest(
+      createTestBinarySession(() => {
+        throw new Error("Extraction views must not start a deep provider");
+      }),
+    );
+    const client = await mcp.connect(
+      createServer({ kind: "session", session }),
+    );
+    const parent = artifactExtractionEvidence(paths);
+    expect(session.recordEvidence(parent).ok).toBe(true);
+    const page = {
+      kind: "artifact-extraction",
+      collection: "artifacts",
+      fields: ["relative_path"],
+      limit: 1,
+    };
+    const scan = (
+      options: Pick<Parameters<typeof cancelledViewScan>[0], "watch" | "view">,
+    ) =>
+      cancelledViewScan({
+        client,
+        session,
+        parent,
+        total: paths.length,
+        ...options,
+      });
+    const pathOf = (row: unknown) =>
+      isRecord(row) ? row.relative_path : undefined;
+
+    const admitted = await scan({
+      view: page,
+      watch: (visit) => [
+        watchSafeParse(
+          artifactExtractionResultSchema.shape.artifacts.element,
+          pathOf,
+          visit,
+        ),
+      ],
+    });
+    expect(admitted.normalized_result).toMatchObject({
+      items: [{ index: 0, relative_path: paths[0] }],
+      coverage: { total: paths.length, next_offset: 1 },
+    });
+
+    const compile = inventoryPathGlob.compileInventoryPathGlob;
+    const filtered = await scan({
+      view: { ...page, path_globs: ["res/**"], offset: 1 },
+      watch: (visit) => {
+        const glob = vi
+          .spyOn(inventoryPathGlob, "compileInventoryPathGlob")
+          .mockImplementation((pattern) => {
+            const matches = compile(pattern);
+            return (path) => {
+              visit(path);
+              return matches(path);
+            };
+          });
+        return [() => glob.mockRestore()];
+      },
+    });
+    expect(filtered.normalized_result).toMatchObject({
+      items: [{ index: 2, relative_path: paths[2] }],
+      coverage: { total: paths.length - 1, next_offset: 2 },
+    });
+
+    const { artifacts } = artifactExtractionResultSchema.parse(
+      parent.normalized_result,
+    );
+    const summarized = await scan({
+      watch: (visit) => [watchRows(artifacts, "entries", pathOf, visit)],
+    });
+    expect(summarized.normalized_result).toMatchObject({
+      summary: {
+        extraction_manifest: { selected_occurrences: paths.length },
+        counts: {
+          artifacts: paths.length,
+          created: paths.length,
+          bytes_written: paths.length * 9,
+          integrity_contradictions: 0,
+        },
+        cleanup: {
+          residual_paths: { items: ["left/a.txt", "left/b.txt"], omitted: 0 },
+        },
+      },
+    });
+  },
+);

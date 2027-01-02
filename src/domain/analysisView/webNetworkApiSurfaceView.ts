@@ -21,7 +21,7 @@ export const createApiSurfaceAccumulator = (
     "api-surface",
   );
   return new WebNetworkApiSurfaceAccumulator(
-    undefined,
+    selected?.max_projection_bytes,
     selected?.include_query_parameter_names === true,
     undefined,
     selected?.include_request_header_names === true,

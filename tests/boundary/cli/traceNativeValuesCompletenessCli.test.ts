@@ -1,3 +1,5 @@
+import { directAnalysisDependencies } from "../../fixtures/directAnalysisDependencies.js";
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { noProviderEffects } from "../../fixtures/analysisExecution.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { readFile, writeFile } from "node:fs/promises";
@@ -13,7 +15,6 @@ import {
   type AnalysisProvider,
 } from "../../../src/ports/AnalysisProvider.js";
 import { runDirectAnalysis } from "../../../src/application/DirectAnalysis.js";
-import type { DirectAnalysisDependencies } from "../../../src/application/DirectAnalysisDependencies.js";
 import {
   EXPECTED_CLEANUP_STOPPED_TRACE,
   failingValueTraceReads,
@@ -22,7 +23,6 @@ import {
   VALUE_TRACE_DIAMOND_READS,
 } from "../../../src/application/native/NativeValueTrace.fixture.js";
 import { registerCoreNativeCommands } from "../../../src/cli/coreNativeCommands.js";
-import { parseConfig } from "../../../src/config/parseConfig.js";
 import { AnalysisCapabilityUnavailableError } from "../../../src/domain/analysisErrorCore.js";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
@@ -69,14 +69,7 @@ const serveTraceCli = async (
     }),
   };
   const createSession = () => createTestBinarySession(provider);
-  const dependencies: DirectAnalysisDependencies = {
-    readConfiguration: () => parseConfig({}),
-    createBinarySession: createSession,
-    createNativeDispatchBinarySession: createSession,
-    createArtifactBinarySession: createSession,
-    createNativeBinarySession: createSession,
-    createManagedBinarySession: createSession,
-  };
+  const dependencies = directAnalysisDependencies(createSession);
   const cli = createCommandCli();
   registerCoreNativeCommands(
     cli,
@@ -85,17 +78,14 @@ const serveTraceCli = async (
       runDirectAnalysis(dependencies, target, tool, arguments_, options),
   );
   return async (options: readonly string[]) => {
-    let stdout = "";
-    await cli.serve(
-      ["trace-native-values", path, "0x1000", "--max-depth", "1", ...options],
-      {
-        env: {},
-        stdout: (text) => {
-          stdout += text;
-        },
-        exit: () => undefined,
-      },
-    );
+    const { stdout } = await serveInProcessCli(cli, [
+      "trace-native-values",
+      path,
+      "0x1000",
+      "--max-depth",
+      "1",
+      ...options,
+    ]);
     return { path, output: JSON.parse(stdout) as unknown };
   };
 };

@@ -13,6 +13,7 @@ export interface TraceEventType {
   readonly id: number;
   readonly provider: string;
   readonly eventId: number;
+  readonly version?: number;
   readonly name?: string;
   readonly keywords?: bigint;
   readonly fields?: Buffer;
@@ -145,25 +146,29 @@ export const eventBlock = (
     ]),
   );
 
-export const metadataBlock = (types: readonly TraceEventType[]): TraceObject =>
+export const metadataBlock = (
+  types: readonly (TraceEventType | Buffer)[],
+): TraceObject =>
   block(
     "MetadataBlock",
     Buffer.concat([
       blobHeader(true),
       ...types.map((type) => {
-        const payload = Buffer.concat([
-          u32(type.id),
-          utf16(type.provider),
-          u32(type.eventId),
-          utf16(type.name ?? ""),
-          u64(type.keywords ?? 0n),
-          u32(1),
-          u32(4),
-          type.fields ?? u32(0),
-          ...(type.opcode === undefined
-            ? []
-            : [u32(1), Buffer.of(1, type.opcode)]),
-        ]);
+        const payload = Buffer.isBuffer(type)
+          ? type
+          : Buffer.concat([
+              u32(type.id),
+              utf16(type.provider),
+              u32(type.eventId),
+              utf16(type.name ?? ""),
+              u64(type.keywords ?? 0n),
+              u32(type.version ?? 1),
+              u32(4),
+              type.fields ?? u32(0),
+              ...(type.opcode === undefined
+                ? []
+                : [u32(1), Buffer.of(1, type.opcode)]),
+            ]);
         return Buffer.concat([
           Buffer.of(1 | 128),
           variable(0n),
@@ -192,7 +197,7 @@ export const stackBlock = (): TraceObject =>
 
 export const traceStream = (
   objects: readonly TraceObject[],
-  { version = 4, end = Buffer.of(1) } = {},
+  { version = 4, pointerBytes = 8, end = Buffer.of(1) } = {},
 ): Buffer => {
   let bytes = Buffer.concat([
     Buffer.from("Nettrace"),
@@ -202,7 +207,7 @@ export const traceStream = (
     ...[2026, 12, 2, 22, 10, 20, 30, 400].map(u16),
     u64(1_000n),
     u64(10_000_000n),
-    u32(8),
+    u32(pointerBytes),
     u32(4321),
     u32(12),
     u32(1_000_000),
@@ -214,6 +219,26 @@ export const traceStream = (
 };
 
 export const RUNTIME_PROVIDER = "Microsoft-Windows-DotNETRuntime";
+
+export const exceptionThrownType = {
+  id: 1,
+  provider: RUNTIME_PROVIDER,
+  eventId: 80,
+  keywords: 0x8000n,
+};
+
+export const exceptionThrownPayload = ({
+  pointerBytes = 8,
+  message = "fixture café 🚦",
+} = {}): Buffer =>
+  Buffer.concat([
+    utf16("System.InvalidOperationException"),
+    utf16(message),
+    pointerBytes === 4 ? u32(0xfedcba98) : u64(0xfedcba9876543210n),
+    u32(0x80131509),
+    u16(16),
+    u16(2),
+  ]);
 
 export const netTrace = (events: number): Buffer =>
   traceStream([

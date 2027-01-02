@@ -6,7 +6,7 @@ import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import {
   windowsAppDataRoots,
   type MsixPackageView,
-} from "./MsixPackageStorage.js";
+} from "../filesystem/MsixPackageStorage.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 const CONFIG_FILE = "claude_desktop_config.json";

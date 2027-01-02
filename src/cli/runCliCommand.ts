@@ -162,14 +162,22 @@ export const runCliCommand = async (
     exit(options, status);
   };
   try {
-    const parsed = parseCliArgv(global.command.slice(1), entry.definition);
+    const parsed = parseCliArgv(
+      global.command.slice(1),
+      entry.definition,
+      global.commandIndices.at(-1) === global.arguments.length - 1
+        ? "command"
+        : "global",
+    );
     if (!parsed.ok) {
       report(cliArgumentFailure(cli.name, entry.name, parsed.error));
       return;
     }
+    const recordStream = entry.definition.outputPolicy === "jsonl-stream";
     const validation = validateReportOutput(
       controls,
       reportFormatsFor(entry.definition, parsed.value.options),
+      recordStream,
     );
     if (!validation.ok) {
       writer(options)(renderCliOutputArgumentError(validation));
@@ -185,11 +193,20 @@ export const runCliCommand = async (
             cliName: cli.name,
             recordedCommands: RECORDED_CLI_COMMAND_REGISTRATIONS,
           };
+          let terminalText: string | undefined;
           const rawValue = await runWithAnalysisRefusalSpelling(
             cliRefusalSpelling(projection, entry.name),
             () =>
               entry.definition.run({
                 ...parsed.value,
+                ...(recordStream ? { records: output.beginRecords() } : {}),
+                ...(human && !controls.tokenWindow
+                  ? {
+                      presentInTerminal: (text: string) => {
+                        terminalText = text;
+                      },
+                    }
+                  : {}),
                 structuredOutput,
                 stdoutIsTerminal,
               }),
@@ -204,14 +221,21 @@ export const runCliCommand = async (
               command: entry.name,
               duration: timing.duration(),
               renderOutput:
-                !human || entry.definition.outputPolicy !== "agent-only",
+                !human ||
+                (terminalText === undefined &&
+                  entry.definition.outputPolicy !== "agent-only"),
+              terminalText,
               collectCliControls: cliResultControls,
               cta,
             });
         }),
       publicationInvocation(global, environment, controls),
     );
-    if (output.error !== undefined) exit(options, commandSignalStatus ?? 1);
+    if (
+      output.error !== undefined ||
+      (output.failed && commandSignalStatus !== undefined)
+    )
+      exit(options, commandSignalStatus ?? 1);
   } catch (cause: unknown) {
     if (output.handled) throw cause;
     report(

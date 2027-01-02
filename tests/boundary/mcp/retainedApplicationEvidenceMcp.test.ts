@@ -25,8 +25,8 @@ const retained = (evidence_id: string) => ({
   evidence_id,
 });
 const application = JAVASCRIPT_FEATURE_TRACE_EXAMPLE.application;
-const pair = JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE;
-const exportPair = JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE;
+const pair = JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input;
+const exportPair = JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE.input;
 
 async function connect() {
   const session = createTestBinarySession(() => {
@@ -156,9 +156,9 @@ it("runs the same application workflows with inline Evidence, retained records, 
     },
     {
       name: "compare_javascript_export_shapes",
-      inline: JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE,
+      inline: JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE.input,
       refs: {
-        ...JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE,
+        ...JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE.input,
         left: retained(exportPair.left.evidence_id),
         right: retained(exportPair.right.evidence_id),
       },

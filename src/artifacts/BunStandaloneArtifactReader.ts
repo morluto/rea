@@ -188,11 +188,7 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
         entries.set(entry.adapterKey, entry);
       }
     }
-    expansion.admit(
-      located.graph.payloadLength,
-      this.expandedBytes,
-      "capacity",
-    );
+    expansion.admit(located.graph.payloadLength, this.expandedBytes);
     this.#admission = undefined;
     return {
       entries: [...entries.values()],

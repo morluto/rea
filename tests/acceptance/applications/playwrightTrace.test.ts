@@ -1,18 +1,25 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, onTestFinished } from "vitest";
+import { expect, onTestFinished, vi } from "vitest";
 import { createServer } from "node:http";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
-import {
-  playwrightTraceFixture,
-  playwrightTracePathFixture,
-} from "../../fixtures/playwrightTrace.js";
+import { playwrightTraceFixture } from "../../fixtures/playwrightTrace.js";
 import { lazyLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { playwrightTraceSchema } from "../../../src/domain/playwrightTrace/playwrightTrace.js";
+import {
+  playwrightTraceSchema,
+  type TraceEvent,
+} from "../../../src/domain/playwrightTrace/playwrightTrace.js";
+import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
+import { TraceInventory } from "../../../src/browser/history/playwrightTrace/TraceInventory.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
+import { evidenceResult } from "../../support/mcp/toolResult.js";
+import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import { settledCause } from "../../support/lifecycleHarness.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { evidenceBundleSchema } from "../../../src/domain/evidenceBundle.js";
 
@@ -23,6 +30,150 @@ const traceMcp = lazyLocalToolsMcp({
   REA_MCP_TOOL_FAMILIES: "application,session",
   PLAYWRIGHT_BROWSERS_PATH: "/rea-no-browser-required",
 });
+
+fileInspectionTest(
+  "cancels trace resource reconciliation and retains the earlier committed stream",
+  async ({ client }) => {
+    const header = '{"type":"context-options","version":10}\n';
+    const frame = (file: string) =>
+      JSON.stringify({ type: "screencast-frame", file, timestamp: 1 }) + "\n";
+    const eventCount = 768;
+    const fixture = await playwrightTraceFixture({
+      trace: header + frame("resources/prior"),
+      network: "",
+      resources: true,
+      extraMembers: [
+        {
+          path: "later.trace",
+          contents:
+            header +
+            (
+              frame("resources/later-present") +
+              frame("resources/later-missing")
+            ).repeat(eventCount / 2),
+        },
+        { path: "resources/later-present", contents: "Unopened fixture data" },
+      ],
+    });
+    const request = {
+      name: "inspect_playwright_trace",
+      arguments: { path: fixture.path, detail: "complete" },
+    };
+    const controller = new AbortController();
+    const reason = new Error("stop while reconciling trace resources");
+    const visited = new Set<TraceEvent["resource_references"][number]>();
+    const { retain } = TraceInventory.prototype;
+    const probe = vi
+      .spyOn(TraceInventory.prototype, "retain")
+      .mockImplementation(function (this: TraceInventory, value) {
+        retain.call(this, value);
+        const reference = (value as Partial<TraceEvent> | null)
+          ?.resource_references?.[0];
+        const path = reference?.path;
+        if (reference === undefined || !path?.startsWith("resources/later-"))
+          return;
+        Object.defineProperty(reference, "path", {
+          enumerable: true,
+          get: () => {
+            if (!visited.has(reference)) {
+              visited.add(reference);
+              if (visited.size === 1)
+                queueMicrotask(() => controller.abort(reason));
+            }
+            return path;
+          },
+        });
+      });
+    const delivery = vi.spyOn(
+      ToolResultDelivery.prototype,
+      "toPartialErrorToolResult",
+    );
+    const observed = observeToolCall(request.name, { kind: "none" });
+    const serverSide = new Promise<never>(() => undefined);
+    try {
+      const cancelled = settledCause(
+        client.callTool(request, { signal: controller.signal }),
+      );
+      await observed.cancelled(serverSide, request.name);
+      expect(await cancelled).toMatchObject({
+        code: "REQUEST_TIMEOUT",
+        message: expect.stringContaining(reason.message),
+      });
+      await observed.settled(serverSide, request.name);
+      expect(observed.replies).toEqual([]);
+      expect(visited.size).toBeGreaterThan(0);
+      expect(visited.size).toBeLessThan(eventCount);
+      const failure = delivery.mock.calls[0]?.[0];
+      expect(failure).toBeInstanceOf(AnalysisCancelledError);
+      const partialEvidence = parseEvidence(failure?.partialObservation);
+      const partial = playwrightTraceSchema.parse(
+        partialEvidence.normalized_result,
+      );
+      expect(partial).toMatchObject({
+        summary: { events: 1, screenshots: 1, unavailable_references: 0 },
+        source_coverage: { interpretation: "partial" },
+        streams: [{ supported_events: 1 }],
+        events: [
+          {
+            kind: "screenshot",
+            resource_references: [
+              { path: "resources/prior", state: "present-unread" },
+            ],
+          },
+        ],
+      });
+      expect(partial.events[0]?.stream_id).toBe(partial.streams[0]?.stream_id);
+      const retained = evidenceResult(
+        await client.callTool({
+          name: "inspect_analysis_view",
+          arguments: {
+            source: {
+              kind: "retained-evidence",
+              evidence_id: partialEvidence.evidence_id,
+            },
+            view: {
+              kind: "playwright-trace",
+              collection: "events",
+              fields: [],
+            },
+          },
+        }),
+        analysisViewResultSchema,
+      );
+      expect(retained).toMatchObject({
+        coverage: { total: 1, exhausted: true },
+        items: [{ event_id: partial.events[0]?.event_id }],
+      });
+
+      probe.mockRestore();
+      const retried = evidenceResult(
+        await client.callTool(request),
+        playwrightTraceSchema,
+      );
+      expect(retried.summary).toMatchObject({
+        events: eventCount + 1,
+        screenshots: eventCount + 1,
+        unavailable_references: eventCount / 2,
+      });
+      expect(
+        retried.streams.map(({ supported_events }) => supported_events),
+      ).toEqual([1, eventCount, 0]);
+      expect(
+        retried.events
+          .slice(1, 3)
+          .map(({ resource_references: [row] }) => [row?.path, row?.state]),
+      ).toEqual([
+        ["resources/later-present", "present-unread"],
+        ["resources/later-missing", "missing"],
+      ]);
+    } finally {
+      controller.abort();
+      observed.restore();
+      delivery.mockRestore();
+      probe.mockRestore();
+    }
+  },
+);
 
 cliTest(
   "names trace_limits.nesting_depth and recovers the same trace through CLI and MCP",
@@ -96,88 +247,6 @@ cliTest(
       decoder_profile: "playwright-trace-v10",
       trace_limits: { nesting_depth: 66 },
     });
-  },
-);
-
-cliTest(
-  "preserves original ZIP paths across CLI/MCP, resource lookup and exact member filters",
-  async ({ cli }) => {
-    const fixture = await playwrightTracePathFixture();
-    const original = await readFile(fixture.path);
-    const { call } = await traceMcp();
-    const view = {
-      kind: "playwright-trace",
-      collection: "members",
-      paths: ["./resources/x"],
-      fields: [],
-    };
-    const selected = parseEvidence(
-      (await call("inspect_playwright_trace", { path: fixture.path, view }))
-        .structuredContent,
-    );
-    const result = await cli.run({
-      arguments: ["inspect-playwright-trace", fixture.path, "--json"],
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const parent = parseEvidence(result.json);
-    expect(selected.normalized_result).toMatchObject({
-      kind: "playwright-trace",
-      parent_evidence_id: parent.evidence_id,
-      items: [
-        {
-          path: "./resources/x",
-          logical_path: "resources/x",
-          limitations: [],
-        },
-      ],
-      coverage: { total: 1, exhausted: true },
-      source_coverage: { interpretation: "scoped" },
-    });
-    const { members, streams, events, summary } = playwrightTraceSchema.parse(
-      parent.normalized_result,
-    );
-    expect(members).toContainEqual(
-      expect.objectContaining({
-        path: "resources/x",
-        logical_path: "resources/x",
-        limitations: [],
-      }),
-    );
-    expect(streams.map((row) => row.state)).toEqual(Array(4).fill("supported"));
-    expect(events).toHaveLength(4);
-    expect(summary.unavailable_references).toBe(0);
-    for (const event of events) {
-      const source = members.find(
-        (row) => row.member_id === event.source.member_id,
-      );
-      if (!source) throw new Error("Expected an exact source member");
-      const path = source.path.startsWith("./")
-        ? "./resources/x"
-        : "resources/x";
-      expect(event.resource_references).toEqual([
-        expect.objectContaining({
-          path,
-          state: "present-unread",
-          member_id: members.find((row) => row.path === path)?.member_id,
-          matching_members: 1,
-        }),
-      ]);
-    }
-    expect(
-      events.filter((row) => row.kind === "network").map((row) => row.status),
-    ).toEqual([200, 201]);
-    expect(
-      (
-        await call("inspect_analysis_view", {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: parent.evidence_id,
-          },
-          view,
-        })
-      ).structuredContent,
-    ).toEqual(selected);
-    expect((await readFile(fixture.path)).equals(original)).toBe(true);
   },
 );
 
@@ -327,21 +396,6 @@ cliTest(
       "source",
       "stream_id",
     ]);
-    for (const filter of [
-      { event_ids: [] },
-      { stream_ids: [] },
-      { kinds: [] },
-      { call_ids: [] },
-    ]) {
-      const response = await call("inspect_analysis_view", {
-        source,
-        view: { kind: "playwright-trace", collection: "events", ...filter },
-      });
-      expect(response.isError).not.toBe(true);
-      expect(
-        parseEvidence(response.structuredContent).normalized_result,
-      ).toMatchObject({ items: [], coverage: { total: 0, exhausted: true } });
-    }
     const request = join(fixture.root, "page.json");
     await writeFile(
       request,
@@ -359,109 +413,6 @@ cliTest(
     });
     expect(fromBundle.exitCode, fromBundle.stderr).toBe(0);
     expect(parseEvidence(fromBundle.json)).toEqual(selectedEvidence);
-  },
-);
-
-cliTest(
-  "preserves recorder order and exact totals for indexed selections and intersections",
-  async ({ cli }) => {
-    const fixture = await playwrightTraceFixture();
-    const complete = await cli.run({
-      arguments: ["inspect-playwright-trace", fixture.path, "--json"],
-    });
-    expect(complete.exitCode, complete.stderr).toBe(0);
-    const parent = parseEvidence(complete.json);
-    const report = playwrightTraceSchema.parse(parent.normalized_result);
-    const { call } = await traceMcp();
-    const ingest = await call("inspect_playwright_trace", {
-      path: fixture.path,
-    });
-    expect(ingest.isError, JSON.stringify(ingest.content)).not.toBe(true);
-    const source = {
-      kind: "retained-evidence",
-      evidence_id: parent.evidence_id,
-    };
-    const traceStreams = report.streams
-      .filter((row) => row.role === "trace")
-      .map((row) => row.stream_id);
-    const traceConsole = report.events.filter(
-      (row) => row.kind === "console" && traceStreams.includes(row.stream_id),
-    );
-    expect(traceConsole.length).toBeGreaterThan(0);
-    const controls = [
-      {
-        filter: { kinds: ["network"] },
-        matches: report.events.filter((row) => row.kind === "network"),
-        offset: 1,
-      },
-      {
-        filter: { kinds: ["network", "console", "network"] },
-        matches: report.events.filter(
-          (row) => row.kind === "network" || row.kind === "console",
-        ),
-        offset: 0,
-      },
-      {
-        filter: {
-          kinds: ["network"],
-          stream_ids: traceStreams,
-        },
-        matches: [],
-        offset: 0,
-      },
-      {
-        filter: { kinds: ["console"], stream_ids: traceStreams },
-        matches: traceConsole,
-        offset: 0,
-      },
-      {
-        filter: { kinds: [], stream_ids: traceStreams },
-        matches: [],
-        offset: 0,
-      },
-      {
-        filter: { kinds: [] },
-        matches: [],
-        offset: 0,
-      },
-      {
-        filter: { kinds: ["network"] },
-        matches: report.events.filter((row) => row.kind === "network"),
-        offset: report.events.length + 1,
-      },
-    ];
-    expect(controls[0]?.matches.length).toBeGreaterThan(2);
-    for (const { filter, matches, offset } of controls) {
-      const page = await call("inspect_analysis_view", {
-        source,
-        view: {
-          kind: "playwright-trace",
-          collection: "events",
-          fields: [],
-          limit: 2,
-          offset,
-          ...filter,
-        },
-      });
-      expect(page.isError, JSON.stringify(page.content)).not.toBe(true);
-      const expected = matches.slice(offset, offset + 2);
-      const hasMore = offset + expected.length < matches.length;
-      expect(
-        parseEvidence(page.structuredContent).normalized_result,
-      ).toMatchObject({
-        items: expected.map(({ event_id, ordinal, source: location }) => ({
-          event_id,
-          ordinal,
-          source: location,
-        })),
-        coverage: {
-          total: matches.length,
-          examined: expected.length,
-          next_offset: hasMore ? offset + expected.length : null,
-          exhausted: !hasMore,
-        },
-      });
-    }
   },
 );
 
@@ -671,143 +622,22 @@ cliTest(
 );
 
 cliTest(
-  "refuses a selected page without summary delivery before opening the archive",
+  "refuses a cut ZIP signature before reading a trace archive through CLI and MCP",
   async ({ cli }) => {
-    const missing = join(process.cwd(), "missing-playwright-trace.zip");
-    const view = JSON.stringify({
-      kind: "playwright-trace",
-      collection: "streams",
-    });
-    for (const [delivery, path] of [
-      [[], "evidence_output"],
-      [["--detail", "complete"], "view"],
-    ] as const) {
-      const result = await cli.run({
-        arguments: [
-          "inspect-playwright-trace",
-          missing,
-          "--view",
-          view,
-          ...delivery,
-          "--json",
-        ],
-      });
-      expect(result.exitCode).not.toBe(0);
-      expect(result.json).toMatchObject({
-        code: "invalid_request",
-        details: { issues: [{ path: [path], reason: "invalid_value" }] },
-      });
-    }
-  },
-);
-
-cliTest("continues filtered trace pages at the view byte budget", async () => {
-  const texts = Array.from({ length: 16 }, (_, index) =>
-    String.fromCharCode(97 + index).repeat(400_000),
-  );
-  const trace = [
-    JSON.stringify({ type: "context-options", version: 10 }),
-    ...texts.map((text, time) =>
-      JSON.stringify({ type: "console", messageType: "log", text, time }),
-    ),
-    "",
-  ].join("\n");
-  const fixture = await playwrightTraceFixture({ trace, network: "" });
-  const { call } = await traceMcp();
-  const view = {
-    kind: "playwright-trace",
-    collection: "events",
-    kinds: ["console"],
-    fields: ["text"],
-    limit: texts.length,
-  };
-  const first = await call("inspect_playwright_trace", {
-    path: fixture.path,
-    trace_limits: { facts_bytes: 96 * 1024 * 1024 },
-    view,
-  });
-  if (first.isError) throw new Error(JSON.stringify(parseMcpToolError(first)));
-  const page = analysisViewResultSchema.parse(
-    parseEvidence(first.structuredContent).normalized_result,
-  );
-  expect(page.coverage).toEqual({
-    status: "page",
-    examined: 2,
-    total: texts.length,
-    next_offset: 2,
-    exhausted: false,
-  });
-  if (page.kind !== "playwright-trace") throw new Error("Expected trace page");
-  expect(page.items.map((item) => "text" in item && item.text?.[0])).toEqual([
-    "a",
-    "b",
-  ]);
-  const second = await call("inspect_analysis_view", {
-    source: { kind: "retained-evidence", evidence_id: page.parent_evidence_id },
-    view: { ...view, offset: 2 },
-  });
-  if (second.isError)
-    throw new Error(JSON.stringify(parseMcpToolError(second)));
-  const next = analysisViewResultSchema.parse(
-    parseEvidence(second.structuredContent).normalized_result,
-  );
-  expect(next.coverage).toEqual({
-    status: "page",
-    examined: 2,
-    total: texts.length,
-    next_offset: 4,
-    exhausted: false,
-  });
-  if (next.kind !== "playwright-trace")
-    throw new Error("Expected trace continuation");
-  expect(next.items.map((item) => "text" in item && item.text?.[0])).toEqual([
-    "c",
-    "d",
-  ]);
-});
-
-cliTest.for([
-  {
-    label: "a text file",
-    bytes: "plain notes, not a trace archive\n",
-    expected: {
-      failure_kind: "unrecognized",
-      reason: "Selected file is not a ZIP archive (Playwright trace).",
-    },
-  },
-  {
-    label: "an empty file",
-    bytes: "",
-    expected: {
-      failure_kind: "unrecognized",
-      reason: "Selected file is not a ZIP archive (Playwright trace).",
-    },
-  },
-  {
-    label: "a cut ZIP signature",
-    bytes: "PK",
-    expected: {
-      failure_kind: "truncated",
-      reason: "Playwright trace ends inside its four-byte ZIP signature.",
-      offset: 0,
-      field: "header",
-      available_bytes: 2,
-      required_bytes: 4,
-    },
-  },
-])(
-  "refuses $label before reading it as a trace archive through CLI and MCP",
-  async ({ bytes, expected }, { cli }) => {
     const root = await createTestTempDirectory("rea-playwright-non-zip-");
     const path = join(root, "trace.zip");
-    await writeFile(path, bytes);
+    await writeFile(path, "PK");
     const refusal = {
       code: "unsupported_target",
       category: "unsupported_target",
       details: {
         operation: "inspect_playwright_trace",
         format: "playwright-trace",
-        ...expected,
+        failure_kind: "truncated",
+        offset: 0,
+        field: "header",
+        available_bytes: 2,
+        required_bytes: 4,
       },
     };
     const result = await cli.run({

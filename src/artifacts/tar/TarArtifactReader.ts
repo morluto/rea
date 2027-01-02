@@ -6,13 +6,12 @@ import type { FileHandle } from "node:fs/promises";
 import type { Readable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 
-import { artifactExpansionBudgetBytes } from "../../domain/artifactExpansionBudget.js";
-import { Budget } from "../../domain/budget.js";
 import type { TarMetadata } from "../../domain/formatMetadata/packageAndGameMetadata.js";
 import type { ArtifactFormatMetadata } from "../../domain/artifactFormatMetadata.js";
 import { hasGzipMagic } from "../../domain/tarFormat.js";
 import type { StableRegularFileDescriptor } from "../../filesystem/RegularFile.js";
 import {
+  ArtifactExpansionBudget,
   ArtifactFileSource,
   ArtifactReaderFailure,
   ArtifactResourceScope,
@@ -27,7 +26,6 @@ import {
 } from "../../resources/index.js";
 import { ArtifactPreparation } from "../ArtifactPreparation.js";
 import { readArtifactFileBytes } from "../ArtifactFileRange.js";
-import { chargeStreamedExpansion } from "../artifactExpansionAdmission.js";
 import { OwnedAsyncArtifactStreams } from "../OwnedAsyncArtifactStreams.js";
 import {
   GzipTarStream,
@@ -74,7 +72,7 @@ export class TarArtifactReader implements ArtifactReader {
   readonly #expandedBytes: number | undefined;
   #prepared: PreparedTar | undefined;
   #compression: TarMetadata["compression"] = "none";
-  #inflation = new Budget(0);
+  #inflation = new ArtifactExpansionBudget(0, "memory");
   #idle: GzipTarStream | undefined;
   #closing = false;
 
@@ -177,7 +175,7 @@ export class TarArtifactReader implements ArtifactReader {
   }
 
   #charge = (bytes: number): void => {
-    const refusal = chargeStreamedExpansion(this.#inflation, bytes);
+    const refusal = this.#inflation.charge(bytes, "lower-bound");
     if (refusal !== undefined) throw refusal;
   };
 
@@ -193,8 +191,10 @@ export class TarArtifactReader implements ArtifactReader {
     );
     const compression = hasGzipMagic(magic) ? "gzip" : "none";
     this.#compression = compression;
-    this.#inflation = new Budget(
-      this.#expandedBytes ?? artifactExpansionBudgetBytes(initial.size),
+    this.#inflation = ArtifactExpansionBudget.forArtifact(
+      initial.size,
+      this.#expandedBytes,
+      "memory",
     );
     const stream: TarByteStream =
       compression === "gzip"
@@ -253,7 +253,8 @@ export class TarArtifactReader implements ArtifactReader {
     const complete =
       walk.endState === "end-marker" &&
       walk.firstNonzeroPadding === undefined &&
-      walk.trailingNonZeroBytes === 0;
+      walk.trailingNonZeroBytes === 0 &&
+      walk.unreportedDumpLists === 0;
     this.#prepared = {
       entries,
       omissions: walk.omissions,

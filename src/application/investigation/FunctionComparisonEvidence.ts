@@ -2,11 +2,13 @@ import {
   functionComparisonInputSchema,
   type FunctionComparisonResult,
 } from "../../domain/functionComparisonSchemas.js";
-import { compareFunctionSnapshotsWithEvidence } from "../../domain/functionComparison.js";
+import { compareFunctionSnapshotsWithEvidenceSteps } from "../../domain/functionComparison.js";
 import { parseFunctionEvidence } from "../../domain/functionDossierEvidence.js";
 import { uniqueSorted } from "../../domain/canonicalOrdering.js";
 import type { RecordUnknownInput } from "../../domain/residualUnknown.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
+import { cancelledBy } from "../../domain/analysisErrorCore.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import {
   resolveEvidenceRequest,
@@ -18,11 +20,11 @@ export interface FunctionComparisonExecution extends EvidenceWorkflowExecution {
   readonly unknown: RecordUnknownInput | undefined;
 }
 
-export const compareFunctionEvidence = (
+function* compareFunctionEvidenceSteps(
   input: unknown,
   lookup?: EvidenceLookup,
   signal?: AbortSignal,
-): Result<FunctionComparisonExecution, AnalysisError> => {
+): Generator<void, Result<FunctionComparisonExecution, AnalysisError>> {
   const selected = resolveEvidenceRequest(
     "compare_functions",
     input,
@@ -48,22 +50,23 @@ export const compareFunctionEvidence = (
       max_normalized_diff_edits,
       normalized_diff_timeout_ms,
     } = selected.value.input;
-    const { comparison, evidence } = compareFunctionSnapshotsWithEvidence(
-      left.value,
-      right.value,
-      {
-        includeNormalizedViews: include_normalized_views,
-        ...(max_named_symbol_code_units === undefined
-          ? {}
-          : { maxNamedSymbolCodeUnits: max_named_symbol_code_units }),
-        ...(max_normalized_diff_edits === undefined
-          ? {}
-          : { maxNormalizedDiffEdits: max_normalized_diff_edits }),
-        ...(normalized_diff_timeout_ms === undefined
-          ? {}
-          : { normalizedDiffTimeoutMs: normalized_diff_timeout_ms }),
-      },
-    );
+    const { comparison, evidence } =
+      yield* compareFunctionSnapshotsWithEvidenceSteps(
+        left.value,
+        right.value,
+        {
+          includeNormalizedViews: include_normalized_views,
+          ...(max_named_symbol_code_units === undefined
+            ? {}
+            : { maxNamedSymbolCodeUnits: max_named_symbol_code_units }),
+          ...(max_normalized_diff_edits === undefined
+            ? {}
+            : { maxNormalizedDiffEdits: max_normalized_diff_edits }),
+          ...(normalized_diff_timeout_ms === undefined
+            ? {}
+            : { normalizedDiffTimeoutMs: normalized_diff_timeout_ms }),
+        },
+      );
     const leftEvidence = left.value.evidence;
     const rightEvidence = right.value.evidence;
     return ok({
@@ -79,6 +82,35 @@ export const compareFunctionEvidence = (
   } catch (cause: unknown) {
     if (cause instanceof AnalysisError) return err(cause);
     throw cause;
+  }
+}
+
+export const compareFunctionEvidence = (
+  input: unknown,
+  lookup?: EvidenceLookup,
+  signal?: AbortSignal,
+): Result<FunctionComparisonExecution, AnalysisError> => {
+  const steps = compareFunctionEvidenceSteps(input, lookup, signal);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+};
+
+export const compareFunctionEvidenceForRequest = async (
+  input: unknown,
+  lookup: EvidenceLookup,
+  signal: AbortSignal,
+): Promise<Result<FunctionComparisonExecution, AnalysisError>> => {
+  const steps = compareFunctionEvidenceSteps(input, lookup, signal);
+  try {
+    while (!signal.aborted) {
+      const step = steps.next();
+      if (step.done) return step.value;
+      await dispatchQueuedInterrupts();
+    }
+    return err(cancelledBy("compare_functions", signal));
+  } finally {
+    steps.return(undefined as never);
   }
 };
 

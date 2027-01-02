@@ -299,6 +299,11 @@ const BINARY_TARGET_CLASSIFICATIONS = {
     "invalid_input",
     "change_first",
   ),
+  debug_companion_rejected: classified(
+    "invalid_request",
+    "invalid_input",
+    "change_first",
+  ),
   bundle_type_unsupported: unavailableBinaryTarget("unsupported_target"),
   bundle_info_plist_decode_budget_exceeded:
     unavailableBinaryTarget("unavailable"),
@@ -317,7 +322,9 @@ const binaryTargetClassification = (
   readPermissionDenied: boolean,
 ): AnalysisErrorClassification => {
   const base = BINARY_TARGET_CLASSIFICATIONS[constraint];
-  return readPermissionDenied && constraint !== "load_selection_rejected"
+  return readPermissionDenied &&
+    constraint !== "load_selection_rejected" &&
+    constraint !== "debug_companion_rejected"
     ? { ...base, code: "access_denied" }
     : base;
 };

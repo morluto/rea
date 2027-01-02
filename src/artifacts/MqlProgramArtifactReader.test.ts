@@ -2,6 +2,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
 
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
@@ -320,23 +322,18 @@ it("inventories an EX5 program and extracts its stored ranges unchanged", async 
   });
 
   const directory = await createTestTempDirectory("rea-ex5-extract-");
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    const extracted = await extractArtifact({
-      inputPath: path,
-      inputFormat: "mql-program",
-      outputRoot: join(directory, "out"),
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope,
-    });
-    const stored = (path: string) =>
-      readFile(join(extracted.output_root, path));
-    expect((await stored("body.stored")).equals(body)).toBe(true);
-    expect((await stored("resources/0000.stored")).equals(payload)).toBe(true);
-  } finally {
-    await resourceScope.close();
-  }
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
+  const extracted = await extractArtifact({
+    inputPath: path,
+    inputFormat: "mql-program",
+    outputRoot: join(directory, "out"),
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope,
+  });
+  const stored = (path: string) => readFile(join(extracted.output_root, path));
+  expect((await stored("body.stored")).equals(body)).toBe(true);
+  expect((await stored("resources/0000.stored")).equals(payload)).toBe(true);
 });
 
 it("inventories an EX4 library with its container and program type", async () => {
@@ -404,17 +401,16 @@ it("charges every resource record that shares one payload against expanded_bytes
   } finally {
     await admitted.close();
   }
-  const refused = new MqlProgramArtifactReader(path, undefined, 64);
-  try {
-    await expect(collectEntries(refused)).rejects.toMatchObject({
-      reason: "limit",
-      readerLimit: {
-        parameter: "artifact_limits.expanded_bytes",
-        effective_value: 64,
-        required_value: 65,
-      },
-    });
-  } finally {
-    await refused.close();
-  }
+  const refused = closedAfterTest(
+    new MqlProgramArtifactReader(path, undefined, 64),
+  );
+  await expect(collectEntries(refused)).rejects.toMatchObject({
+    reason: "limit",
+    boundary: "capacity",
+    readerLimit: {
+      parameter: "artifact_limits.expanded_bytes",
+      effective_value: 64,
+      required_value: 65,
+    },
+  });
 });

@@ -125,6 +125,10 @@ export interface XarFixtureFile {
     | "application/x-bzip2";
   readonly extractedSize?: number;
   readonly archivedPadding?: number;
+  readonly extractedChecksum?: {
+    readonly style: string;
+    readonly value: string;
+  };
   readonly mode?: string;
 }
 
@@ -211,13 +215,14 @@ const renderFiles = (
     if (node.type === "file") {
       const stored = heap.find((entry) => entry.path === path);
       if (stored !== undefined) {
-        const extracted = createHash("sha1")
-          .update(stored.extracted)
-          .digest("hex");
+        const extracted = node.file?.extractedChecksum ?? {
+          style: "sha1",
+          value: createHash("sha1").update(stored.extracted).digest("hex"),
+        };
         const archived = createHash("sha1")
           .update(stored.archived)
           .digest("hex");
-        xml += `<data><offset>${String(stored.offset)}</offset><size>${String(stored.extractedSize)}</size><length>${String(stored.archived.length)}</length><encoding style="${xmlEscape(stored.encoding)}"/><extracted-checksum style="sha1">${extracted}</extracted-checksum><archived-checksum style="sha1">${archived}</archived-checksum></data>`;
+        xml += `<data><offset>${String(stored.offset)}</offset><size>${String(stored.extractedSize)}</size><length>${String(stored.archived.length)}</length><encoding style="${xmlEscape(stored.encoding)}"/><extracted-checksum style="${extracted.style}">${extracted.value}</extracted-checksum><archived-checksum style="sha1">${archived}</archived-checksum></data>`;
       }
     }
     xml += renderFiles(nodes, heap, path, nextId, preserveOrder);
@@ -401,6 +406,7 @@ export const buildProductArchive = (
   options: {
     readonly signature?: XarFixtureSignature;
     readonly distributionRoot?: "installer-gui-script" | "installer-script";
+    readonly osVersionBefore?: string;
   } = {},
 ): Buffer =>
   buildXar({
@@ -414,6 +420,11 @@ export const buildProductArchive = (
           PRODUCT_DISTRIBUTION.replaceAll(
             "installer-gui-script",
             options.distributionRoot ?? "installer-gui-script",
+          ).replace(
+            '<os-version min="13.0"/>',
+            options.osVersionBefore === undefined
+              ? '<os-version min="13.0"/>'
+              : `<os-version min="13.0" before="${options.osVersionBefore}"/>`,
           ),
         ),
       },

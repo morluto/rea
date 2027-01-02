@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import type { AnalysisControlLimit } from "../domain/analysisSettings.js";
+import { parameterBudgetLimit } from "../domain/parameterBudget.js";
 import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import { GO_BINARY_PROVIDER_IDENTITY } from "./GoBinaryProviderIdentity.js";
@@ -9,7 +9,6 @@ import {
   assertArtifactReadActive,
   yieldArtifactRead,
   ArtifactResourceScope,
-  ArtifactReaderFailure,
 } from "../resources/index.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type { GoBinaryPort } from "../ports/go/GoBinaryPort.js";
@@ -17,6 +16,7 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
+  parameterFileSizeConstraint,
 } from "../domain/analysisErrorCore.js";
 import { projectOfflineArtifactFailure } from "../providers/classifyProviderFailure.js";
 import {
@@ -44,20 +44,17 @@ import {
 const OPERATION = "inspect_go_binary";
 const HEADER_PREFIX_BYTES = 4096;
 
-const budgetLimit = (
-  parameter: keyof GoAnalysisBudgets,
-  value: number,
-): { readonly limit: AnalysisControlLimit } => ({
-  limit: {
-    control_kind: "parameter",
+const budgetLimit = (parameter: keyof GoAnalysisBudgets, value: number) => ({
+  limit: parameterBudgetLimit(
     parameter,
-    effective_value: value,
-    unit: parameter.endsWith("_bytes") ? "bytes" : "count",
-    minimum: 1,
-    maximum: GO_ANALYSIS_BUDGET_MAXIMA[parameter],
-    default_value: GO_ANALYSIS_BUDGET_DEFAULTS[parameter],
-    applies_at: "next_call",
-  },
+    {
+      unit: parameter.endsWith("_bytes") ? "bytes" : "count",
+      minimum: 1,
+      maximum: GO_ANALYSIS_BUDGET_MAXIMA[parameter],
+      default_value: GO_ANALYSIS_BUDGET_DEFAULTS[parameter],
+    },
+    value,
+  ),
 });
 
 const failureFor = (
@@ -74,7 +71,22 @@ const failureFor = (
       operation: OPERATION,
       path,
       description: "artifact",
-      recognise: (failure, origin) => {
+      fileSize: (failure) =>
+        parameterFileSizeConstraint(
+          OPERATION,
+          failure.message,
+          budgetLimit("max_input_bytes", budgets.max_input_bytes).limit,
+          failure.observedBytes,
+          {
+            cause: failure,
+            reportedLimitContext: {
+              maximum_input_bytes: budgets.max_input_bytes,
+              parameter: "max_input_bytes",
+              unit: "bytes",
+            },
+          },
+        ),
+      recognise: (failure) => {
         const structure = nativeStructureConstraint(OPERATION, failure, path);
         if (structure !== undefined) return structure;
         if (failure instanceof BinaryResourceFailure) {
@@ -96,26 +108,6 @@ const failureFor = (
             },
           );
         }
-        if (
-          origin === "owned-or-classified" &&
-          failure instanceof ArtifactReaderFailure &&
-          failure.reason === "limit"
-        )
-          return new AnalysisResourceConstraintError(
-            OPERATION,
-            "file-size",
-            failure.message,
-            {
-              maximum_input_bytes: budgets.max_input_bytes,
-              parameter: "max_input_bytes",
-              unit: "bytes",
-            },
-            {
-              cause: failure,
-              retryable: false,
-              ...budgetLimit("max_input_bytes", budgets.max_input_bytes),
-            },
-          );
         return undefined;
       },
     },
@@ -257,7 +249,7 @@ export class GoBinaryProvider implements GoBinaryPort {
     const structureBytes =
       input.max_structure_bytes ?? NATIVE_STRUCTURE_BYTES.default_value;
     try {
-      return await this.#resources.run(async () => {
+      const inspect = async () => {
         const parsedData = await withStableArtifactHandle<GoBinary>(
           input.path,
           budgets.max_input_bytes,
@@ -344,7 +336,8 @@ export class GoBinaryProvider implements GoBinaryPort {
           },
         );
         return ok(parsedData);
-      });
+      };
+      return await this.#resources.run(inspect, options?.signal);
     } catch (cause: unknown) {
       return err(failureFor(cause, input.path, budgets, snapshot, completed));
     }

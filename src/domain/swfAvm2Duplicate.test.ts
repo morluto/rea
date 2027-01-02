@@ -132,13 +132,20 @@ it("captures both targets before evaluating one call in a chained assignment", (
   });
 });
 
-it("retains a chain converted to an unsigned value before the second store", () => {
-  expect(read(chain.with(14, 0x74), 4)).toEqual(
-    ok(
-      "var target9_0 = AVM2.findproperty(6);\nvar target9_1 = AVM2.findpropstrict(1);\nvar local3 = int((idx).read());\n(target9_1).n = local3;\nlocal3 = uint(local3);\n(target9_0).m = local3;\nreturn local3;",
-    ),
-  );
-});
+it.each([
+  [0x74, "uint"],
+  [0x71, "AVM2.esc_xelem"],
+] as const)(
+  "keeps %i before the second store in a chain",
+  (opcode, conversion) => {
+    expect(read(chain.with(14, opcode), 4)).toEqual(
+      ok(
+        `var target9_0 = AVM2.findproperty(6);\nvar target9_1 = AVM2.findpropstrict(1);\nvar local3 = int((idx).read());\n(target9_1).n = local3;\nlocal3 = ${conversion}(local3);\n(target9_0).m = local3;\nreturn local3;`,
+      ),
+    );
+  },
+);
+
 it("uses the long local operands for each link even without a conversion", () => {
   expect(
     read([
@@ -156,7 +163,7 @@ it.each([
   [11, 0xc0],
   [12, 6],
   [13, 0xd2],
-  [14, 0x71],
+  [14, 0x6c],
   [15, 0x29],
   [16, 0xd6],
   [17, 0x48],

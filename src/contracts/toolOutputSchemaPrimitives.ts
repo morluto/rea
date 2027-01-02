@@ -336,6 +336,7 @@ const providerTargetSupportStates = {
       "architecture_unsupported",
       "target_role_unsupported",
       "managed_target_unsupported",
+      "function_bounds_unsupported",
     ]),
     reason: z.string().min(1),
   }),

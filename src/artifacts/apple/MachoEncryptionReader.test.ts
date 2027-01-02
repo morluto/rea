@@ -21,6 +21,7 @@ const encryption = (
     readonly cryptoff: number;
     readonly cryptsize: number;
     readonly cryptid: number;
+    readonly pad?: number;
   },
   wide = true,
   size = wide ? 24 : 20,
@@ -34,6 +35,7 @@ const encryption = (
     view.setUint32(12, fields.cryptsize, true);
     view.setUint32(16, fields.cryptid, true);
   }
+  if (wide && size >= 24) view.setUint32(20, fields.pad ?? 0, true);
   return bytes;
 };
 
@@ -122,12 +124,37 @@ const text = (wide = true) =>
     wide,
   );
 
+const encrypted = (
+  cpu: { readonly type: number; readonly subtype: number } = CPU.arm64,
+) =>
+  padded(
+    machoImage({
+      cpu,
+      commands: [
+        text(),
+        encryption({ cryptoff: 0x4000, cryptsize: 0x4000, cryptid: 1 }),
+      ],
+    }),
+  );
+
 const onlySlice = async (bytes: Uint8Array) => {
   const facts = await read(bytes);
   if (facts.status !== "parsed" || facts.slices.length !== 1)
     throw new Error(`expected one parsed slice, got ${JSON.stringify(facts)}`);
   return facts.slices[0]!;
 };
+
+const sliceOf = (commands: readonly Uint8Array[], size?: number) =>
+  onlySlice(padded(machoImage({ commands }), size));
+
+const slice32Of = (commands: readonly Uint8Array[], size?: number) =>
+  onlySlice(padded(machoImage({ cpu: CPU.i386, wide: false, commands }), size));
+
+const ciphertext = encryption({
+  cryptoff: 0x4000,
+  cryptsize: 0x2000,
+  cryptid: 1,
+});
 
 const fullTextMapping = {
   status: "mapped",
@@ -163,16 +190,10 @@ describe("Mach-O encryption reader: thin images", () => {
   });
 
   it("maps a plaintext range to segments, sections and VM addresses", async () => {
-    const slice = await onlySlice(
-      padded(
-        machoImage({
-          commands: [
-            text(),
-            encryption({ cryptoff: 0x4000, cryptsize: 0x4000, cryptid: 0 }),
-          ],
-        }),
-      ),
-    );
+    const slice = await sliceOf([
+      text(),
+      encryption({ cryptoff: 0x4000, cryptsize: 0x4000, cryptid: 0 }),
+    ]);
     expect(slice).toMatchObject({
       status: "not-encrypted",
       reason: null,
@@ -199,29 +220,25 @@ describe("Mach-O encryption reader: thin images", () => {
   });
 
   it("marks a nonzero cryptid as ciphertext and keeps unmapped bytes explicit", async () => {
-    const slice = await onlySlice(
-      padded(
-        machoImage({
-          commands: [
-            text(),
-            encryption({ cryptoff: 0x7000, cryptsize: 0x2000, cryptid: 1 }),
-          ],
-        }),
-      ),
-    );
+    const slice = await sliceOf([
+      text(),
+      segment("__DATA", {
+        vmAddress: 0x100008000n,
+        fileOffset: 0x8800,
+        fileSize: 0x1000,
+      }),
+      encryption({ cryptoff: 0x7000, cryptsize: 0x3000, cryptid: 1 }),
+    ]);
+    const unmapped = { segment: null, vm_start: null, vm_end: null };
     expect(slice.status).toBe("encrypted");
     expect(slice.range).toMatchObject({
       content: "ciphertext",
       mapping: {
         fragments: [
           { slice_start: 0x7000, slice_end: 0x8000, segment: "__TEXT" },
-          {
-            slice_start: 0x8000,
-            slice_end: 0x9000,
-            segment: null,
-            vm_start: null,
-            vm_end: null,
-          },
+          { slice_start: 0x8000, slice_end: 0x8800, ...unmapped },
+          { slice_start: 0x8800, slice_end: 0x9800, segment: "__DATA" },
+          { slice_start: 0x9800, slice_end: 0xa000, ...unmapped },
         ],
         sections: [{ segment: "__TEXT", section: "__cstring" }],
       },
@@ -231,16 +248,10 @@ describe("Mach-O encryption reader: thin images", () => {
 
 describe("Mach-O encryption reader: thin image edge cases", () => {
   it("keeps an encrypted empty range without claiming any bytes", async () => {
-    const slice = await onlySlice(
-      padded(
-        machoImage({
-          commands: [
-            text(),
-            encryption({ cryptoff: 0x4000, cryptsize: 0, cryptid: 1 }),
-          ],
-        }),
-      ),
-    );
+    const slice = await sliceOf([
+      text(),
+      encryption({ cryptoff: 0x4000, cryptsize: 0, cryptid: 1 }),
+    ]);
     expect(slice).toMatchObject({
       status: "encrypted",
       range: {
@@ -252,21 +263,10 @@ describe("Mach-O encryption reader: thin image edge cases", () => {
   });
 
   it("reads the 32-bit command form in a 32-bit image", async () => {
-    const slice = await onlySlice(
-      padded(
-        machoImage({
-          cpu: CPU.i386,
-          wide: false,
-          commands: [
-            text(false),
-            encryption(
-              { cryptoff: 0x1000, cryptsize: 0x1000, cryptid: 1 },
-              false,
-            ),
-          ],
-        }),
-      ),
-    );
+    const slice = await slice32Of([
+      text(false),
+      encryption({ cryptoff: 0x1000, cryptsize: 0x1000, cryptid: 1 }, false),
+    ]);
     expect(slice).toMatchObject({
       status: "encrypted",
       commands: [{ kind: "LC_ENCRYPTION_INFO", cmdsize: 20, pad: null }],
@@ -285,16 +285,10 @@ describe("Mach-O encryption reader: thin image edge cases", () => {
       fileSize: 0x2000,
     });
     new DataView(broken.buffer).setUint32(64, 1, true);
-    const slice = await onlySlice(
-      padded(
-        machoImage({
-          commands: [
-            broken,
-            encryption({ cryptoff: 0x4000, cryptsize: 0x100, cryptid: 1 }),
-          ],
-        }),
-      ),
-    );
+    const slice = await sliceOf([
+      broken,
+      encryption({ cryptoff: 0x4000, cryptsize: 0x100, cryptid: 1 }),
+    ]);
     expect(slice).toMatchObject({
       status: "encrypted",
       range: {
@@ -308,12 +302,6 @@ describe("Mach-O encryption reader: thin image edge cases", () => {
 });
 
 describe("Mach-O encryption reader: segment mapping", () => {
-  const ciphertext = encryption({
-    cryptoff: 0x4000,
-    cryptsize: 0x2000,
-    cryptid: 1,
-  });
-
   it("maps a high-VM segment without reporting overlapping bytes twice", async () => {
     const first = segment("__A", {
       vmAddress: 0x1000n,
@@ -327,9 +315,7 @@ describe("Mach-O encryption reader: segment mapping", () => {
       fileOffset: 0x5000,
       fileSize: 0x1000,
     });
-    const slice = await onlySlice(
-      padded(machoImage({ commands: [first, second, ciphertext] })),
-    );
+    const slice = await sliceOf([first, second, ciphertext]);
     expect(slice.range?.mapping).toMatchObject({
       status: "mapped",
       fragments: [
@@ -352,21 +338,10 @@ describe("Mach-O encryption reader: segment mapping", () => {
   });
 
   it("reports a segment command of the other width as an unknown mapping", async () => {
-    const slice = await onlySlice(
-      padded(
-        machoImage({
-          cpu: CPU.i386,
-          wide: false,
-          commands: [
-            text(true),
-            encryption(
-              { cryptoff: 0x4000, cryptsize: 0x100, cryptid: 1 },
-              false,
-            ),
-          ],
-        }),
-      ),
-    );
+    const slice = await slice32Of([
+      text(true),
+      encryption({ cryptoff: 0x4000, cryptsize: 0x100, cryptid: 1 }, false),
+    ]);
     expect(slice).toMatchObject({
       status: "encrypted",
       range: {
@@ -392,29 +367,17 @@ describe("Mach-O encryption reader: segment mapping", () => {
         { name: "__stray", offset: 0x7000, size: 0x1000 },
       ],
     });
-    const covered = await onlySlice(
-      padded(
-        machoImage({
-          commands: [
-            spanning,
-            encryption({ cryptoff: 0x4000, cryptsize: 0x4000, cryptid: 1 }),
-          ],
-        }),
-      ),
-    );
+    const covered = await sliceOf([
+      spanning,
+      encryption({ cryptoff: 0x4000, cryptsize: 0x4000, cryptid: 1 }),
+    ]);
     expect(covered.range?.mapping).toMatchObject({
       sections: [{ segment: "__TEXT", section: "__text" }],
     });
-    const empty = await onlySlice(
-      padded(
-        machoImage({
-          commands: [
-            spanning,
-            encryption({ cryptoff: 0x4000, cryptsize: 0, cryptid: 1 }),
-          ],
-        }),
-      ),
-    );
+    const empty = await sliceOf([
+      spanning,
+      encryption({ cryptoff: 0x4000, cryptsize: 0, cryptid: 1 }),
+    ]);
     expect(empty.range?.mapping).toMatchObject({ fragments: [], sections: [] });
   });
 
@@ -425,9 +388,7 @@ describe("Mach-O encryption reader: segment mapping", () => {
       fileSize: 0x2000,
     });
     named[11] = 0x80;
-    const slice = await onlySlice(
-      padded(machoImage({ commands: [named, ciphertext] })),
-    );
+    const slice = await sliceOf([named, ciphertext]);
     expect(slice.range?.mapping).toMatchObject({
       fragments: [{ segment: "__X\u0080" }],
     });
@@ -435,12 +396,6 @@ describe("Mach-O encryption reader: segment mapping", () => {
 });
 
 describe("Mach-O encryption reader: segment VM extent", () => {
-  const ciphertext = encryption({
-    cryptoff: 0x4000,
-    cryptsize: 0x2000,
-    cryptid: 1,
-  });
-
   it.each([0, 1])(
     "keeps file-only segment bytes without VM addresses at protection %i",
     async (protection) => {
@@ -451,9 +406,7 @@ describe("Mach-O encryption reader: segment VM extent", () => {
         fileSize: 0x2000,
         protection,
       });
-      const slice = await onlySlice(
-        padded(machoImage({ commands: [fileOnly, ciphertext] })),
-      );
+      const slice = await sliceOf([fileOnly, ciphertext]);
       expect(slice.status).toBe("encrypted");
       expect(slice.range?.mapping).toEqual({
         status: "mapped",
@@ -490,9 +443,7 @@ describe("Mach-O encryption reader: segment VM extent", () => {
         fileOffset: 0x4000,
         fileSize: 0x2000,
       });
-      const slice = await onlySlice(
-        padded(machoImage({ commands: [invalid, ciphertext] })),
-      );
+      const slice = await sliceOf([invalid, ciphertext]);
       expect(slice.status).toBe("encrypted");
       expect(slice.range?.content).toBe("ciphertext");
       expect(slice.range?.mapping).toEqual({
@@ -509,29 +460,17 @@ describe("Mach-O encryption reader: segment VM extent", () => {
       fileOffset: 1n << 60n,
       fileSize: 0n,
     });
-    const slice = await onlySlice(
-      padded(
-        machoImage({
-          commands: [
-            noFile,
-            text(),
-            encryption({ cryptoff: 0x4000, cryptsize: 0x4000, cryptid: 1 }),
-          ],
-        }),
-      ),
-    );
+    const slice = await sliceOf([
+      noFile,
+      text(),
+      encryption({ cryptoff: 0x4000, cryptsize: 0x4000, cryptid: 1 }),
+    ]);
     expect(slice.status).toBe("encrypted");
     expect(slice.range?.mapping).toEqual(fullTextMapping);
   });
 });
 
 describe("Mach-O encryption reader: segment and section slice bounds", () => {
-  const ciphertext = encryption({
-    cryptoff: 0x4000,
-    cryptsize: 0x2000,
-    cryptid: 1,
-  });
-
   it("admits segments and sections ending exactly at the slice boundary", async () => {
     const atBoundary = segment("__TEXT", {
       vmAddress: 0x100000000n,
@@ -548,9 +487,7 @@ describe("Mach-O encryption reader: segment and section slice bounds", () => {
         },
       ],
     });
-    const slice = await onlySlice(
-      padded(machoImage({ commands: [atBoundary, ciphertext] }), 0x8000),
-    );
+    const slice = await sliceOf([atBoundary, ciphertext], 0x8000);
     expect(slice.status).toBe("encrypted");
     expect(slice.range?.mapping).toEqual({
       status: "mapped",
@@ -670,7 +607,7 @@ describe("Mach-O encryption reader: segment and section slice bounds", () => {
   ] as const)(
     "reports %s as an unknown mapping without losing the encryption status",
     async (_label, commands, reason) => {
-      const slice = await onlySlice(padded(machoImage({ commands }), 0x8000));
+      const slice = await sliceOf(commands, 0x8000);
       expect(slice.status).toBe("encrypted");
       expect(slice.range?.content).toBe("ciphertext");
       expect(slice.range?.mapping).toEqual({ status: "unknown", reason });
@@ -682,22 +619,16 @@ describe("Mach-O encryption reader: segment and section slice bounds", () => {
       { cryptoff: 0x1000, cryptsize: 0x1000, cryptid: 1 },
       false,
     );
-    const badSegment = await onlySlice(
-      padded(
-        machoImage({
-          cpu: CPU.i386,
-          wide: false,
-          commands: [
-            segment(
-              "__TEXT",
-              { vmAddress: 0x1000n, fileOffset: 0, fileSize: 0x9000 },
-              false,
-            ),
-            enc32,
-          ],
-        }),
-        0x8000,
-      ),
+    const badSegment = await slice32Of(
+      [
+        segment(
+          "__TEXT",
+          { vmAddress: 0x1000n, fileOffset: 0, fileSize: 0x9000 },
+          false,
+        ),
+        enc32,
+      ],
+      0x8000,
     );
     expect(badSegment.range?.mapping).toEqual({
       status: "unknown",
@@ -705,27 +636,21 @@ describe("Mach-O encryption reader: segment and section slice bounds", () => {
         "load command 0 segment __TEXT file range ends at 36864, beyond the 32768-byte slice",
     });
 
-    const badSection = await onlySlice(
-      padded(
-        machoImage({
-          cpu: CPU.i386,
-          wide: false,
-          commands: [
-            segment(
-              "__TEXT",
-              {
-                vmAddress: 0x1000n,
-                fileOffset: 0,
-                fileSize: 0x8000,
-                sections: [{ name: "__past", offset: 0x4000, size: 0x4001 }],
-              },
-              false,
-            ),
-            enc32,
-          ],
-        }),
-        0x8000,
-      ),
+    const badSection = await slice32Of(
+      [
+        segment(
+          "__TEXT",
+          {
+            vmAddress: 0x1000n,
+            fileOffset: 0,
+            fileSize: 0x8000,
+            sections: [{ name: "__past", offset: 0x4000, size: 0x4001 }],
+          },
+          false,
+        ),
+        enc32,
+      ],
+      0x8000,
     );
     expect(badSection.range?.mapping).toEqual({
       status: "unknown",
@@ -875,6 +800,25 @@ describe("Mach-O encryption reader: defects are never absent", () => {
     expect(slice.commands.length).toBeGreaterThan(0);
   });
 
+  it.each([
+    { cryptid: 0, pad: 1 },
+    { cryptid: 1, pad: 0x80000000 },
+  ])(
+    "retains nonzero reserved padding for cryptid $cryptid without classifying the range",
+    async ({ cryptid, pad }) => {
+      const command = encryption({ cryptoff: 0, cryptsize: 0, cryptid, pad });
+      expect(
+        await onlySlice(machoImage({ commands: [command] })),
+      ).toMatchObject({
+        status: "malformed",
+        malformed_kind: "structure",
+        reason: expect.stringContaining(`nonzero reserved pad ${pad}`),
+        commands: [{ kind: "LC_ENCRYPTION_INFO_64", index: 0, cryptid, pad }],
+        range: null,
+      });
+    },
+  );
+
   it("retains two of many encryption commands and counts the rest", async () => {
     const slice = await onlySlice(
       machoImage({
@@ -959,19 +903,6 @@ it("distinguishes unread load commands from a table outside the slice", async ()
     commands: [],
   });
 });
-
-const encrypted = (
-  cpu: { readonly type: number; readonly subtype: number } = CPU.arm64,
-) =>
-  padded(
-    machoImage({
-      cpu,
-      commands: [
-        text(),
-        encryption({ cryptoff: 0x4000, cryptsize: 0x4000, cryptid: 1 }),
-      ],
-    }),
-  );
 
 describe("Mach-O encryption reader: universal files", () => {
   it("reports every slice in container coordinates", async () => {
@@ -1064,14 +995,7 @@ describe("Mach-O encryption reader: universal files", () => {
       { cpu: armv7, bytes: machoImage({ cpu: armv7 }) },
       {
         cpu: CPU.arm64,
-        bytes: padded(
-          machoImage({
-            commands: [
-              text(),
-              encryption({ cryptoff: 0x4000, cryptsize: 0x4000, cryptid: 1 }),
-            ],
-          }),
-        ),
+        bytes: encrypted(),
       },
     ]);
     new DataView(bytes.buffer, bytes.byteOffset).setUint32(4, 1);
@@ -1112,14 +1036,7 @@ describe("Mach-O encryption reader: universal files", () => {
 
 describe("Mach-O encryption reader: large universal files", () => {
   it("keeps a healthy slice when a sibling's range is invalid past the 16 MiB scan limit", async () => {
-    const slice = padded(
-      machoImage({
-        commands: [
-          text(),
-          encryption({ cryptoff: 0x4000, cryptsize: 0x4000, cryptid: 1 }),
-        ],
-      }),
-    );
+    const slice = encrypted();
     const size = MAX_LOAD_COMMAND_BYTES + 0x100000;
     const table = new DataView(new ArrayBuffer(8 + 2 * 20));
     table.setUint32(0, 0xcafebabe);

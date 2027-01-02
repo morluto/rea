@@ -417,6 +417,53 @@ public class ReaJadxMetadataRegression {
     return apk;
   }
 
+  private static void verifyJnaRegistrations(Path sources, Path output) throws Exception {
+    SmaliOptions options = new SmaliOptions();
+    options.apiLevel = 28;
+    options.jobs = 1;
+    options.outputDexFile = output.resolve("jna-bindings.dex").toString();
+    List<String> inputs = new ArrayList<>();
+    for (String name : List.of("DirectLibrary", "Names", "MappedLibrary", "Loader", "Instance"))
+      inputs.add(sources.resolve(name + ".smali").toString());
+    require(Smali.assemble(options, inputs), "JNA fixture assembly failed");
+    Path apk = output.resolve("jna-bindings.apk");
+    try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(apk))) {
+      zip.putNextEntry(new ZipEntry("classes.dex"));
+      Files.copy(Path.of(options.outputDexFile), zip);
+      zip.closeEntry();
+    }
+    JsonObject result = new Gson().toJsonTree(ReaJadxBridge.nativeDeclarations(apk)).getAsJsonObject();
+    require(result.getAsJsonObject("coverage").get("status").getAsString().equals("complete"),
+        "JNA inventory was incomplete: " + result);
+    require(new HashSet<>(nativeIdentities(result)).equals(Set.of(
+        "fixture.DirectLibrary.direct_call(J)I", "fixture.Instance.instance_call()V",
+        "fixture.MappedLibrary.mapped_call(I)I")), "JNA declarations changed: " + result);
+    for (JsonElement value : result.getAsJsonArray("methods")) {
+      JsonObject method = value.getAsJsonObject();
+      require(method.has("declared_as")
+          == method.get("class_name").getAsString().equals("fixture.MappedLibrary"),
+          "JNA interface methods were not separated from native methods");
+    }
+    Map<String, String> found = new TreeMap<>();
+    for (JsonElement value : result.getAsJsonArray("jna_registrations")) {
+      JsonObject row = value.getAsJsonObject();
+      JsonObject site = row.getAsJsonObject("call_site");
+      found.put(site.get("class_name").getAsString() + "." + site.get("method_name").getAsString(),
+          row.get("mapping").getAsString() + row.get("class_names") + row.get("library_names")
+              + row.get("other_name_sources") + row.get("other_class_sources") + row.get("custom_options"));
+    }
+    Map<String, String> expected = new TreeMap<>(Map.of(
+        "fixture.DirectLibrary.<clinit>", "direct[\"fixture.DirectLibrary\"][\"helper_name\"]"
+            + "[\"The result of Ljava/lang/System;->getProperty(Ljava/lang/String;)Ljava/lang/String;\"][]false",
+        "fixture.Loader.choose",
+        "interface[\"fixture.MappedLibrary\"][\"first\",\"second\",\"third\"][][]false",
+        "fixture.Loader.withOptions",
+        "interface[][][\"A parameter of the method\"][\"A parameter of the method\"]true",
+        "fixture.Instance.bind", "direct[\"fixture.Instance\"][\"opened\"][][]false"));
+    require(found.equals(expected), "JNA registrations changed: " + found);
+    System.out.println("JNA_REGISTRATION_REGRESSION_PASS branches=true helper=true parameters=true native_library=true");
+  }
+
   private static void verifyDirectInvokes(SessionHolder holder, SessionConfig config,
       Constructor<?> constructor, Method handle, Path sources, Path output) throws Exception {
     SmaliOptions options = new SmaliOptions();
@@ -1129,6 +1176,7 @@ public class ReaJadxMetadataRegression {
       verifyInitializers(holder, config, constructor, handle, initializerApk);
       verifyDirectInvokes(holder, config, constructor, handle,
           Path.of(args[3]), Path.of(args[2]));
+      verifyJnaRegistrations(Path.of(args[4]), Path.of(args[2]));
       verifyLargeOverloadedClass(holder, config, constructor, handle, Path.of(args[2]));
       verifyRootManifests(holder, config, constructor, handle, Path.of(args[2]));
     } finally {

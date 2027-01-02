@@ -17,6 +17,8 @@ import { NetTraceCursor } from "../../../src/domain/netTrace/netTraceStream.js";
 import { createTestArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import {
   eventBlock,
+  exceptionThrownPayload,
+  exceptionThrownType,
   metadataBlock,
   netTrace,
   traceStream,
@@ -47,6 +49,7 @@ it("records the source digest and only the parameters the caller chose", async (
     bytes: bytes.length,
   });
   expect(trace.summary.events).toBe(2);
+  expect(trace.source_coverage.payloads).toBe("not-decoded");
   expect(result.value.parameters).toEqual({ path });
 });
 
@@ -178,36 +181,51 @@ it.each([1, 8])(
   },
 );
 
-it("stops scanning a single long metadata name after the caller cancels", async () => {
-  const prefix = "owned-provider-";
-  const provider = prefix + "x".repeat(16_384);
-  const bytes = traceStream([metadataBlock([{ id: 1, provider, eventId: 1 }])]);
-  const nameAt = bytes.indexOf(Buffer.from(prefix, "utf16le"));
-  expect(nameAt).toBeGreaterThan(0);
-  const path = await saved(bytes);
-  const controller = new AbortController();
-  const original = NetTraceCursor.prototype.u16;
-  let nameReads = 0;
-  const cursor = vi
-    .spyOn(NetTraceCursor.prototype, "u16")
-    .mockImplementation(function (this: NetTraceCursor) {
-      if (this.at >= nameAt && this.at < nameAt + provider.length * 2) {
-        if (++nameReads === 1) setImmediate(() => controller.abort());
-      }
-      return original.call(this);
-    });
-  try {
-    const result = await inspectNetTraceEvidence(
-      { path },
-      createTestArtifactResourceScope(),
-      { signal: controller.signal },
-    );
-    await nextTurn();
-    expect(nameReads).toBeGreaterThan(0);
-    expect(nameReads).toBeLessThan(provider.length);
-    if (result.ok) throw new Error("Expected cancellation");
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-  } finally {
-    cursor.mockRestore();
-  }
-});
+it.each(["metadata name", "exception message"])(
+  "stops scanning a single long %s after the caller cancels",
+  async (field) => {
+    const prefix = "owned-nettrace-text-";
+    const text = prefix + "x".repeat(16_384);
+    const payload = exceptionThrownPayload({ message: text });
+    const isException = field === "exception message";
+    const bytes = isException
+      ? traceStream([
+          metadataBlock([exceptionThrownType]),
+          eventBlock([{ sequence: 1, payload }]),
+        ])
+      : traceStream([metadataBlock([{ id: 1, provider: text, eventId: 1 }])]);
+    const nameAt = bytes.indexOf(Buffer.from(prefix, "utf16le"));
+    expect(nameAt).toBeGreaterThan(0);
+    const path = await saved(bytes);
+    const controller = new AbortController();
+    const original = NetTraceCursor.prototype.u16;
+    let nameReads = 0;
+    const cursor = vi
+      .spyOn(NetTraceCursor.prototype, "u16")
+      .mockImplementation(function (this: NetTraceCursor) {
+        if (this.at >= nameAt && this.at < nameAt + text.length * 2) {
+          if (++nameReads === 1) setImmediate(() => controller.abort());
+        }
+        return original.call(this);
+      });
+    try {
+      const result = await inspectNetTraceEvidence(
+        {
+          path,
+          ...(isException
+            ? { max_exception_payload_bytes: payload.length }
+            : {}),
+        },
+        createTestArtifactResourceScope(),
+        { signal: controller.signal },
+      );
+      await nextTurn();
+      expect(nameReads).toBeGreaterThan(0);
+      expect(nameReads).toBeLessThan(text.length);
+      if (result.ok) throw new Error("Expected cancellation");
+      expect(result.error._tag).toBe("AnalysisCancelledError");
+    } finally {
+      cursor.mockRestore();
+    }
+  },
+);

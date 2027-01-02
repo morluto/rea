@@ -1,5 +1,5 @@
 import {
-  cliOutcomeFromProjection,
+  cliOutcomeFromResult,
   cliFailureOutcome,
   type CliOutcome,
 } from "../cliLogging.js";
@@ -85,7 +85,7 @@ export const registerFridaCommands = (
         "frida",
         contract.name,
         signal,
-      ).then(cliOutcomeFromProjection);
+      ).then(cliOutcomeFromResult);
   const listDevices = contractNamed(FRIDA_TOOL_CONTRACTS, "list_frida_devices");
   const listProcesses = contractNamed(
     FRIDA_TOOL_CONTRACTS,
@@ -247,7 +247,7 @@ export const registerFridaCommands = (
         "frida",
         instrumentContract.name,
         signal,
-      ).then(cliOutcomeFromProjection);
+      ).then(cliOutcomeFromResult);
     },
   );
 };

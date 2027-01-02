@@ -12,10 +12,9 @@ import {
   decodeMcpJsonText,
 } from "../providers/McpToolResult.js";
 import { StructuredContentMcpClient } from "../providers/StructuredContentMcpClient.js";
-import {
-  createIdaDiagnosticRedactor,
-  IDA_DIAGNOSTIC_SOURCE_BYTES,
-} from "./IdaDiagnosticRedactor.js";
+import { mcpRequestHeaderEntries } from "../providers/McpRequestHeaders.js";
+import { DIAGNOSTIC_SOURCE_BYTES } from "../providers/TransportDiagnostic.js";
+import { createIdaDiagnosticRedactor } from "./IdaDiagnosticRedactor.js";
 import { IdaDiagnosticResourceError } from "./IdaDiagnosticWriter.js";
 import { MIMEType } from "node:util";
 import {
@@ -68,6 +67,7 @@ import {
 } from "../providers/Utf8McpResponse.js";
 
 export class IdaToolRejection extends AnalysisProtocolError {}
+export class IdaOutputTruncationError extends AnalysisProtocolError {}
 
 export interface IdaMcpConnection {
   connect(): Promise<readonly string[]>;
@@ -199,7 +199,7 @@ export const decodeIdaToolResult = (
     );
   }
   if (result._meta?.ida_mcp?.output_truncated === true)
-    throw new AnalysisProtocolError(
+    throw new IdaOutputTruncationError(
       diagnostic.message(
         "IDA MCP truncated its output; the preview cannot establish a complete observation. ",
         diagnostic.blocks([
@@ -375,7 +375,7 @@ const readBoundedResponseText = async (
       if (signal != null && isAborted(signal)) throw signal.reason;
       if (done) return Buffer.concat(chunks, total).toString("utf8");
       total += value.byteLength;
-      if (total > IDA_DIAGNOSTIC_SOURCE_BYTES) {
+      if (total > DIAGNOSTIC_SOURCE_BYTES) {
         cancel();
         return undefined;
       }
@@ -440,7 +440,7 @@ const diagnosticFetch =
         safeBody =
           sourceBody === undefined
             ? redactor.text(
-                `IDA MCP response body omitted: exceeds ${IDA_DIAGNOSTIC_SOURCE_BYTES} UTF-8 bytes.`,
+                `IDA MCP response body omitted: exceeds ${DIAGNOSTIC_SOURCE_BYTES} UTF-8 bytes.`,
               )
             : httpErrorBody(response, sourceBody, redactor);
         const body = safeBody;
@@ -677,7 +677,10 @@ export const createIdaMcpConnection = (
           ),
         )
       : new StreamableHTTPClientTransport(new URL(config.url), {
-          requestInit: { headers: config.headers, redirect: "error" },
+          requestInit: {
+            headers: mcpRequestHeaderEntries(config.headers),
+            redirect: "error",
+          },
           fetch: diagnosticFetch(
             redactor,
             responses,

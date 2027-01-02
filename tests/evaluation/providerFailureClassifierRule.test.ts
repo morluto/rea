@@ -2,10 +2,12 @@ import { expect, it } from "vitest";
 import { readFile, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createRuleTester } from "../support/createRuleTester.js";
-import rule from "../../scripts/lint/rules/provider-failure-classifier.mjs";
+import { createRule } from "../../scripts/lint/rules/provider-failure-classifier.mjs";
 
+const fixture = "src/lint-fixture.ts";
+const rule = createRule({ [fixture]: 1 });
 const baselinedFile = fileURLToPath(
-  new URL("../../src/rust/RustBinaryProvider.ts", import.meta.url),
+  new URL(`../../${fixture}`, import.meta.url),
 );
 const ownerFile = fileURLToPath(
   new URL("../../src/providers/classifyProviderFailure.ts", import.meta.url),

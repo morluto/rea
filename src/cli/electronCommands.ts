@@ -1,4 +1,4 @@
-import { cliOutcomeFromProjection, cliFailureOutcome } from "../cliLogging.js";
+import { cliOutcomeFromResult, cliFailureOutcome } from "../cliLogging.js";
 import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
 
 import type { CliInstance } from "./types.js";
@@ -94,6 +94,7 @@ const registerElectronActiveCommand = (
     logger,
     contractNamed(ELECTRON_TOOL_CONTRACTS, "capture_electron_scenario"),
     {
+      result: "contract",
       description: "Run one owned Electron scenario with cancellable actions",
       document: "Inline JSON or a JSON file matching capture_electron_scenario",
       callerPaths: [
@@ -127,7 +128,7 @@ const registerElectronActiveCommand = (
         operation,
         signal,
       );
-      return cliOutcomeFromProjection(result, "Electron analysis failed");
+      return cliOutcomeFromResult(result, "Electron analysis failed");
     },
   );
 };
@@ -141,30 +142,31 @@ export const registerJavaScriptRuntimeReconciliationCommand = (
     logger,
     contractNamed(ELECTRON_TOOL_CONTRACTS, "reconcile_javascript_runtime"),
     {
+      result: "contract",
       description:
         "Reconcile static application and passive runtime Evidence JSON",
       document:
         "Inline JSON or a JSON file path matching reconcile_javascript_runtime",
       cliOptions: { evidenceBundle: evidenceBundleOption },
     },
-    async (document, { signal, operation, frame, cliOptions }) => {
+    async (document, context) => {
       const { reconcileJavaScriptRuntimeEvidence } =
         await import("../application/javascript/JavaScriptRuntimeReconciliationService.js");
-      const result = await runEvidenceInputCommand(
+      return runEvidenceInputCommand(
         document,
-        { operation, signal, frame, cliOptions },
+        context,
         async (lookup) => {
           const reconciled = reconcileJavaScriptRuntimeEvidence(
             document,
             lookup,
-            { signal },
+            { signal: context.signal },
           );
           return reconciled.ok
             ? { ok: true, value: reconciled.value.evidence }
             : reconciled;
         },
+        "Application workflow failed",
       );
-      return cliOutcomeFromProjection(result, "Application workflow failed");
     },
   );
 
@@ -272,7 +274,7 @@ const observeElectron =
       provider.identity().id,
       contract.name,
       context.signal,
-    ).then(cliOutcomeFromProjection);
+    ).then(cliOutcomeFromResult);
   };
 
 const createCliElectronObservationProvider = async (

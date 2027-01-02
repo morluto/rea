@@ -400,7 +400,7 @@ export class MachOSliceArtifactReader implements ArtifactReader {
         length: size,
         counts,
       })),
-      budget: this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize),
+      budget: artifactExpansionBudgetBytes(fileSize, this.expandedBytes),
       read,
     });
     const { nonzeroBytes, firstNonzero, uncheckedBytes, firstUnchecked } =

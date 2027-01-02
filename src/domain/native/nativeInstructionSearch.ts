@@ -81,6 +81,7 @@ export const validateInstructionSearch = (
       code: "custom",
       path: [],
       message: "Supply at least one of mnemonic, operand, or scalar",
+      params: { constraint: "query-required" },
     });
   if (
     value.scalar !== undefined &&
@@ -116,6 +117,11 @@ export const validateInstructionSearch = (
       message: "Select either procedure or start/end bounds, not both",
     });
 };
+
+export const skippedMemoryBlockSchema = z.strictObject({
+  segment: z.string(),
+  reason: z.enum(["not_loaded", "overlay", "uninitialized"]),
+});
 
 const scopeRange = z.strictObject({ start: z.string(), end: z.string() });
 
@@ -167,12 +173,7 @@ export const instructionSearchResultSchema = z
         .array(scopeRange)
         .describe("Inclusive address ranges selected by the scope."),
       skipped: z
-        .array(
-          z.strictObject({
-            segment: z.string(),
-            reason: z.enum(["not_loaded", "overlay", "uninitialized"]),
-          }),
-        )
+        .array(skippedMemoryBlockSchema)
         .describe(
           "Memory blocks a program-scope search excluded; select a range to search a loaded overlay.",
         ),
@@ -235,6 +236,7 @@ export const instructionSearchResultSchema = z
       context.addIssue({
         code: "custom",
         message: "Instruction search coverage and examined count disagree",
+        params: { constraint: "coverage-matches-examined-count" },
       });
     value.matches.forEach((match, index) => {
       if (
@@ -246,12 +248,14 @@ export const instructionSearchResultSchema = z
           path: ["matches", index, "matched_operand"],
           message:
             "Matched operand index is outside the instruction's operands",
+          params: { constraint: "matched-operand-in-range" },
         });
       if (match.matched_scalar !== null && match.matched_operand === null)
         context.addIssue({
           code: "custom",
           path: ["matches", index, "matched_operand"],
           message: "A matched scalar must name the operand it came from",
+          params: { constraint: "matched-scalar-names-operand" },
         });
     });
   });

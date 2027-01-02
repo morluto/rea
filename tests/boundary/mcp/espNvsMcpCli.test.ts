@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -17,7 +18,7 @@ import {
 } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { fixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const buildActiveNvsPage = (
   namespaceName: string,
@@ -66,10 +67,7 @@ const buildActiveNvsPage = (
   return page;
 };
 
-const connectNvsClient = async (
-  name: string,
-  environment: NodeJS.ProcessEnv = {},
-) => {
+const connectNvsClient = async (environment: NodeJS.ProcessEnv = {}) => {
   const session = createTestBinarySession(() => {
     throw new Error("No deep provider should start");
   });
@@ -77,12 +75,7 @@ const connectNvsClient = async (
     { kind: "session", session },
     { environment, logger: silentLogger },
   );
-  const client = await linkFixtureClient(server, { name, version: "1" });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-  });
+  const client = await fixtureClient(server, session);
   return client;
 };
 
@@ -92,7 +85,7 @@ cliTest(
     const dir = await createTestTempDirectory("rea-esp-nvs-short-");
     const path = join(dir, "short.bin");
     await writeFile(path, buildActiveNvsPage("cfg", []).subarray(0, 20));
-    const client = await connectNvsClient("esp-nvs-short");
+    const client = await connectNvsClient();
     const reply = await client.callTool({
       name: "inspect_esp_nvs",
       arguments: { path },
@@ -125,7 +118,7 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
 
     await writeFile(flashPath, Buffer.concat([prefix, page]));
 
-    const client = await connectNvsClient("esp-nvs-test");
+    const client = await connectNvsClient();
 
     const mcpRes = await client.callTool({
       name: "inspect_esp_nvs",
@@ -201,7 +194,7 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
       value: index,
     }));
     await writeFile(path, buildActiveNvsPage("sys", entries));
-    const client = await connectNvsClient("esp-nvs-budget-test", {
+    const client = await connectNvsClient({
       REA_AGENT_RESULT_BUDGET_BYTES: "8192",
     });
     const result = await client.callTool({
@@ -233,24 +226,14 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
         })),
       ),
     );
-    let stdout = "";
-    let exitCode = 0;
-    await createCli({
-      REA_AGENT_RESULT_BUDGET_BYTES: "8192",
-      HOME: dir,
-      USERPROFILE: dir,
-      XDG_CACHE_HOME: dir,
-    }).serve(
+    const { stdout, exitCode } = await serveInProcessCli(
+      createCli({
+        REA_AGENT_RESULT_BUDGET_BYTES: "8192",
+        HOME: dir,
+        USERPROFILE: dir,
+        XDG_CACHE_HOME: dir,
+      }),
       ["inspect-esp-nvs", path, "--max-entries", "100", "--format", "json"],
-      {
-        env: {},
-        exit: (code) => {
-          exitCode = code;
-        },
-        stdout: (chunk) => {
-          stdout += chunk;
-        },
-      },
     );
     expect(exitCode).toBe(0);
     const output = JSON.parse(stdout) as Record<string, unknown>;
@@ -279,7 +262,7 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
     ]);
     await writeFile(nvsPath, page);
 
-    const client = await connectNvsClient("esp-nvs-retained-test");
+    const client = await connectNvsClient();
 
     const exact = await client.callTool({
       name: "inspect_esp_nvs",
@@ -389,10 +372,8 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
       summary: { entry_count: 5 },
     });
 
-    let cliStdout = "";
-    let cliExitCode = 0;
-    await createCli({}).serve(
-      [
+    const { stdout: cliStdout, exitCode: cliExitCode } =
+      await serveInProcessCli(createCli({}), [
         "inspect-esp-nvs",
         nvsPath,
         "--max-entries",
@@ -401,17 +382,7 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
         bundlePath,
         "--format",
         "json",
-      ],
-      {
-        env: {},
-        exit: (code) => {
-          cliExitCode = code;
-        },
-        stdout: (chunk) => {
-          cliStdout += chunk;
-        },
-      },
-    );
+      ]);
     expect(cliExitCode).toBe(0);
     const cliDelivered = JSON.parse(cliStdout) as {
       normalized_result: { entries: { key: string }[] };
@@ -434,10 +405,8 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
     ).toEqual(["k0", "k1", "k2", "k3", "k4"]);
 
     const summaryBundlePath = join(dir, "settings-summary.evidence.json");
-    let summaryCliStdout = "";
-    let summaryCliExitCode = 0;
-    await createCli({}).serve(
-      [
+    const { stdout: summaryCliStdout, exitCode: summaryCliExitCode } =
+      await serveInProcessCli(createCli({}), [
         "inspect-esp-nvs",
         nvsPath,
         "--detail",
@@ -448,17 +417,7 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
         summaryBundlePath,
         "--format",
         "json",
-      ],
-      {
-        env: {},
-        exit: (code) => {
-          summaryCliExitCode = code;
-        },
-        stdout: (chunk) => {
-          summaryCliStdout += chunk;
-        },
-      },
-    );
+      ]);
     expect(summaryCliExitCode).toBe(0);
     const summaryCliParsed = JSON.parse(summaryCliStdout) as {
       summary: {

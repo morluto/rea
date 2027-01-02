@@ -28,6 +28,10 @@ const numberField = (
 export type ArName =
   | { readonly kind: "short"; readonly value: string }
   | { readonly kind: "symbol-table"; readonly value: string }
+  | {
+      readonly kind: "coff-index";
+      readonly value: typeof COFF_EC_INDEX | typeof COFF_XFG_INDEX;
+    }
   | { readonly kind: "gnu-table" }
   | {
       readonly kind: "gnu-reference";
@@ -59,32 +63,22 @@ export const AR_SYMBOL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 export const COFF_EC_INDEX = "/<ECSYMBOLS>/";
+const COFF_XFG_INDEX = "/<XFGHASHMAP>/";
 
-export const readArHeader = (
-  bytes: Uint8Array,
-  archiveKind: "regular" | "thin" = "regular",
-  allowCoffEcIndex = false,
-): Result<ArHeader, "header" | "size" | "name"> => {
-  const header = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (
-    header.length !== AR_HEADER_BYTES ||
-    header[58] !== 0x60 ||
-    header[59] !== 0x0a
-  )
-    return err("header");
-  const field = (start: number, end: number): string =>
-    header.toString("latin1", start, end).replace(/^ +| +$/gu, "");
-  const size = numberField(field(48, 58), 10);
-  if (size === null) return err("size");
-  const rawName = header.toString("latin1", 0, 16).replace(/ +$/u, "");
+const readArName = (
+  rawName: string,
+  archiveKind: "regular" | "thin",
+  allowCoffIndex: boolean,
+): Result<ArName, "name"> => {
   let name: ArName;
   if (rawName === "//") name = { kind: "gnu-table" };
-  else if (
-    AR_SYMBOL_NAMES.has(rawName) ||
-    (allowCoffEcIndex && rawName === COFF_EC_INDEX)
-  )
+  else if (AR_SYMBOL_NAMES.has(rawName))
     name = { kind: "symbol-table", value: rawName };
-  else if (rawName === COFF_EC_INDEX) name = { kind: "short", value: rawName };
+  else if (rawName === COFF_EC_INDEX || rawName === COFF_XFG_INDEX)
+    name =
+      archiveKind === "regular" && allowCoffIndex
+        ? { kind: "coff-index", value: rawName }
+        : { kind: "short", value: rawName };
   else if (rawName.startsWith("#1/")) {
     const length = numberField(rawName.slice(3), 10);
     if (length === null) return err("name");
@@ -108,8 +102,30 @@ export const readArHeader = (
       kind: "short",
       value: rawName.replace(/\/$/u, ""),
     };
+  return ok(name);
+};
+
+export const readArHeader = (
+  bytes: Uint8Array,
+  archiveKind: "regular" | "thin" = "regular",
+  allowCoffIndex = false,
+): Result<ArHeader, "header" | "size" | "name"> => {
+  const header = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (
+    header.length !== AR_HEADER_BYTES ||
+    header[58] !== 0x60 ||
+    header[59] !== 0x0a
+  )
+    return err("header");
+  const field = (start: number, end: number): string =>
+    header.toString("latin1", start, end).replace(/^ +| +$/gu, "");
+  const size = numberField(field(48, 58), 10);
+  if (size === null) return err("size");
+  const rawName = header.toString("latin1", 0, 16).replace(/ +$/u, "");
+  const name = readArName(rawName, archiveKind, allowCoffIndex);
+  if (!name.ok) return name;
   return ok({
-    name,
+    name: name.value,
     size,
     mtime: numberField(field(16, 28), 10, true),
     uid: numberField(field(28, 34), 10),
@@ -125,6 +141,49 @@ export const arInlineName = (bytes: Buffer): Buffer | null => {
   return name.includes(0) ? null : name;
 };
 
+const FIRST_MEMBER_DATA_OFFSET = AR_MAGIC.length + AR_HEADER_BYTES;
+
+const isDebianMarker = (
+  prefix: Uint8Array,
+  { name, size }: ArHeader,
+): boolean => {
+  if (name.kind === "short") return name.value === "debian-binary";
+  if (
+    name.kind !== "bsd-inline" ||
+    name.length > size ||
+    name.length > prefix.length - FIRST_MEMBER_DATA_OFFSET
+  )
+    return false;
+  const value = arInlineName(
+    Buffer.from(
+      prefix.buffer,
+      prefix.byteOffset + FIRST_MEMBER_DATA_OFFSET,
+      name.length,
+    ),
+  );
+  return value !== null && value.equals(Buffer.from("debian-binary"));
+};
+
+export const recognizeArPrefix = (
+  prefix: Uint8Array,
+):
+  | { readonly format: "ar" | "deb"; readonly hasMemberHeader: boolean }
+  | undefined => {
+  const kind = arArchiveKind(prefix);
+  if (kind === undefined) return undefined;
+  const parsed = readArHeader(
+    prefix.subarray(AR_MAGIC.length, FIRST_MEMBER_DATA_OFFSET),
+    kind,
+  );
+  return {
+    format:
+      kind === "regular" && parsed.ok && isDebianMarker(prefix, parsed.value)
+        ? "deb"
+        : "ar",
+    hasMemberHeader: parsed.ok,
+  };
+};
+
 export type ArMemberName = Result<
   string,
   "missing-table" | "reference" | "encoding"
@@ -137,17 +196,31 @@ export interface ArMember {
   readonly dataSize: number;
 }
 
+export interface ArReadRange {
+  readonly offset: number;
+  readonly availableBytes: number;
+  readonly requiredBytes: number;
+}
+
+export const arReadRange = (
+  fileSize: number,
+  offset: number,
+  requiredBytes: number,
+): ArReadRange => ({
+  offset,
+  availableBytes: fileSize - offset,
+  requiredBytes,
+});
+
 export type ArMemberFailure =
-  | { readonly kind: "truncated-header" }
+  | {
+      readonly kind: "truncated-header" | "inline-name-bounds";
+      readonly range: ArReadRange;
+    }
   | { readonly kind: "header"; readonly reason: "header" | "size" | "name" }
   | {
       readonly kind: "inline-name";
       readonly reason: "thin" | "length";
-    }
-  | {
-      readonly kind: "inline-name-bounds";
-      readonly length: number;
-      readonly available: number;
     }
   | { readonly kind: "name-limit"; readonly required: number };
 
@@ -164,17 +237,20 @@ export const readArMember = async (
   offset: number,
   options: {
     readonly archiveKind: "regular" | "thin";
-    readonly allowCoffEcIndex?: boolean;
+    readonly allowCoffIndex?: boolean;
     readonly nameTable: ArNameTable | undefined;
     readonly maxNameBytes: number;
   },
 ): Promise<Result<ArMember, ArMemberFailure>> => {
   if (offset + AR_HEADER_BYTES > fileSize)
-    return err({ kind: "truncated-header" });
+    return err({
+      kind: "truncated-header",
+      range: arReadRange(fileSize, offset, AR_HEADER_BYTES),
+    });
   const parsed = readArHeader(
     await read(offset, AR_HEADER_BYTES),
     options.archiveKind,
-    options.allowCoffEcIndex,
+    options.allowCoffIndex,
   );
   if (!parsed.ok) return err({ kind: "header", reason: parsed.error });
   const header = parsed.value;
@@ -199,8 +275,7 @@ export const readArMember = async (
     if (name.length > options.maxNameBytes || name.length > available)
       return err({
         kind: "inline-name-bounds",
-        length: name.length,
-        available,
+        range: arReadRange(fileSize, dataOffset, name.length),
       });
     const raw = arInlineName(await read(dataOffset, name.length));
     return member(decodedArName(raw), name.length);
@@ -278,6 +353,12 @@ export const arMetadataSchema = z.strictObject({
   kind: z.literal("ar"),
   archive_kind: z.enum(["regular", "thin"]),
   symbol_tables: z.int().nonnegative(),
+  coff_xfg_hash_map: z
+    .strictObject({
+      header_offset: z.int().nonnegative(),
+      member_bytes: z.int().nonnegative(),
+    })
+    .exactOptional(),
 });
 
 export const arEntryMetadataSchema = z.strictObject({

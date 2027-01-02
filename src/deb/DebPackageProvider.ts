@@ -1,3 +1,4 @@
+import { artifactFileSizeConstraint } from "../providers/offlineArtifactFailure.js";
 import { inspectScopedBufferedArtifact } from "../providers/inspectBufferedArtifact.js";
 import { DEB_PACKAGE_PROVIDER_IDENTITY } from "./DebPackageProviderIdentity.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -50,17 +51,12 @@ const capacityConstraint = (
   cause: DebPackageCapacityFailure,
   details: Omit<AnalysisErrorOptions, "cause">,
 ) =>
-  parseLimitConstraint(
-    OPERATION,
-    cause.resource === "max_file_bytes" ? "file-size" : "capacity",
-    cause,
-    {
-      ...details,
-      retryable: false,
-      limit: debPackageBudgetLimit(cause.resource, cause.maximum),
-      ...partialDiagnostics(cause),
-    },
-  );
+  parseLimitConstraint(OPERATION, "capacity", cause, {
+    ...details,
+    retryable: false,
+    limit: debPackageBudgetLimit(cause.resource, cause.maximum),
+    ...partialDiagnostics(cause),
+  });
 
 const allowanceConstraint = (
   cause: DebPackageAllowanceFailure,
@@ -97,15 +93,12 @@ const failureDialect = (
     path: input.path,
     description: "deb",
     retainCompletedIdentity: true,
-    fileSize: (limit, { cause, ...details }) =>
-      capacityConstraint(
-        new DebPackageCapacityFailure(
-          "max_file_bytes",
-          input.max_file_bytes,
-          limit.message,
-          undefined,
-          { cause },
-        ),
+    fileSize: (cause, details) =>
+      artifactFileSizeConstraint(
+        OPERATION,
+        "deb",
+        cause,
+        debPackageBudgetLimit("max_file_bytes", input.max_file_bytes),
         details,
       ),
   },

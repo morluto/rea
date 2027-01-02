@@ -79,7 +79,7 @@ type FormValue =
     }
   | { readonly kind: "unapplied" }
   | { readonly kind: "skip" }
-  | { readonly kind: "unusable" }
+  | { readonly kind: "unusable"; readonly detail: string }
   | { readonly kind: "capped" };
 
 type FormFailure = "truncated" | "unknown-form" | "indirect-invalid" | "budget";
@@ -90,7 +90,18 @@ interface FormFailureResult {
 
 const FORM_SKIP: FormValue = Object.freeze({ kind: "skip" });
 const FORM_SUPPLEMENTARY: FormValue = Object.freeze({ kind: "supplementary" });
-const FORM_UNUSABLE: FormValue = Object.freeze({ kind: "unusable" });
+const INDEX_OUT_OF_RANGE: FormValue = Object.freeze({
+  kind: "unusable",
+  detail: "String index exceeds the exact integer range",
+});
+const OFFSET_OUT_OF_RANGE: FormValue = Object.freeze({
+  kind: "unusable",
+  detail: "String offset exceeds the exact integer range",
+});
+const OPERAND_OUT_OF_RANGE: FormValue = Object.freeze({
+  kind: "unusable",
+  detail: "Unsigned LEB128 operand exceeds the exact integer range",
+});
 const FORM_UNAPPLIED: FormValue = Object.freeze({ kind: "unapplied" });
 const FORM_CAPPED: FormValue = Object.freeze({ kind: "capped" });
 const FORM_FLAG_TRUE: FormValue = Object.freeze({
@@ -352,14 +363,14 @@ const parseUnit = (
     }
     draft.abbrev_offset = 0;
   }
-  if (draft.abbrev_offset > input.abbrev.length) {
+  const table = abbrev.get(draft.abbrev_offset);
+  if (table.kind === "out-of-range") {
     issue(
       "abbrev_offset_out_of_range",
       `Abbreviation offset ${String(draft.abbrev_offset)} is outside .debug_abbrev`,
     );
     return draft;
   }
-  const table = abbrev.get(draft.abbrev_offset);
   if (table.kind === "budget") {
     issue("abbrev_budget", table.message);
     return draft;
@@ -425,12 +436,30 @@ const reportFormFailure = (
   else issue("truncated_die", "DIE attribute value is truncated");
 };
 
-type BaseAvailability =
+type StringOffsetsBase =
+  | number
   | "absent"
   | "unknown"
-  | "present"
   | "invalid"
   | "unapplied";
+
+const stringOffsetsBase = (
+  fact: FormValue | "absent" | "unknown",
+  issue: (code: DwarfUnitIssueCode, detail: string) => void,
+): StringOffsetsBase => {
+  if (fact === "absent" || fact === "unknown") return fact;
+  if (fact.kind === "unapplied") return "unapplied";
+  if (fact.kind === "unusable") issue("value_out_of_range", fact.detail);
+  if (fact.kind !== "constant") return "invalid";
+  if (fact.value < 0n || fact.value > BigInt(Number.MAX_SAFE_INTEGER)) {
+    issue(
+      "value_out_of_range",
+      "DW_AT_str_offsets_base exceeds the exact integer range",
+    );
+    return "invalid";
+  }
+  return Number(fact.value);
+};
 
 const relocationTarget = (
   slot: number,
@@ -466,7 +495,7 @@ const relocateForm = (
   if (relocated === null) return FORM_UNAPPLIED;
   if (!reference) return { kind: "constant", value: relocated, width };
   return relocated > BigInt(Number.MAX_SAFE_INTEGER)
-    ? FORM_UNUSABLE
+    ? OFFSET_OUT_OF_RANGE
     : { ...value, offset: Number(relocated) };
 };
 
@@ -552,29 +581,9 @@ const readDie = (
       );
   }
   draft.die_complete = stop === entry.attributes.length;
-  let base: number | null = null;
-  let baseAvailability: BaseAvailability = "absent";
-  const baseFact = facts[SLOT_STR_OFFSETS_BASE]!;
-  if (baseFact === "unknown") baseAvailability = "unknown";
-  else if (baseFact === "absent") baseAvailability = "absent";
-  else if (baseFact.kind === "unapplied") baseAvailability = "unapplied";
-  else if (baseFact.kind === "constant") {
-    if (
-      baseFact.value < 0n ||
-      baseFact.value > BigInt(Number.MAX_SAFE_INTEGER)
-    ) {
-      baseAvailability = "invalid";
-      issue(
-        "value_out_of_range",
-        "DW_AT_str_offsets_base exceeds the exact integer range",
-      );
-    } else {
-      base = Number(baseFact.value);
-      baseAvailability = "present";
-    }
-  } else baseAvailability = "invalid";
+  const base = stringOffsetsBase(facts[SLOT_STR_OFFSETS_BASE]!, issue);
   const resolveStringSlot = (slot: number): DwarfStringFact =>
-    resolveString(facts[slot]!, draft, input, base, baseAvailability, issue);
+    resolveString(facts[slot]!, draft, input, base, issue);
   draft.name = resolveStringSlot(SLOT_NAME);
   draft.comp_dir = resolveStringSlot(SLOT_COMP_DIR);
   draft.producer = resolveStringSlot(SLOT_PRODUCER);
@@ -613,8 +622,7 @@ const resolveString = (
   fact: FormValue | "absent" | "unknown",
   draft: UnitDraft,
   input: DwarfInfoInput,
-  base: number | null,
-  baseAvailability: BaseAvailability,
+  base: StringOffsetsBase,
   issue: (code: DwarfUnitIssueCode, detail: string) => void,
 ): DwarfStringFact => {
   if (fact === "absent") return ABSENT_STRING;
@@ -633,14 +641,7 @@ const resolveString = (
       );
     case "strx":
     case "gnu-str-index":
-      return resolveIndexedString(
-        fact,
-        draft,
-        input,
-        base,
-        baseAvailability,
-        issue,
-      );
+      return resolveIndexedString(fact, draft, input, base, issue);
     case "unapplied":
       issue("unapplied_relocation", RELOCATIONS_UNAPPLIED);
       return UNRESOLVED_STRING;
@@ -651,10 +652,7 @@ const resolveString = (
       );
       return UNRESOLVED_STRING;
     case "unusable":
-      issue(
-        "value_out_of_range",
-        "String index exceeds the exact integer range",
-      );
+      issue("value_out_of_range", fact.detail);
       return UNRESOLVED_STRING;
     case "capped":
       issue("string_unresolved", "String exceeds the retained byte cap");
@@ -669,29 +667,27 @@ const resolveIndexedString = (
   fact: Extract<FormValue, { kind: "strx" | "gnu-str-index" }>,
   draft: UnitDraft,
   input: DwarfInfoInput,
-  base: number | null,
-  baseAvailability: BaseAvailability,
+  base: StringOffsetsBase,
   issue: (code: DwarfUnitIssueCode, detail: string) => void,
 ): DwarfStringFact => {
-  if (baseAvailability === "invalid") {
+  if (base === "invalid") {
     issue(
       "value_out_of_range",
       "DW_AT_str_offsets_base cannot select a string",
     );
     return UNRESOLVED_STRING;
   }
-  if (baseAvailability === "unknown") {
+  if (base === "unknown") {
     issue("string_unresolved", "DW_AT_str_offsets_base was not decoded");
     return UNKNOWN_STRING;
   }
-  if (baseAvailability === "unapplied") {
+  if (base === "unapplied") {
     issue("unapplied_relocation", RELOCATIONS_UNAPPLIED);
     return UNRESOLVED_STRING;
   }
   const gnu = fact.kind === "gnu-str-index";
-  const origin =
-    base !== null ? base : gnu && (draft.version ?? 5) < 5 ? 0 : null;
-  if (origin === null) {
+  const legacyGnu = gnu && (draft.version ?? 5) < 5;
+  if (base === "absent" && !legacyGnu) {
     issue(
       "str_offsets_base_absent",
       gnu
@@ -702,11 +698,11 @@ const resolveIndexedString = (
   }
   const strOffset = indexedDebugStrOffset(
     input.strOffsets,
-    origin,
+    base === "absent" ? 0 : base,
     fact.index,
     draft.offset_size,
     input.little,
-    gnu && (draft.version ?? 5) < 5,
+    legacyGnu,
     input.relocate,
   );
   if (strOffset === "unapplied") {
@@ -748,7 +744,7 @@ const lookupString = (
     issue("string_unresolved", "String section was not available");
     return null;
   }
-  if (offset < 0 || offset > section.length) {
+  if (offset < 0 || offset >= section.length) {
     issue("string_unresolved", "String offset is outside its section");
     return null;
   }
@@ -828,6 +824,10 @@ const resolveNumber = (
   if (fact === "unknown") return UNKNOWN_NUMBER;
   if (fact.kind === "unapplied") {
     issue("unapplied_relocation", RELOCATIONS_UNAPPLIED);
+    return UNRESOLVED_NUMBER;
+  }
+  if (fact.kind === "unusable") {
+    issue("value_out_of_range", fact.detail);
     return UNRESOLVED_NUMBER;
   }
   if (fact.kind !== "constant") {
@@ -926,6 +926,20 @@ const readForm = (
       : value;
 };
 
+const readIndexedOperand = (
+  cursor: DwarfCursor,
+  form: number,
+): FormValue | null => {
+  const value = cursor.ulebSafe();
+  if (value === -1) return null;
+  if (form !== 0x1a && form !== 0x1f02)
+    return value === -2 ? OPERAND_OUT_OF_RANGE : FORM_SKIP;
+  if (value === -2) return INDEX_OUT_OF_RANGE;
+  return form === 0x1f02
+    ? { kind: "gnu-str-index", index: value }
+    : { kind: "strx", index: value };
+};
+
 const readDirectForm = (
   cursor: DwarfCursor,
   form: number,
@@ -988,25 +1002,18 @@ const readDirectForm = (
     case 0x20:
     case 0x24:
       return skipForm(cursor, 8);
+    case 0x17:
+      return constantForm(cursor, unit.offsetSize);
+    case 0x19:
+      return FORM_FLAG_TRUE;
     case 0x15:
     case 0x1b:
     case 0x1f01:
     case 0x22:
     case 0x23:
-      return cursor.ulebSafe() === -1 ? null : FORM_SKIP;
-    case 0x17:
-      return constantForm(cursor, unit.offsetSize);
-    case 0x19:
-      return FORM_FLAG_TRUE;
     case 0x1a:
-    case 0x1f02: {
-      const value = cursor.ulebSafe();
-      if (value === -1) return null;
-      if (value === -2) return FORM_UNUSABLE;
-      return form === 0x1f02
-        ? { kind: "gnu-str-index", index: value }
-        : { kind: "strx", index: value };
-    }
+    case 0x1f02:
+      return readIndexedOperand(cursor, form);
     case 0x1d:
     case 0x1f21:
       return cursor.skip(unit.offsetSize) ? FORM_SUPPLEMENTARY : null;
@@ -1044,7 +1051,7 @@ const stringRef = (
   }
   const value = cursor.u64();
   if (value === null) return null;
-  if (value > BigInt(Number.MAX_SAFE_INTEGER)) return FORM_UNUSABLE;
+  if (value > BigInt(Number.MAX_SAFE_INTEGER)) return OFFSET_OUT_OF_RANGE;
   return { kind: "string-ref", section, offset: Number(value) };
 };
 

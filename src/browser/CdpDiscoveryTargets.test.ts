@@ -1,4 +1,4 @@
-import { once } from "node:events";
+import { listenOnLoopback } from "../../tests/support/listenOnLoopback.js";
 import { createServer } from "node:http";
 
 import { expect, it } from "vitest";
@@ -162,11 +162,7 @@ it.each(["browser", "electron", "inspector"] as const)(
       upgrades += 1;
       socket.destroy();
     });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const address = server.address();
-    if (address === null || typeof address === "string")
-      throw new Error("Missing TCP address");
+    const address = await listenOnLoopback(server);
     const endpoint = `http://127.0.0.1:${String(address.port)}`;
     const provider =
       providerKind === "browser"

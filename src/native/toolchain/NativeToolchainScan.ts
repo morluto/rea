@@ -17,6 +17,7 @@ import {
   type NativeToolchainReport,
 } from "../../domain/native/nativeToolchain.js";
 import { isPrintableAsciiOrTab } from "../../domain/printableAscii.js";
+import { readAdmittedRange } from "../../resources/index.js";
 
 export const toolchainScanRetry = (
   parameter: string,
@@ -245,7 +246,9 @@ export const scanToolchainMarkers = async (
     if (end <= range.start) break;
     for (let base = range.start; base < end; base += SCAN_CHUNK_BYTES) {
       await pause();
-      const chunk = await source.readRange(
+      const chunk = await readAdmittedRange(
+        "Native toolchain",
+        source,
         base,
         Math.min(SCAN_CHUNK_BYTES, end - base),
       );

@@ -2,6 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { YARA_TOOL_CONTRACTS } from "../../../src/contracts/yara/yaraToolContracts.js";
 import { yaraMatchesSchema } from "../../../src/domain/yara/yaraMatches.js";
@@ -144,9 +146,11 @@ mcpTest(
     await writeFile(sample, YARA_STUB_SAMPLE);
     const rule = join(root, "packers.yar");
     await writeFile(rule, YARA_STUB_RULE);
-    const session = createTestBinarySession(() => {
-      throw new Error("YARA scanning must not start a deep provider");
-    });
+    const session = closedAfterTest(
+      createTestBinarySession(() => {
+        throw new Error("YARA scanning must not start a deep provider");
+      }),
+    );
     const client = await mcp.connect(
       createServer(
         { kind: "session", session },
@@ -158,21 +162,17 @@ mcpTest(
         },
       ),
     );
-    try {
-      const response = await client.callTool({
-        name: "inspect_yara_matches",
-        arguments: { path: sample, rule_paths: [rule] },
-      });
-      const { error } = parseMcpToolError(response);
-      expect(error.code).toBe("capability_unavailable");
-      expect(error.remediation.action).toContain("REA_YARA_COMMAND");
-      const entropy = await client.callTool({
-        name: "inspect_byte_entropy",
-        arguments: { path: sample },
-      });
-      expect(entropy.isError, JSON.stringify(entropy.content)).not.toBe(true);
-    } finally {
-      await session.close();
-    }
+    const response = await client.callTool({
+      name: "inspect_yara_matches",
+      arguments: { path: sample, rule_paths: [rule] },
+    });
+    const { error } = parseMcpToolError(response);
+    expect(error.code).toBe("capability_unavailable");
+    expect(error.remediation.action).toContain("REA_YARA_COMMAND");
+    const entropy = await client.callTool({
+      name: "inspect_byte_entropy",
+      arguments: { path: sample },
+    });
+    expect(entropy.isError, JSON.stringify(entropy.content)).not.toBe(true);
   },
 );

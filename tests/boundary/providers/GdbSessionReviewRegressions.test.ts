@@ -1,3 +1,4 @@
+import { createDeferred } from "../../fixtures/deferred.js";
 import {
   createGdbFixtureOwner,
   expectGdbSessionStarted,
@@ -268,21 +269,15 @@ posixIt(
   async () => {
     const { provider } = await writeModeledGdb();
     let spawnCalls = 0;
-    let enterSecondSpawn: (() => void) | undefined;
-    let releaseSecondSpawn: (() => void) | undefined;
-    const secondSpawnEntered = new Promise<void>((resolve) => {
-      enterSecondSpawn = resolve;
-    });
-    const secondSpawnGate = new Promise<void>((resolve) => {
-      releaseSecondSpawn = resolve;
-    });
+    const secondSpawnEntered = createDeferred<void>();
+    const secondSpawnGate = createDeferred<void>();
     const manager = managedGdb(provider, {
       environment: { REA_DEBUGGER_MAX_SESSIONS: "2" },
       spawnProcess: async (options) => {
         spawnCalls += 1;
         if (spawnCalls === 2) {
-          enterSecondSpawn?.();
-          await secondSpawnGate;
+          secondSpawnEntered.resolve();
+          await secondSpawnGate.promise;
         }
         return fixtureOwner.spawnProcess(options);
       },
@@ -291,12 +286,12 @@ posixIt(
     const first = await manager.start();
     expect(first.ok).toBe(true);
     const secondStart = manager.start();
-    await secondSpawnEntered;
+    await secondSpawnEntered.promise;
     let third: Awaited<ReturnType<GdbSessionManager["start"]>>;
     try {
       third = await manager.start();
     } finally {
-      releaseSecondSpawn?.();
+      secondSpawnGate.resolve();
     }
     expect(third).toMatchObject({
       ok: false,
@@ -345,20 +340,14 @@ process.stdin.resume();
 `,
   );
   await chmod(provider, 0o700);
-  let enterStop!: () => void;
-  const stopEntered = new Promise<void>((resolve) => {
-    enterStop = resolve;
-  });
-  let releaseStop!: () => void;
-  const stopGate = new Promise<void>((resolve) => {
-    releaseStop = resolve;
-  });
+  const stopEntered = createDeferred<void>();
+  const stopGate = createDeferred<void>();
   const manager = createGdbManagerForInjectedPlatform({
     environment: { REA_GDB_COMMAND: provider },
     startupTimeoutMs: 30_000,
     stopProcess: async (session, name, options) => {
-      enterStop();
-      await stopGate;
+      stopEntered.resolve();
+      await stopGate.promise;
       return stopOwnedDebuggerProcess(session, name, options);
     },
   });
@@ -372,13 +361,13 @@ process.stdin.resume();
     closeSettled = true;
   });
   try {
-    await stopEntered;
+    await stopEntered.promise;
     expect(closeSettled).toBe(false);
     await writeFile(releasePath, "release");
-    releaseStop();
+    stopGate.resolve();
   } finally {
     await writeFile(releasePath, "release");
-    releaseStop();
+    stopGate.resolve();
   }
   const started = await starting;
   await closing;

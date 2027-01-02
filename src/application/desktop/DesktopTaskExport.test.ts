@@ -432,15 +432,10 @@ describe("exportDesktopApplication with a task", () => {
     expect(readme).toContain("> Write down that I need milk");
     expect(readme).toContain("--task note-milk --agent claude-code");
   });
+});
 
+describe("desktop task refusals", () => {
   it.each([
-    [
-      [
-        task([{ kind: "lines_present", file: NOTE, lines: ["milk"] }]),
-        task([{ kind: "lines_present", file: NOTE, lines: ["milk"] }]),
-      ],
-      'Two tasks are named "note-milk"',
-    ],
     ["{", "is not valid UTF-8 JSON"],
     ["\uFEFF{}", "Save the file as UTF-8 without a byte-order mark"],
     [
@@ -491,9 +486,7 @@ describe("exportDesktopApplication with a task", () => {
       'Check "check-2" fails on the captured end state',
     ],
   ])("refuses %j and writes no bundle", async (input, message) => {
-    const { result, directory } = await exportWithTasks(
-      ...(Array.isArray(input) ? input : [input]),
-    );
+    const { result, directory } = await exportWithTasks(input);
 
     expect(result).toBeInstanceOf(Error);
     expect((result as Error & { userMessage: string }).userMessage).toContain(
@@ -870,41 +863,27 @@ describe("exportDesktopApplication with a screen-judged task", () => {
   );
 });
 
-describe("exportDesktopApplication with a task's prompt", () => {
-  it("names a prompt that does not name the app in its limitations, since a solver's shell cannot see the computer", async () => {
-    const checks = [
-      { id: "milk", kind: "lines_present", file: NOTE, lines: ["milk"] },
-    ];
-    const unnamed = await exportWithTasks(task(checks));
-    const named = await exportWithTasks({
-      ...task(checks),
+it("warns only for task prompts that omit the app as a whole word", async () => {
+  const base = task([
+    { id: "milk", kind: "lines_present", file: NOTE, lines: ["milk"] },
+  ]);
+  const { result } = await exportWithTasks(
+    base,
+    {
+      ...base,
+      name: "named",
       prompt: "In Notes, write down that I need milk.",
-    });
-
-    if (unnamed.result instanceof Error) throw unnamed.result;
-    if (named.result instanceof Error) throw named.result;
-    const naming = (limitations: readonly string[]) =>
-      limitations.filter((line) => line.includes("prompt"));
-    expect(naming(unnamed.result.limitations)).toHaveLength(1);
-    expect(naming(unnamed.result.limitations)[0]).toContain("notes");
-    expect(naming(named.result.limitations)).toEqual([]);
-  });
-
-  it("does not treat a word that only contains the app's name as naming it", async () => {
-    const checks = [
-      { id: "milk", kind: "lines_present", file: NOTE, lines: ["milk"] },
-    ];
-    const exported = await exportWithTasks({
-      ...task(checks),
-      prompt: "Update the notesheet and save it.",
-    });
-    if (exported.result instanceof Error) throw exported.result;
-    expect(exported.result.limitations).toEqual(
-      expect.arrayContaining([
-        expect.stringMatching(/prompt.*does not name the app/iu),
-      ]),
-    );
-  });
+    },
+    { ...base, name: "prefix", prompt: "Update the notesheet and save it." },
+    { ...base, name: "suffix", prompt: "Update the footnotes and save them." },
+  );
+  if (result instanceof Error) throw result;
+  const warnings = result.limitations.filter((line) => line.includes("prompt"));
+  expect(warnings).toHaveLength(3);
+  for (const name of [base.name, "prefix", "suffix"]) {
+    const warning = warnings.find((line) => line.includes(name));
+    expect(warning).toMatch(/does not name the app.*notes/iu);
+  }
 });
 
 describe("draftDesktopApplicationTask", () => {

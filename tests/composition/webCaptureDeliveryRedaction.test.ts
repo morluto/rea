@@ -11,7 +11,6 @@ import {
 } from "../../src/cli/analysisEvidenceDelivery.js";
 import { createEvidence } from "../../src/domain/evidence.js";
 import { parseEvidenceBundle } from "../../src/domain/evidenceBundle.js";
-import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 import { analysisErrorProjectionSchema } from "../../src/domain/analysisErrorProjectionSchema.js";
 import { AnalysisTimeoutError } from "../../src/domain/analysisErrorCore.js";
 import { err, ok } from "../../src/domain/result.js";
@@ -169,11 +168,9 @@ it.each([true, false])(
       result: { completed_sources: 1 },
       evidenceLinks: [source.evidence_id],
     });
-    const failure = projectAnalysisError(
-      new AnalysisTimeoutError("derived_fixture", 1, {
-        partialObservation: partial,
-      }),
-    );
+    const failure = new AnalysisTimeoutError("derived_fixture", 1, {
+      partialObservation: partial,
+    });
     const output = analysisErrorProjectionSchema.parse(
       (
         await publishCliAnalysisEvidence(
@@ -185,7 +182,7 @@ it.each([true, false])(
             evidenceOutput: outputPath,
           },
         )
-      ).value,
+      ).failurePayload,
     );
     expect(output.code).toBe("provider_timeout");
     if (refused) {

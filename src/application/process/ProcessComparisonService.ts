@@ -1,20 +1,25 @@
 import { processComparisonInputSchema } from "../../contracts/processComparisonContracts.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisInputError,
+  cancelledBy,
+} from "../../domain/analysisErrorCore.js";
 import { describeValidationFailure } from "../../domain/validationFailure.js";
 import { EvidenceIntegrityError } from "../../domain/evidenceErrors.js";
 import { validationIssueOptions } from "../../domain/evidenceValidation.js";
 import {
   PROCESS_COMPARISON_DIMENSIONS,
   type ProcessCaptureComparison,
+  type ProcessCaptureComparisonOptions,
 } from "../../domain/process/processComparison.js";
 import {
-  compareProcessCaptureEvidence,
+  compareProcessCaptureEvidenceSteps,
   type ParsedProcessCaptureEvidence,
 } from "../../domain/process/processComparisonEvidence.js";
 import { PROCESS_PROVIDER } from "../../domain/process/processEvidenceProvider.js";
 import type { RecordUnknownInput } from "../../domain/residualUnknown.js";
 import { err, ok, type Result } from "../../domain/result.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 import {
   parseProcessCaptureEvidence,
   wrongWorkflowIssueFacts,
@@ -30,43 +35,72 @@ interface ProcessComparisonExecution extends EvidenceWorkflowExecution {
   readonly unknown: RecordUnknownInput | undefined;
 }
 
-export const compareProcessEvidence = (
+export const acquireProcessComparisonEvidence = async (
   input: unknown,
-  lookup?: EvidenceLookup,
-  options: {
-    readonly signal?: AbortSignal;
-  } = {},
-): Result<ProcessComparisonExecution, AnalysisError> => {
+  lookup: EvidenceLookup,
+  signal: AbortSignal,
+): Promise<
+  Result<
+    () => Promise<Result<ProcessComparisonExecution, AnalysisError>>,
+    AnalysisError
+  >
+> => {
+  const operation = "compare_process_captures";
   const selected = resolveEvidenceRequest(
-    "compare_process_captures",
+    operation,
     input,
     processComparisonInputSchema,
     lookup,
-    options,
+    { signal },
   );
   if (!selected.ok) return selected;
   const request = selected.value.input;
   const left = readProcessComparisonSource("left", request.left);
   if (!left.ok) return left;
+  await dispatchQueuedInterrupts();
+  if (signal.aborted) return err(cancelledBy(operation, signal));
   const right = readProcessComparisonSource("right", request.right);
   if (!right.ok) return right;
-  return compareParsedProcessEvidence(left.value, right.value, {
-    ...(request.max_capture_age_ms === undefined
-      ? {}
-      : { maxCaptureAgeMs: request.max_capture_age_ms }),
-    ...(request.trace_spec === undefined
-      ? {}
-      : { traceSpecification: request.trace_spec }),
+  return ok(async () => {
+    const steps = compareParsedProcessEvidenceSteps(left.value, right.value, {
+      ...(request.max_capture_age_ms === undefined
+        ? {}
+        : { maxCaptureAgeMs: request.max_capture_age_ms }),
+      ...(request.trace_spec === undefined
+        ? {}
+        : { traceSpecification: request.trace_spec }),
+    });
+    try {
+      while (!signal.aborted) {
+        const step = steps.next();
+        if (step.done) return step.value;
+        await dispatchQueuedInterrupts();
+      }
+      return err(cancelledBy(operation, signal));
+    } finally {
+      steps.return(undefined as never);
+    }
   });
 };
 
 export const compareParsedProcessEvidence = (
   left: ParsedProcessCaptureEvidence,
   right: ParsedProcessCaptureEvidence,
-  options: Parameters<typeof compareProcessCaptureEvidence>[2] = {},
+  options: ProcessCaptureComparisonOptions = {},
 ): Result<ProcessComparisonExecution, AnalysisError> => {
+  const steps = compareParsedProcessEvidenceSteps(left, right, options);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+};
+
+function* compareParsedProcessEvidenceSteps(
+  left: ParsedProcessCaptureEvidence,
+  right: ParsedProcessCaptureEvidence,
+  options: ProcessCaptureComparisonOptions,
+): Generator<void, Result<ProcessComparisonExecution, AnalysisError>> {
   try {
-    const { comparison, evidence } = compareProcessCaptureEvidence(
+    const { comparison, evidence } = yield* compareProcessCaptureEvidenceSteps(
       left,
       right,
       options,
@@ -87,7 +121,7 @@ export const compareParsedProcessEvidence = (
     if (cause instanceof AnalysisError) return err(cause);
     throw cause;
   }
-};
+}
 
 export const readProcessComparisonSource = (
   side: "left" | "right",
@@ -167,7 +201,9 @@ const comparisonUnknownInput = (
 ): RecordUnknownInput | undefined => {
   if (comparison.status === "unchanged") return undefined;
   const differingScopes = PROCESS_COMPARISON_DIMENSIONS.filter(
-    (dimension) => comparison[dimension] !== "unchanged",
+    (dimension) =>
+      comparison[dimension] !== undefined &&
+      comparison[dimension] !== "unchanged",
   ).join(", ");
   const contradictory =
     comparison.status === "changed" &&

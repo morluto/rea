@@ -100,6 +100,43 @@ describe("Linux package-manager setup failure projection", () => {
     expect(result.remediation).not.toContain("\n");
   });
 
+  it.each([
+    {
+      missingProgram: {
+        name: "pkexec",
+        installCommand: "sudo apt-get install pkexec",
+      },
+      advice: "Install it with `sudo apt-get install pkexec`, then run setup",
+    },
+    {
+      missingProgram: { name: "apt-get" },
+      advice: "was not found on PATH. Make it available, then run setup",
+    },
+  ])(
+    "names the missing program $missingProgram.name instead of an exit status",
+    ({ missingProgram, advice }) => {
+      const { code, remediation } = setupInstallFailure(
+        "authorization_or_package_manager",
+        {
+          packageFailure: {
+            command: "pkexec apt-get install -y xvfb",
+            exitCode: "ENOENT",
+            stdout: "",
+            stderr: "",
+            outputTruncated: false,
+            missingProgram,
+          },
+        },
+      );
+      expect(code).toBe("authorization_or_package_manager_failed");
+      expect(remediation).toContain(
+        `Hopper was not installed because \`${missingProgram.name}\``,
+      );
+      expect(remediation).toContain(advice);
+      expect(remediation).not.toContain("ENOENT");
+    },
+  );
+
   it("preserves the established remediation if no package output exists", () => {
     const result = setupInstallFailure("authorization_or_package_manager");
     expect(result).toMatchObject({
@@ -136,4 +173,27 @@ it.each([
   ["launcher_inspection", "launcher_inspection_failed"],
 ] as const)("retains %s as a distinct setup failure", (reason, code) => {
   expect(setupInstallFailure(reason).code).toBe(code);
+});
+
+describe("package runner setup failure projection", () => {
+  it.each(["npx rea-agents@latest", "bunx rea-agents@latest"])(
+    "names %s in every recovery command",
+    (invocation) => {
+      for (const [reason, expected] of [
+        ["launcher_missing", `Run ${invocation} doctor`],
+        [
+          "runtime_dependencies",
+          `Inspect ${invocation} doctor --provider hopper`,
+        ],
+        ["destination_exists", `rerun ${invocation} setup`],
+        ["cancelled", `Run ${invocation} doctor`],
+        ["unsupported_host", `rerun ${invocation} setup`],
+        ["authorization_or_package_manager", `rerun ${invocation} setup`],
+      ] as const) {
+        const result = setupInstallFailure(reason, { invocation });
+        expect(result.remediation).toContain(expected);
+        expect(result.remediation).not.toMatch(/\brea (?:setup|doctor)\b/u);
+      }
+    },
+  );
 });

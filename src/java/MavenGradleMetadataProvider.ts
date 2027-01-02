@@ -3,6 +3,8 @@ import {
   ArtifactReaderFailure,
   ArtifactResourceScope,
   closeArtifactScope,
+  assertArtifactReadActive,
+  yieldArtifactRead,
   translateArtifactFailure,
   type StableArtifactSnapshot,
 } from "../resources/index.js";
@@ -23,7 +25,7 @@ import {
 } from "../domain/java/mavenGradleMetadata.js";
 import { MAVEN_GRADLE_METADATA_FORMAT } from "./MavenGradleMetadata.errors.js";
 import { MAVEN_GRADLE_METADATA_PROVIDER_IDENTITY } from "./MavenGradleMetadataProviderIdentity.js";
-import { parseMavenGradleMetadata } from "./MavenGradleMetadataParser.js";
+import { parseMavenGradleMetadataSteps } from "./MavenGradleMetadataParser.js";
 import { projectOfflineArtifactFailure } from "../providers/classifyProviderFailure.js";
 import { artifactFileSizeConstraintFor } from "../providers/offlineArtifactFailure.js";
 
@@ -45,16 +47,28 @@ export class MavenGradleMetadataProvider {
     input: InspectMavenGradleMetadataInput,
     options?: { readonly signal?: AbortSignal },
   ) {
+    const signal = options?.signal;
     return inspectScopedBufferedArtifact(
       this.#resources,
       input,
       options,
-      (bytes, artifact) =>
-        parseMavenGradleMetadata(
+      async (bytes, artifact) => {
+        assertArtifactReadActive(signal);
+        const steps = parseMavenGradleMetadataSteps(
           bytes,
           artifact,
           mavenGradleReportLimits(input.report_limits),
-        ),
+        );
+        try {
+          for (;;) {
+            const next = steps.next();
+            if (signal !== undefined) await yieldArtifactRead(signal);
+            if (next.done) return next.value;
+          }
+        } finally {
+          steps.return(undefined as never);
+        }
+      },
       mavenGradleMetadataFailure,
     );
   }

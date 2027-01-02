@@ -1,16 +1,16 @@
 import type { ReverseEngineeringCommandPort } from "../../src/application/reverse/ReverseEngineeringCommandPort.js";
 import { ok } from "../../src/domain/result.js";
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { OwnedCommandFailure } from "../../src/process/OwnedCommand.js";
 import type { ProviderProcessSnapshot } from "../../src/process/ProviderProcess.js";
 import { join } from "node:path";
+import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 export const createArtifact = async (): Promise<{
   directory: string;
   path: string;
 }> => {
-  const directory = await mkdtemp(join(tmpdir(), "rea-reverse-edge-"));
+  const directory = await createTestTempDirectory("rea-reverse-edge-");
   const path = join(directory, "sample.bin");
   await writeFile(path, "initial artifact");
   return { directory, path };

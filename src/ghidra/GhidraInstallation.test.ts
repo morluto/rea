@@ -1677,31 +1677,43 @@ describe("Ghidra native decompiler compatibility", () => {
 });
 
 describe("Ghidra JVM native directory admission", () => {
-  it("rejects a JDK whose os.arch selects a different native decompiler directory", async () => {
-    const result = await inspectGhidraInstallation(
-      installationOptions("darwin", "arm64"),
-      host({
-        probeJava: () =>
-          javaProbeOk<GhidraJavaObservation>({
-            ...JAVA,
-            osArch: "x86_64",
-            osName: "Mac OS X",
-          }),
-      }),
-    );
-    expect(result.status).toBe("unavailable");
-    if (result.status !== "unavailable") return;
-    expect(
-      result.checks.find(({ name }) => name === "native_decompiler"),
-    ).toMatchObject({
-      status: "failed",
-      code: "executable_missing",
-      detail: expect.stringContaining(
+  it.each([
+    {
+      property: "os.arch",
+      reported: { osArch: "x86_64", osName: "Mac OS X" },
+      detail:
         "JVM reports os.arch=x86_64, so Ghidra selects its native decompiler from os/mac_x86_64",
-      ),
-      remediation: expect.stringContaining("JAVA_HOME"),
-    });
-  });
+    },
+    {
+      property: "os.name",
+      reported: { osArch: "aarch64", osName: "Windows 11" },
+      detail: "JVM reports os.name=Windows 11",
+    },
+  ])(
+    "rejects a JDK whose $property selects a different native decompiler directory",
+    async ({ reported, detail }) => {
+      const result = await inspectGhidraInstallation(
+        installationOptions("darwin", "arm64"),
+        host({
+          probeJava: () =>
+            javaProbeOk<GhidraJavaObservation>({
+              ...JAVA,
+              ...reported,
+            }),
+        }),
+      );
+      expect(result.status).toBe("unavailable");
+      if (result.status !== "unavailable") return;
+      expect(
+        result.checks.find(({ name }) => name === "native_decompiler"),
+      ).toMatchObject({
+        status: "failed",
+        code: "executable_missing",
+        detail: expect.stringContaining(detail),
+        remediation: expect.stringContaining("JAVA_HOME"),
+      });
+    },
+  );
 
   it("rejects a successful Java probe that omits os.arch", async () => {
     const { osArch: _observedArchitecture, ...withoutArchitecture } = JAVA;
@@ -1742,30 +1754,6 @@ describe("Ghidra JVM native directory admission", () => {
       });
     },
   );
-
-  it("rejects a JDK whose os.name selects a different host OS", async () => {
-    const result = await inspectGhidraInstallation(
-      installationOptions("darwin", "arm64"),
-      host({
-        probeJava: () =>
-          javaProbeOk<GhidraJavaObservation>({
-            ...JAVA,
-            osArch: "aarch64",
-            osName: "Windows 11",
-          }),
-      }),
-    );
-    expect(result.status).toBe("unavailable");
-    if (result.status !== "unavailable") return;
-    expect(
-      result.checks.find(({ name }) => name === "native_decompiler"),
-    ).toMatchObject({
-      status: "failed",
-      code: "executable_missing",
-      detail: expect.stringContaining("JVM reports os.name=Windows 11"),
-      remediation: expect.stringContaining("JAVA_HOME"),
-    });
-  });
 });
 
 describe("Ghidra JVM OS admission", () => {
@@ -1853,18 +1841,14 @@ describe("Ghidra Java probe os.arch extraction", () => {
 
 it("enumerates installed opt aliases without requiring a Homebrew executable", async () => {
   const root = await createTestTempDirectory("rea-ghidra-opt-aliases-");
-  try {
-    await mkdir(join(root, "openjdk@21"));
-    await mkdir(join(root, "unrelated"));
-    const systemHost = systemGhidraInstallationHost();
-    expect(systemHost.directoryEntries?.(root).toSorted()).toEqual([
-      "openjdk@21",
-      "unrelated",
-    ]);
-    expect(systemHost.directoryEntries?.(join(root, "absent"))).toEqual([]);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+  await mkdir(join(root, "openjdk@21"));
+  await mkdir(join(root, "unrelated"));
+  const systemHost = systemGhidraInstallationHost();
+  expect(systemHost.directoryEntries?.(root).toSorted()).toEqual([
+    "openjdk@21",
+    "unrelated",
+  ]);
+  expect(systemHost.directoryEntries?.(join(root, "absent"))).toEqual([]);
 });
 
 it.each(["arm64", "x64"] as const)(

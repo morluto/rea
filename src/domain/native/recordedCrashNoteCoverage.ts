@@ -1,3 +1,4 @@
+import type { RecordedCrashRule } from "./recordedCrashRules.js";
 import { appendToMapList } from "../appendToMapList.js";
 type Range = { readonly offset: string; readonly bytes: string };
 type Segment = {
@@ -65,8 +66,8 @@ export function recordedNoteCoverageIssues(
   segments: readonly Segment[],
   notes: readonly Note[],
   padding: readonly Padding[],
-): readonly string[] {
-  const issues: string[] = [];
+): readonly RecordedCrashRule[] {
+  const issues: RecordedCrashRule[] = [];
   const bySegment = new Map<number, NumericSpan[]>();
   const all: NumericSpan[] = [];
   const add = (segmentIndex: number, start: bigint, bytes: bigint) => {
@@ -76,10 +77,7 @@ export function recordedNoteCoverageIssues(
     const note = notes[i]!;
     const start = BigInt(note.location.offset);
     const bytes = BigInt(note.location.bytes);
-    if (!layoutMatches(start, bytes, note))
-      issues.push(
-        "Recorded note layout differs from its aligned header/owner/descriptor ranges.",
-      );
+    if (!layoutMatches(start, bytes, note)) issues.push("note-layout-aligned");
     add(note.segment_index, start, bytes);
   }
   for (let i = 0; i < padding.length; i += 1) {
@@ -87,16 +85,13 @@ export function recordedNoteCoverageIssues(
     const start = BigInt(item.location.offset);
     const bytes = BigInt(item.location.bytes);
     if (!paddingMatches(start, bytes, item, segments[item.segment_index]))
-      issues.push(
-        "Recorded note padding must be a short zero-filled segment tail.",
-      );
+      issues.push("padding-short-zero-tail");
     add(item.segment_index, start, bytes);
   }
   let end = 0n;
   for (const span of all.sort(compareSpans)) {
     appendToMapList(bySegment, span.segmentIndex, span);
-    if (span.start < end)
-      issues.push("Physical recorded note/padding ranges overlap or repeat.");
+    if (span.start < end) issues.push("note-ranges-disjoint");
     if (span.end > end) end = span.end;
   }
   for (let i = 0; i < segments.length; i += 1) {
@@ -106,17 +101,12 @@ export function recordedNoteCoverageIssues(
     const ranges = bySegment.get(segment.index);
     if (ranges !== undefined) {
       for (const span of ranges) {
-        if (span.start !== cursor)
-          issues.push(
-            "Recorded note/padding ranges leave a gap or overlap in their segment.",
-          );
+        if (span.start !== cursor) issues.push("note-ranges-contiguous");
         cursor = span.end;
       }
     }
     if (cursor !== BigInt(segment.offset) + BigInt(segment.file_size))
-      issues.push(
-        "Recorded note/padding ranges do not completely cover their segment.",
-      );
+      issues.push("note-ranges-cover-segment");
   }
   return issues;
 }

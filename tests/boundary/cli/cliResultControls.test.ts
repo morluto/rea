@@ -216,21 +216,36 @@ const runFixtureCommand = async (outcome: CliOutcome) => {
   });
 };
 
-it("leaves recorded limits and partial observations in successful data alone", async () => {
-  const report = {
-    code: "recorded",
-    details: {
-      limit: deadlineParameterLimit("worker_timeout_ms", 5, 1_000),
-      partial_observation: {
-        ...partialResult(),
-        operation: "inspect_control_fixture",
+it.each([undefined, "command", "completedReport"] as const)(
+  "keeps recorded partial observations out of control recovery for report data (failure kind %s)",
+  async (kind) => {
+    const report = {
+      code: "recorded",
+      details: {
+        limit: deadlineParameterLimit("worker_timeout_ms", 5, 1_000),
+        partial_observation: {
+          ...partialResult(),
+          operation: "inspect_control_fixture",
+        },
       },
-    },
-  };
-  const result = await runFixtureCommand(new CliOutcome(report));
-  expect(result.exitCode).toBe(0);
+    };
+    const result = await runFixtureCommand(
+      new CliOutcome(report, kind === undefined ? undefined : { kind }),
+    );
+    expect(result.exitCode).toBe(kind === undefined ? 0 : 1);
+    expect(result.output).toEqual(report);
+    expect(result.controls).toBeUndefined();
+  },
+);
+
+it("keeps controls declared on the report itself when the report failed", async () => {
+  const report = partialResult();
+  const result = await runFixtureCommand(
+    new CliOutcome(report, { kind: "completedReport" }),
+  );
+  expect(result.exitCode).toBe(1);
+  expect(result.controls).toEqual({ worker_timeout_ms: "--worker-timeout-ms" });
   expect(result.output).toEqual(report);
-  expect(result.controls).toBeUndefined();
 });
 
 it("reads a failure's partial Evidence of the same operation at the declared positions only", async () => {
@@ -328,6 +343,65 @@ it.each(["yaml", "toon"] as const)(
         command: "fixture",
         duration: "0ms",
         cli_controls: cliControls,
+      },
+    });
+  },
+);
+
+it.each(["json", "jsonl", "yaml"] as const)(
+  "retains collected controls when a %s filter cannot represent the selected array",
+  async (format) => {
+    const { text, collected } = await written(
+      [
+        "--format",
+        format,
+        "--full-output",
+        "--filter-output",
+        "unknowns[0],unknowns.length",
+      ],
+      cliControls,
+    );
+    expect(collected).toBe(1);
+    const document = format === "yaml" ? parseYaml(text) : JSON.parse(text);
+    const envelope = format === "jsonl" ? document.result : document;
+    expect(envelope).toMatchObject({
+      ok: false,
+      error: { code: "invalid_request" },
+    });
+    expect(envelope.meta).toEqual({
+      command: "fixture",
+      duration: "0ms",
+      cli_controls: cliControls,
+    });
+  },
+);
+
+it.each([cliControls, undefined])(
+  "omits success suggestions when TOON refuses a value with controls %j",
+  async (controls) => {
+    const { output, text } = captureResultOutput([
+      "fixture",
+      "--format",
+      "toon",
+      "--full-output",
+    ]);
+    if (output === undefined) throw new Error("Missing output surface");
+    await output.write(
+      { label: "\ud800" },
+      {
+        command: "fixture",
+        duration: "0ms",
+        cta: { description: "Next", commands: [{ command: "rea mcp" }] },
+        cliControls: controls,
+      },
+    );
+    expect(decodeToon(text())).toEqual({
+      ok: false,
+      error: expect.objectContaining({ code: "invalid_request" }),
+      meta: {
+        command: "fixture",
+        duration: "0ms",
+        ...(controls === undefined ? {} : { cli_controls: controls }),
       },
     });
   },

@@ -29,6 +29,7 @@ import { bamlDocumentSummaryViewResultSchema } from "./summarySchemas/bamlDocume
 import { batchDecompileSummaryViewResultSchema } from "./summarySchemas/batchDecompileSummarySchema.js";
 import { binaryLayoutSummaryViewResultSchema } from "./summarySchemas/binaryLayoutSummarySchema.js";
 import { browserScenarioSummaryViewResultSchema } from "./summarySchemas/browserScenarioSummarySchema.js";
+import { nativeUiScenarioSummaryViewResultSchema } from "./nativeUiScenarioView.js";
 import { byteEntropySummaryViewResultSchema } from "./summarySchemas/byteEntropySummarySchema.js";
 import { dartAotSummaryViewResultSchema } from "./summarySchemas/dartAotSummarySchema.js";
 import { debPackageSummaryViewResultSchema } from "./summarySchemas/debPackageSummarySchema.js";
@@ -65,7 +66,7 @@ import { nativeFunctionMatchingSummaryViewResultSchema } from "./summarySchemas/
 import { nativeFunctionSummaryViewResultSchema } from "./summarySchemas/nativeFunctionSummarySchema.js";
 import { nativeInventorySummaryViewResultSchema } from "./summarySchemas/nativeInventorySummarySchema.js";
 import { nativeLoadImageSummaryViewResultSchema } from "./summarySchemas/nativeLoadImageSummarySchema.js";
-import { nativeObservationSummaryViewResultSchemas } from "./summarySchemas/nativeObservationSummarySchemas.js";
+import { nativeObservationVariants } from "./summarySchemas/nativeObservationSummarySchemas.js";
 import { nativeProcedureReferencesSummaryViewResultSchema } from "./summarySchemas/nativeProcedureReferencesSummarySchema.js";
 import { nativeValueTraceSummaryViewResultSchema } from "./summarySchemas/nativeValueTraceSummarySchema.js";
 import { nugetNupkgSummaryViewResultSchema } from "./summarySchemas/nugetNupkgSummarySchema.js";
@@ -95,14 +96,7 @@ import { webSourceLocationSummaryViewResultSchema } from "./summarySchemas/webSo
 
 const nativeObservationSummaryViewResultSchema = z.discriminatedUnion(
   "parent_operation",
-  [
-    nativeObservationSummaryViewResultSchemas.procedure_address,
-    nativeObservationSummaryViewResultSchemas.procedure_callees,
-    nativeObservationSummaryViewResultSchemas.procedure_callers,
-    nativeObservationSummaryViewResultSchemas.xrefs,
-    nativeObservationSummaryViewResultSchemas.resolve_containing_procedure,
-    nativeObservationSummaryViewResultSchemas.get_call_graph,
-  ],
+  nativeObservationVariants((summary) => summary),
 );
 
 const retainedSummaryViewResultSchemas = {
@@ -149,6 +143,7 @@ const retainedSummaryViewResultSchemas = {
   inspect_managed_members: managedMemberSummaryViewResultSchema,
   inspect_web_network_capture: webNetworkCaptureSummaryViewResultSchema,
   capture_browser_scenario: browserScenarioSummaryViewResultSchema,
+  capture_native_ui_scenario: nativeUiScenarioSummaryViewResultSchema,
   inspect_android_package: androidPackageSummaryViewResultSchema,
   inspect_android_jni_bindings: androidJniSummaryViewResultSchema,
   inspect_android_class: androidClassSummaryViewResultSchema,

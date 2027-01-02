@@ -40,9 +40,12 @@ export const bundleRuntime = async (root) => {
       ),
       platform: "node",
       treeshake: directory === "mcp",
-      external: (source) =>
-        isMetadataModule(source) ||
-        (!source.startsWith(".") && !isAbsolute(source)),
+      external:
+        sep === "/"
+          ? [/^(?:$|[^./\0])/u, ...recordedModules]
+          : (source) =>
+              isMetadataModule(source) ||
+              (!source.startsWith(".") && !isAbsolute(source)),
       plugins: [
         {
           name: "preserve-compiled-module-locations",

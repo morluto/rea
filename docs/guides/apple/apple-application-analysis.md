@@ -197,10 +197,12 @@ AppleDouble sidecar files (`._*` and `__MACOSX/`) are inventory facts, but they
 describe neighbouring files. They are excluded from roots, bundle roles, and the
 anatomy components.
 
-The projection does not read plists. Use `inspect_plist` on a bundle's
-`info_plist_path` or a launchd plist to read `CFBundleExecutable`, identifiers,
-`SMPrivilegedExecutables`, `BundleProgram`, URL schemes, and usage descriptions,
-and any CarPlay scene declaration (see [CarPlay detection](#carplay-detection)).
+Without `artifact_path` the projection does not read plists. With it, the
+projection reads only the ones needed for
+[background jobs, services and helpers](#background-jobs-services-and-helpers).
+Use `inspect_plist` on a bundle's `info_plist_path` to read
+`CFBundleExecutable`, URL schemes, usage descriptions, and any CarPlay scene
+declaration (see [CarPlay detection](#carplay-detection)).
 MCP calls require an existing `open_binary` or `open_bundle_resources` session,
 including when `inspect_plist.path` is explicit. For a bundle without a resolved
 executable, open its resource session first. The CLI `rea inspect-plist <path>`
@@ -213,6 +215,75 @@ codesign can select, `slices.checked` the ones whose own signing state was
 read, and `slices.unsigned` those reported unsigned. Any other slice in
 `architectures` that is not in `checked`, and any slice behind
 `unmapped: true`, has an unknown signing state.
+A slice that some codesign releases do not know by name, such as `arm64e.x1`, is
+requested by CPU type and subtype instead, so `provenance` shows
+`-a 16777228,12`.
+
+## Background jobs, services and helpers
+
+To see what a macOS app runs in the background and who may talk to what, pass
+the inventoried application as `artifact_path`:
+
+```sh
+rea inspect-artifact /Applications/Example.app --detail complete --json > inspection.json
+jq -s '{inventory_evidence: ., artifact_path: "/Applications/Example.app"}' inspection.json > projection-input.json
+rea project-apple-application-graph projection-input.json --json
+```
+
+`artifact_path` is the `.app` directory, IPA or ZIP that was inventoried. MCP
+needs an absolute path; the CLI also accepts a relative one. For a DMG, mount it and inspect the `.app` directory inside. REA
+reads only the property lists and helper files it needs and checks each one
+against the inventoried SHA-256. Nothing is launched or registered. One file is
+read up to `max_declaration_bytes` (default 256 MiB, at most 1 GiB); a larger
+one is reported as unknown.
+
+`relationships` then lists what the bundle declares. It is `null` when
+`artifact_path` was not given, and an empty array when the application declares
+none of these:
+
+| `kind`              | From → to                                           | Declared values                                                                                                        |
+| ------------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `launchd-job`       | Bundle → plist in `LaunchAgents` or `LaunchDaemons` | `domain`, `label`, `bundle_program`, `program`, `program_arguments`, `associated_bundle_identifiers`, `program_target` |
+| `mach-service`      | launchd plist or helper → nothing                   | `service_name`                                                                                                         |
+| `xpc-service`       | Enclosing bundle → `.xpc`                           | `service_name`, `service_type`, `run_loop_type`, `join_existing_session`, `environment_variable_names`                 |
+| `privileged-helper` | App → file in `Contents/Library/LaunchServices`     | `helper_requirement`, `client_requirements`, `label`                                                                   |
+| `login-item`        | App → app in `Contents/Library/LoginItems`          | `bundle_identifier`                                                                                                    |
+| `system-extension`  | App → bundle in `Contents/Library/SystemExtensions` | `bundle_identifier`                                                                                                    |
+
+- `program_target` resolves `BundleProgram` inside the owning bundle:
+  `inventoried`, `symlink` or `missing`. An absolute `Program` or first
+  `ProgramArguments` entry is `outside-inventory` and is not looked up.
+- `service_type_documented` is `false` for a `ServiceType` other than
+  `Application`, the only value Apple documents. The value is still reported.
+- `helper_requirement` is what the app expects of the helper, from its
+  `SMPrivilegedExecutables`. `client_requirements` is what the helper expects of
+  its clients, from its own `SMAuthorizedClients`. Both are copied as text. Their
+  syntax is not checked and they are not evaluated against a signature.
+- A privileged helper has two name checks. `helper_file` and
+  `application_entry` say whether the file and the app's entry exist, so a
+  renamed helper appears as two edges. A helper path behind a symbolic link is
+  `unknown`, because links are not followed. `label_check` compares the embedded
+  launchd `Label` with the expected name. System extensions have
+  `file_name_check`, which compares the file name with the bundle identifier.
+
+A helper's property lists are read from the Mach-O sections
+`__TEXT,__info_plist` and `__TEXT,__launchd_plist`. Apple's documentation does
+not name these sections, so their sources carry `basis: "toolchain-convention"`.
+When the slices of a universal helper embed different lists, the shared fields
+are `null` and `slices` holds the values of each architecture.
+
+Each edge lists its `sources`: the file, its SHA-256, the Mach-O section and
+architectures if any, and the key path behind each reported field. `status` is:
+
+- `declared`: every value was read. `problems` may still note a missing section.
+- `malformed`: a property list does not decode, or a key has the wrong type. The
+  raw value is in `malformed_values`.
+- `unknown`: a file could not be read or no longer matches the inventory. REA
+  reads property lists up to 16 MiB and helpers up to 256 MiB.
+
+Any edge that is not `declared` makes the overall coverage `partial` and adds a
+limitation naming the file. Relationships describe the bundle. They do not show
+what launchd has loaded, what the user approved, or which clients connected.
 
 ## CarPlay detection
 
@@ -311,6 +382,10 @@ including repeats, stop at 65536 per slice. A larger table is unsupported
 instead of caching one string per offset.
 Nothing is executed and no Apple tool is required, so the tool also works off
 macOS.
+
+Each Mach-O slice can declare its own install name with `LC_ID_DYLIB`.
+If a slice repeats that command, the trace marks the candidate as
+`malformed`, even when the two names agree.
 
 Resolution follows dyld:
 

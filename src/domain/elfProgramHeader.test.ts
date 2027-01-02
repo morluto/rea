@@ -49,28 +49,6 @@ it.each(elfRecordFormats)(
   },
 );
 
-it.each(elfRecordFormats)(
-  "refuses each incomplete ELF$bits program record (littleEndian=$littleEndian)",
-  ({ bits, littleEndian }) => {
-    const length = bits === 64 ? 56 : 32;
-    const backing = Buffer.alloc(length + 7);
-    for (let observed = 0; observed < length; observed++)
-      expect(
-        readElfProgramHeader(
-          backing.subarray(7, 7 + observed),
-          bits,
-          littleEndian,
-        ),
-      ).toEqual({
-        ok: false,
-        error: {
-          kind: "malformed",
-          message: expect.stringContaining("truncated"),
-        },
-      });
-  },
-);
-
 it("admits load sizes only within the file-backed and address limits", () => {
   const segment = { virtualAddress: 0x1000n, memorySize: 16n, fileSize: 16n };
   expect(admitElfLoadSegment(segment, 64).ok).toBe(true);

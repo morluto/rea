@@ -61,15 +61,15 @@ cliTest(
         diagnostics: {
           listener_failure: {
             kind: "host_lookup",
-            system_code: "ENOTFOUND",
+            system_code: expect.toBeOneOf(["ENOTFOUND", "EAI_AGAIN"]),
           },
+          listener_phase: "startup",
         },
       },
     });
     expect(result.output.remediation).toMatchObject({
       action: expect.stringContaining("--host or MCP_HOST"),
     });
-    expect(JSON.stringify(result.output)).toContain("ENOTFOUND");
     expect(JSON.stringify(result.output)).not.toContain(
       "Choose another --port",
     );
@@ -137,6 +137,8 @@ cliTest(
 );
 
 it.each([
+  ["ENOTFOUND", "host_lookup", "Check --host or MCP_HOST"],
+  ["EAI_AGAIN", "host_lookup", "Check --host or MCP_HOST"],
   ["EACCES", "permission_denied", "permitted to bind"],
   ["EPERM", "permission_denied", "permitted to bind"],
   ["EADDRNOTAVAIL", "host_unavailable", "address assigned to this machine"],

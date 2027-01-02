@@ -1,3 +1,4 @@
+import { byPid } from "./ProcessOwnership.fixture.js";
 import { expect, it, vi } from "vitest";
 
 import {
@@ -40,14 +41,8 @@ const fixture = (
     listProcesses: async () => (listed ? [row] : []),
     environment: async () => ({}),
     runTokens: async (entries) =>
-      new Map(
-        entries.map(({ pid }) => [
-          pid,
-          { state: "readable", runId: undefined } as const,
-        ]),
-      ),
-    processIdentities: async (entries) =>
-      new Map(entries.map(({ pid }) => [pid, observe()])),
+      byPid(entries, () => ({ state: "readable", runId: undefined }) as const),
+    processIdentities: async (entries) => byPid(entries, () => observe()),
     signalGroup,
   };
   return {

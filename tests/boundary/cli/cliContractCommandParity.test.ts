@@ -1,4 +1,5 @@
 import { parseCliArgv } from "../../../src/cli/argvParser.js";
+import { commandOptions } from "../../../src/cli/contractCommand.js";
 import { z } from "zod";
 import { describe, expect, it } from "vitest";
 
@@ -1234,6 +1235,40 @@ describe("Opening options of session-targeted contract commands", () => {
       const format = target.options.find(({ key }) => key === "target-format")!;
       expect(admits(format.schema, "raw-binary")).toBe(true);
       expect(admits(format.schema, "esp-flash-image")).toBe(false);
+      expect(openingKeys(description)).toContain("dsym-path");
+      expect(
+        target.admitOpening(description.contract.name, {
+          [target.key]: "rel/app",
+          "dsym-path": "/abs/app.dSYM",
+        }),
+      ).toEqual({
+        ok: true,
+        value: { dsym_path: "/abs/app.dSYM" },
+      });
+      const relativeDsym = target.admitOpening(description.contract.name, {
+        [target.key]: "rel/app",
+        "dsym-path": "rel/app.dSYM",
+      });
+      expect(relativeDsym.ok).toBe(false);
+      if (!relativeDsym.ok)
+        expect(relativeDsym.error.issues).toEqual([
+          expect.objectContaining({ path: ["dsym-path"] }),
+        ]);
+      const dsymWithFormat = target.admitOpening(description.contract.name, {
+        [target.key]: "rel/app",
+        "target-format": "raw-binary",
+        architecture: "x86",
+        "entry-point": "0x100",
+        "dsym-path": "/abs/app.dSYM",
+      });
+      expect(dsymWithFormat.ok).toBe(false);
+      if (!dsymWithFormat.ok)
+        expect(dsymWithFormat.error.issues).toEqual([
+          expect.objectContaining({
+            path: ["dsym-path"],
+            message: expect.stringContaining("detected Mach-O"),
+          }),
+        ]);
     },
   );
 
@@ -2036,4 +2071,40 @@ describe("Contract command field groups", () => {
       }),
     ).toThrow("group_probe.path is a required group member");
   });
+});
+
+it("admits sample-windows-process --producer-limits JSON text within output_bytes bounds", () => {
+  const description = descriptions.find(
+    ({ command }) => command === "sample-windows-process",
+  );
+  expect(description).toBeDefined();
+  if (description === undefined) return;
+
+  const optionsSchema = commandOptions(description);
+  const parsed = optionsSchema.safeParse({
+    pid: 1234,
+    producerLimits: '{"output_bytes":134217728}',
+  });
+  expect(parsed.success).toBe(true);
+  if (parsed.success) {
+    expect(
+      description.admit(parsed.data as Readonly<Record<string, unknown>>),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        input: { pid: 1234, producer_limits: { output_bytes: 134217728 } },
+      },
+    });
+  }
+
+  for (const producerLimits of [
+    '{"output_bytes":0}',
+    '{"output_bytes":268435457}',
+    '{"output_bytes":"134217728"}',
+    "not-json",
+  ]) {
+    expect(optionsSchema.safeParse({ pid: 1234, producerLimits }).success).toBe(
+      false,
+    );
+  }
 });

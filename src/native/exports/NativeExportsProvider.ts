@@ -87,7 +87,7 @@ export class NativeExportsProvider implements NativeExportsPort {
         );
         assertArtifactReadActive(signal);
         return ok(report);
-      });
+      }, options?.signal);
     } catch (cause) {
       return err(nativeExportsFailure(cause, input, snapshot));
     }

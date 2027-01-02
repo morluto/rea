@@ -1,3 +1,6 @@
+import { createDeferred } from "../../tests/fixtures/deferred.js";
+import { listenOnLoopback } from "../../tests/support/listenOnLoopback.js";
+import { testWaitDeadline } from "../../tests/support/testWait.js";
 import { once } from "node:events";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
@@ -7,18 +10,33 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ProcessOwnershipEvidenceOwner } from "../process/ProcessOwnershipEvidence.js";
 import {
+  createCoordinatedClose,
   createPlaywrightScenarioStartupProxy,
   parseDevToolsActivePort,
   terminateCoordinatedChromiumProcess,
   type PlaywrightScenarioStartupProxy,
 } from "./PlaywrightScenarioStartupProxy.js";
 
-interface FakeUpstream {
-  readonly wsUrl: string;
-  readonly received: unknown[];
-  sendToClient(message: unknown): void;
-  close(): Promise<void>;
-}
+const observeFrames = (socket: WebSocket) => {
+  const received: WebSocket.RawData[] = [];
+  socket.on("message", (data) => {
+    received.push(data);
+  });
+  return {
+    socket,
+    send(message: object): Buffer {
+      const text = JSON.stringify(message);
+      socket.send(text);
+      return Buffer.from(text);
+    },
+    async expectReceived(...expected: Buffer[]): Promise<void> {
+      const signal = AbortSignal.timeout(testWaitDeadline());
+      while (received.length < expected.length)
+        await once(socket, "message", { signal });
+      expect(received).toStrictEqual(expected);
+    },
+  };
+};
 
 const cleanups: (() => Promise<void>)[] = [];
 
@@ -29,75 +47,52 @@ afterEach(async () => {
   }
 });
 
-const startFakeUpstream = async (): Promise<FakeUpstream> => {
+const startFakeUpstream = async () => {
   const server = createServer();
   const wss = new WebSocketServer({ server });
-  const received: unknown[] = [];
-  let clientSocket: WebSocket | undefined;
-  let connectedResolve: (() => void) | undefined;
-  const connected = new Promise<void>((resolve) => {
-    connectedResolve = resolve;
-  });
+  const connected = createDeferred<ReturnType<typeof observeFrames>>();
+  wss.on("connection", (socket) => connected.resolve(observeFrames(socket)));
 
-  wss.on("connection", (socket) => {
-    clientSocket = socket;
-    connectedResolve?.();
-    socket.on("message", (data) => {
-      received.push(JSON.parse(data.toString("utf8")));
-    });
-  });
-
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const addr = server.address();
-  if (addr === null || typeof addr === "string")
-    throw new Error("Expected TCP address");
+  const addr = await listenOnLoopback(server);
   const wsUrl = `ws://127.0.0.1:${String(addr.port)}/devtools/browser/fake`;
 
   const close = async (): Promise<void> => {
-    clientSocket?.terminate();
+    for (const socket of wss.clients) socket.terminate();
     await new Promise<void>((resolve) => wss.close(() => resolve()));
     await new Promise<void>((resolve) => server.close(() => resolve()));
   };
   cleanups.push(close);
 
-  return {
-    wsUrl,
-    received,
-    sendToClient: (message) => {
-      if (clientSocket?.readyState === WebSocket.OPEN) {
-        clientSocket.send(JSON.stringify(message));
-        return;
-      }
-      void connected.then(() => {
-        if (clientSocket?.readyState === WebSocket.OPEN)
-          clientSocket.send(JSON.stringify(message));
-      });
-    },
-    close,
-  };
+  return { wsUrl, connected: connected.promise };
 };
 
-const connectClient = async (endpoint: string): Promise<WebSocket> => {
+const connectClient = async (endpoint: string) => {
   const socket = new WebSocket(endpoint);
   await once(socket, "open");
   cleanups.push(async () => {
     socket.terminate();
   });
-  return socket;
+  return observeFrames(socket);
 };
 
-const waitForMessages = async (
-  list: readonly unknown[],
-  count: number,
-): Promise<void> => {
-  for (let i = 0; i < 100; i += 1) {
-    if (list.length >= count) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(
-    `Timed out waiting for ${String(count)} messages (received ${String(list.length)}).`,
-  );
-};
+const attachment = (
+  sessionId: string,
+  targetId: string,
+  type: "page" | "iframe",
+  canAccessOpener: boolean,
+) => ({
+  method: "Target.attachedToTarget",
+  params: {
+    sessionId,
+    waitingForDebugger: true,
+    targetInfo: { targetId, type, canAccessOpener },
+  },
+});
+const resume = (id: number, sessionId: string) => ({
+  id,
+  sessionId,
+  method: "Runtime.runIfWaitingForDebugger",
+});
 
 describe("parseDevToolsActivePort", () => {
   it("normalizes a valid 2-line file into a loopback browser socket URL", () => {
@@ -293,179 +288,213 @@ describe("createPlaywrightScenarioStartupProxy", () => {
     expect(status).toBe(200);
   });
 
-  it("holds Runtime.runIfWaitingForDebugger and subsequent session messages only for enabled canAccessOpener page targets", async () => {
+  const openBridge = async () => {
     const upstream = await startFakeUpstream();
     const proxy = await startProxy(upstream.wsUrl);
     const client = await connectClient(proxy.endpoint);
-    const clientReceived: unknown[] = [];
-    client.on("message", (data) => {
-      clientReceived.push(JSON.parse(data.toString("utf8")));
-    });
+    return { proxy, client, upstream: await upstream.connected };
+  };
 
-    upstream.sendToClient({
-      method: "Target.attachedToTarget",
-      params: {
-        sessionId: "s-noopener",
-        waitingForDebugger: true,
-        targetInfo: {
-          targetId: "t-noopener",
-          type: "page",
-          canAccessOpener: false,
-        },
-      },
-    });
-    upstream.sendToClient({
-      method: "Target.attachedToTarget",
-      params: {
-        sessionId: "s-iframe",
-        waitingForDebugger: true,
-        targetInfo: {
-          targetId: "t-iframe",
-          type: "iframe",
-          canAccessOpener: true,
-        },
-      },
-    });
-    upstream.sendToClient({
-      method: "Target.attachedToTarget",
-      params: {
-        sessionId: "s-opener",
-        waitingForDebugger: true,
-        targetInfo: {
-          targetId: "t-opener",
-          type: "page",
-          canAccessOpener: true,
-        },
-      },
-    });
-    await waitForMessages(clientReceived, 3);
-
+  it("holds Runtime.runIfWaitingForDebugger and subsequent session messages only for enabled canAccessOpener page targets", async () => {
+    const { proxy, client, upstream } = await openBridge();
+    const noOpener = upstream.send(
+      attachment("s-noopener", "t-noopener", "page", false),
+    );
+    const iframe = upstream.send(
+      attachment("s-iframe", "t-iframe", "iframe", true),
+    );
+    const opener = upstream.send(
+      attachment("s-opener", "t-opener", "page", true),
+    );
+    await client.expectReceived(noOpener, iframe, opener);
     proxy.coordinator.enable();
 
-    client.send(
-      JSON.stringify({
-        id: 1,
-        sessionId: "s-noopener",
-        method: "Runtime.runIfWaitingForDebugger",
-      }),
-    );
-    client.send(
-      JSON.stringify({
-        id: 2,
-        sessionId: "s-iframe",
-        method: "Runtime.runIfWaitingForDebugger",
-      }),
-    );
-    client.send(
-      JSON.stringify({
-        id: 3,
-        sessionId: "s-opener",
-        method: "Page.enable",
-      }),
-    );
-    await waitForMessages(upstream.received, 3);
-    expect(
-      upstream.received.map((item) => (item as { id: number }).id),
-    ).toEqual([1, 2, 3]);
+    const first = client.send(resume(1, "s-noopener"));
+    const second = client.send(resume(2, "s-iframe"));
+    const enable = client.send({
+      id: 3,
+      sessionId: "s-opener",
+      method: "Page.enable",
+    });
+    await upstream.expectReceived(first, second, enable);
 
-    client.send(
-      JSON.stringify({
-        id: 4,
-        sessionId: "s-opener",
-        method: "Runtime.runIfWaitingForDebugger",
-      }),
-    );
-    client.send(
-      JSON.stringify({
-        id: 5,
-        sessionId: "s-opener",
-        method: "Runtime.enable",
-      }),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 40));
-    expect(upstream.received).toHaveLength(3);
+    const held = client.send(resume(4, "s-opener"));
+    const runtime = client.send({
+      id: 5,
+      sessionId: "s-opener",
+      method: "Runtime.enable",
+    });
+    const lifecycle = client.send({
+      id: 7,
+      sessionId: "s-opener",
+      method: "Page.setLifecycleEventsEnabled",
+      params: { enabled: true },
+    });
+    const version = client.send({ id: 6, method: "Browser.getVersion" });
+    await upstream.expectReceived(first, second, enable, version);
 
     proxy.coordinator.releaseTarget("t-opener");
-    await waitForMessages(upstream.received, 5);
-    expect(
-      upstream.received.map((item) => (item as { id: number }).id),
-    ).toEqual([1, 2, 3, 4, 5]);
+    await upstream.expectReceived(
+      first,
+      second,
+      enable,
+      version,
+      held,
+      runtime,
+      lifecycle,
+    );
   });
 
   it("passes through immediately when targetId was already released before Runtime.runIfWaitingForDebugger arrives", async () => {
-    const upstream = await startFakeUpstream();
-    const proxy = await startProxy(upstream.wsUrl);
-    const client = await connectClient(proxy.endpoint);
-    const clientReceived: unknown[] = [];
-    client.on("message", (data) => {
-      clientReceived.push(JSON.parse(data.toString("utf8")));
-    });
-
+    const { proxy, client, upstream } = await openBridge();
     proxy.coordinator.enable();
-    upstream.sendToClient({
-      method: "Target.attachedToTarget",
-      params: {
-        sessionId: "s-fast",
-        waitingForDebugger: true,
-        targetInfo: {
-          targetId: "t-fast",
-          type: "page",
-          canAccessOpener: true,
-        },
-      },
-    });
-    await waitForMessages(clientReceived, 1);
-
-    proxy.coordinator.releaseTarget("t-fast");
-    client.send(
-      JSON.stringify({
-        id: 10,
-        sessionId: "s-fast",
-        method: "Runtime.runIfWaitingForDebugger",
-      }),
+    await client.expectReceived(
+      upstream.send(attachment("s-fast", "t-fast", "page", true)),
     );
-    await waitForMessages(upstream.received, 1);
-    expect(upstream.received[0]).toMatchObject({ id: 10 });
+    proxy.coordinator.releaseTarget("t-fast");
+    await upstream.expectReceived(client.send(resume(10, "s-fast")));
+  });
+
+  it.each([false, true])(
+    "shares shutdown until sockets close (first termination fails: %s)",
+    async (refused) => {
+      const upstream = await startFakeUpstream();
+      const proxy = await startProxy(upstream.wsUrl);
+      const client = await connectClient(proxy.endpoint);
+      const version = client.send({ id: 1, method: "Browser.getVersion" });
+      await (await upstream.connected).expectReceived(version);
+
+      if (refused) {
+        const failure = new Error("termination failed");
+        const terminate = vi
+          .spyOn(WebSocket.prototype, "terminate")
+          .mockImplementationOnce(() => {
+            throw failure;
+          });
+        try {
+          const outcomes = await Promise.allSettled([
+            proxy.close(),
+            proxy.close(),
+          ]);
+          const refusal = { status: "rejected", reason: failure };
+          expect(outcomes).toEqual([refusal, refusal]);
+          expect(terminate).toHaveBeenCalledOnce();
+        } finally {
+          terminate.mockRestore();
+        }
+      }
+
+      const closed = once(client.socket, "close");
+      const first = proxy.close();
+      const joined = proxy.close();
+      await Promise.all([first, joined, closed]);
+      expect(joined).toBe(first);
+      expect(client.socket.readyState).toBe(WebSocket.CLOSED);
+    },
+  );
+
+  it.each([true, false])(
+    "releases live target sessions in hold order (selective release: %s)",
+    async (selective) => {
+      const { proxy, client, upstream } = await openBridge();
+      proxy.coordinator.enable();
+      const a = upstream.send(attachment("a", "popup", "page", true));
+      const b = upstream.send(attachment("b", "other", "page", true));
+      const c = upstream.send(attachment("c", "popup", "page", true));
+      const d = upstream.send(attachment("d", "popup", "page", true));
+      await client.expectReceived(a, b, c, d);
+
+      const first = client.send(resume(1, "d"));
+      const other = client.send(resume(2, "b"));
+      client.send(resume(3, "c"));
+      const last = client.send(resume(4, "a"));
+      const before = client.send({ id: 5, method: "Browser.getVersion" });
+      await upstream.expectReceived(before);
+
+      const detached = upstream.send({
+        method: "Target.detachedFromTarget",
+        params: { sessionId: "c" },
+      });
+      await client.expectReceived(a, b, c, d, detached);
+      if (selective) {
+        proxy.coordinator.releaseTarget("popup");
+        await upstream.expectReceived(before, first, last);
+      }
+      proxy.coordinator.releaseAll();
+      const after = client.send({ id: 6, method: "Browser.getVersion" });
+      await upstream.expectReceived(before, first, last, other, after);
+    },
+  );
+
+  it("discards held commands when shutdown needs a retry", async () => {
+    const { proxy, client, upstream } = await openBridge();
+    proxy.coordinator.enable();
+    await client.expectReceived(
+      upstream.send(attachment("held", "popup", "page", true)),
+    );
+    client.send(resume(1, "held"));
+    client.send({ id: 2, sessionId: "held", method: "Page.enable" });
+    const version = client.send({ id: 3, method: "Browser.getVersion" });
+    await upstream.expectReceived(version);
+
+    const refusal = new Error("termination failed");
+    const terminate = vi
+      .spyOn(WebSocket.prototype, "terminate")
+      .mockImplementationOnce(() => {
+        throw refusal;
+      });
+    const send = vi.spyOn(WebSocket.prototype, "send");
+    try {
+      await expect(proxy.close()).rejects.toBe(refusal);
+      proxy.coordinator.releaseAll();
+      proxy.coordinator.releaseTarget("popup");
+      const closed = once(client.socket, "close");
+      await Promise.all([proxy.close(), closed]);
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      send.mockRestore();
+      terminate.mockRestore();
+    }
   });
 
   it("flushes held commands cleanly on releaseAll", async () => {
-    const upstream = await startFakeUpstream();
-    const proxy = await startProxy(upstream.wsUrl);
-    const client = await connectClient(proxy.endpoint);
-    const clientReceived: unknown[] = [];
-    client.on("message", (data) => {
-      clientReceived.push(JSON.parse(data.toString("utf8")));
-    });
-
+    const { proxy, client, upstream } = await openBridge();
     proxy.coordinator.enable();
-    upstream.sendToClient({
-      method: "Target.attachedToTarget",
-      params: {
-        sessionId: "s-held",
-        waitingForDebugger: true,
-        targetInfo: {
-          targetId: "t-held",
-          type: "page",
-          canAccessOpener: true,
-        },
-      },
-    });
-    await waitForMessages(clientReceived, 1);
-
-    client.send(
-      JSON.stringify({
-        id: 21,
-        sessionId: "s-held",
-        method: "Runtime.runIfWaitingForDebugger",
-      }),
+    await client.expectReceived(
+      upstream.send(attachment("s-held", "t-held", "page", true)),
     );
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(upstream.received).toHaveLength(0);
 
+    const held = client.send(resume(21, "s-held"));
+    const version = client.send({ id: 22, method: "Browser.getVersion" });
+    await upstream.expectReceived(version);
     proxy.coordinator.releaseAll();
-    await waitForMessages(upstream.received, 1);
-    expect(upstream.received[0]).toMatchObject({ id: 21 });
+    await upstream.expectReceived(version, held);
   });
+});
+
+it("shares coordinated shutdown and retries only the failed steps in order", async () => {
+  const proxy = vi.fn(async () => undefined).mockRejectedValueOnce(undefined);
+  const failure = new Error("process still running");
+  const processClose = vi
+    .fn(async () => undefined)
+    .mockRejectedValueOnce(failure);
+  const close = createCoordinatedClose("stop failed", proxy, processClose);
+
+  const first = close();
+  expect(close()).toBe(first);
+  await expect(first).rejects.toMatchObject({
+    message: "stop failed",
+    errors: [undefined, failure],
+  });
+  expect(proxy).toHaveBeenCalledBefore(processClose);
+
+  proxy.mockRejectedValueOnce(undefined);
+  await expect(close()).rejects.toBeUndefined();
+  expect(processClose).toHaveBeenCalledTimes(2);
+  await close();
+  await close();
+  expect(proxy).toHaveBeenCalledTimes(3);
+  expect(processClose).toHaveBeenCalledTimes(2);
 });
 
 describe("terminateCoordinatedChromiumProcess", () => {

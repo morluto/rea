@@ -1,4 +1,3 @@
-import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
 import type { Budget } from "./budget.js";
 import type { SwfAbc } from "./formatMetadata/swfMetadata.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
@@ -9,7 +8,11 @@ import {
 } from "./swfAbcDeclarations.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import { readTypeName, resolveVectorTypes } from "./swfAbcVectorTypes.js";
-import { isScriptKeyword, ScriptStop } from "./swfScriptExpressions.js";
+import {
+  isScriptKeyword,
+  readScript,
+  ScriptStop,
+} from "./swfScriptExpressions.js";
 import { readExceptionTable } from "./swfAvm2Catch.js";
 import { abcDefaultValue } from "./swfAbcDefaults.js";
 import { inferAvm2 } from "./swfAvm2.js";
@@ -28,6 +31,11 @@ const readPool = <T>(
   );
   return rows;
 };
+
+export type LookupKey =
+  | string
+  | { namespace: string; name: string }
+  | { privateIndex: number; name: string };
 
 const readPools = (
   input: AbcCursor,
@@ -48,15 +56,20 @@ const readPools = (
   });
   const namespaces = readPool(
     input,
-    null as { kind: number; name: string; builtin: boolean } | null,
-    () => {
+    null as {
+      kind: number;
+      name: string;
+      builtin: boolean;
+      index: number;
+    } | null,
+    (index) => {
       const kind = input.byte();
       if (![5, 8, 22, 23, 24, 25, 26].includes(kind))
         throw new ScriptStop("malformed", input.offset - 1);
       const name = input.index(strings);
       const builtin =
         kind === 8 && name === "http://adobe.com/AS3/2006/builtin";
-      return { kind, name, builtin };
+      return { kind, name, builtin, index };
     },
   );
   const namespaceSets = readPool(
@@ -64,10 +77,7 @@ const readPools = (
     null as (typeof namespaces)[number] | "multiple",
     () => {
       const count = input.uint();
-      if (count === 1) {
-        const ns = input.index(namespaces);
-        return ns?.kind === 22 ? ns : null;
-      }
+      if (count === 1) return input.index(namespaces);
       let valid = count > 1;
       input.repeat(count, () => {
         if (!input.index(namespaces)) valid = false;
@@ -75,12 +85,11 @@ const readPools = (
       return valid ? "multiple" : null;
     },
   );
-  const lookupKeys = new Map<
-    number,
-    string | { namespace: string; name: string }
-  >();
+  const lookupKeys = new Map<number, LookupKey>();
   const internalNames = new Map<number, string>();
   const indexedNames = new Set<number>();
+  const attributeNames = new Map<number, string>();
+  const lateMultinames = new Map<number, "multinameL" | "multinameLA">();
   const qualifiedNames = new Set<number>();
   const builtinNames = new Map<number, string>();
   const publicKeywords = new Map<number, string>();
@@ -98,12 +107,23 @@ const readPools = (
         const single = set ? null : input.index(namespaces);
         const name = input.index(strings);
         const ns = set ? input.index(namespaceSets) : single;
-        if (ns === null || !name || kind === 13 || kind === 14) return null;
+        if (ns === null || !name) return null;
+        if (set && ns !== "multiple" && ns.kind !== 22) return null;
+        if (kind === 13 || kind === 14) {
+          budget.charge(16, () => new ScriptStop("limited", input.offset));
+          attributeNames.set(id, name);
+          return null;
+        }
         if (ns === "multiple" || ns.kind === 23) {
           if (!budget.tryCharge(16))
             throw new ScriptStop("limited", input.offset);
           const keys = ns === "multiple" ? lookupKeys : internalNames;
           keys.set(id, name);
+          return null;
+        }
+        if (ns.kind === 5) {
+          budget.charge(24, () => new ScriptStop("limited", input.offset));
+          lookupKeys.set(id, { privateIndex: ns.index, name });
           return null;
         }
         if (ns.kind !== 22 && ns.kind !== 8) return null;
@@ -148,8 +168,16 @@ const readPools = (
       case 27:
       case 28: {
         const ns = input.index(namespaceSets);
-        if (kind === 27 && ns !== "multiple" && ns?.name === "")
-          indexedNames.add(id);
+        const publicKey = ns !== "multiple" && ns?.kind === 22 && !ns.name;
+        if (kind === 27 && publicKey) indexedNames.add(id);
+        else if (
+          ns === "multiple" ||
+          publicKey ||
+          (kind === 28 && ns?.kind === 23)
+        ) {
+          budget.charge(16, () => new ScriptStop("limited", input.offset));
+          lateMultinames.set(id, kind === 27 ? "multinameL" : "multinameLA");
+        }
         break;
       }
       case 29:
@@ -184,6 +212,8 @@ const readPools = (
     ...(lookupKeys.size ? { lookupKeys } : {}),
     ...(runtimeNames.size ? { runtimeNames } : {}),
     ...(indexedNames.size ? { indexedNames } : {}),
+    ...(attributeNames.size ? { attributeNames } : {}),
+    ...(lateMultinames.size ? { lateMultinames } : {}),
   };
 };
 
@@ -556,21 +586,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
   };
 };
 
-export const inspectAbc = (bytes: Buffer, budget: Budget): SwfAbc => {
-  if (!budget.tryCharge(bytes.length)) return { status: "limited", offset: 0 };
-  try {
-    return decodeAbc(
-      new AbcCursor(new BinaryReader(bytes, true, "swf")),
-      budget,
-    );
-  } catch (cause) {
-    if (cause instanceof ScriptStop)
-      return { status: cause.status, offset: cause.offset };
-    if (cause instanceof BinaryFormatFailure)
-      return {
-        status: "malformed",
-        offset: cause.failure.offset ?? bytes.length,
-      };
-    throw cause;
-  }
-};
+export const inspectAbc = (bytes: Buffer, budget: Budget): SwfAbc =>
+  readScript(bytes, budget, (reader) =>
+    decodeAbc(new AbcCursor(reader), budget),
+  );

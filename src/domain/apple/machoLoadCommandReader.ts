@@ -485,7 +485,10 @@ export const frameLoadCommands = (
       bytes.subarray(cursor.nextOffset, cursor.nextOffset + 8),
     );
     if (!frame.ok)
-      return { status: "failed", failure: machoFailure.malformed(frame.error) };
+      return {
+        status: "failed",
+        failure: machoFailure.malformed(frame.error.message),
+      };
     const { index, command, offset, size } = frame.value;
     visit({
       index,
@@ -728,6 +731,12 @@ const decodeCommand = (
   | LazyLoadDylibInfoCommand
   | undefined => {
   if (command === LC.ID_DYLIB) {
+    if (slice.install_name !== null)
+      throw new MachoReadError(
+        machoFailure.malformed(
+          `load command ${index} repeats LC_ID_DYLIB in the same slice`,
+        ),
+      );
     slice.install_name = commandString(body, 24, index);
     return;
   }

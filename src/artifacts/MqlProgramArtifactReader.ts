@@ -1,6 +1,5 @@
 import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
-import { admitArtifactExpansion } from "./artifactExpansionAdmission.js";
+import { admitPositionalRegionBytes } from "./artifactExpansionAdmission.js";
 import type { MqlProgramMetadata } from "../domain/formatMetadata/mqlProgramMetadata.js";
 import {
   MQL_PROGRAM_HEADER_BYTES,
@@ -85,13 +84,11 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
         );
       throw artifactParseFailure(cause, signal);
     }
-    const expansionBudget =
-      this.#expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
-    const declaredBytes = layout.regions.reduce(
-      (total, region) => total + region.length,
-      0,
+    const expansionBudget = admitPositionalRegionBytes(
+      layout.regions,
+      fileSize,
+      this.#expandedBytes,
     );
-    admitArtifactExpansion(declaredBytes, expansionBudget);
     const outside = new PaddingByteCounts();
     const padding = new PaddingByteCounts();
     const ranges = [

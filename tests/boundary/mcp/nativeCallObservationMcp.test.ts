@@ -4,6 +4,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { z } from "zod";
 
 import { nativeCallObservationResultSchema } from "../../../src/domain/native/nativeCallObservation.js";
@@ -111,85 +113,81 @@ it("routes observe_native_calls through MCP with schema-checked input and output
       () => tracer,
     ),
   );
-  const server = createServer({ kind: "session", session });
-  const client = await linkFixtureClient(server, {
-    name: "native-calls-mcp-test",
-    version: "1",
+  const server = closedAfterTest(createServer({ kind: "session", session }));
+  const client = closedAfterTest(
+    await linkFixtureClient(server, {
+      name: "native-calls-mcp-test",
+      version: "1",
+    }),
+  );
+  const opened = await client.callTool({
+    name: "open_binary",
+    arguments: { path },
   });
-  try {
-    const opened = await client.callTool({
-      name: "open_binary",
-      arguments: { path },
-    });
-    expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
-    const called = await client.callTool({
-      name: "observe_native_calls",
-      arguments: {
-        breakpoints: [{ kind: "function", name: "open" }],
-        duration_ms: 1000,
-        environment: JSON.parse(
-          '{"__proto__":"selected literal value","constructor":"ordinary value"}',
-        ),
-      },
-    });
-    expect(called.isError, JSON.stringify(called.structuredContent)).not.toBe(
-      true,
-    );
-    const result = nativeCallObservationResultSchema.parse(
-      z
-        .object({ normalized_result: z.unknown() })
-        .parse(called.structuredContent).normalized_result,
-    );
-    expect(result.process).toMatchObject({ pid: 99, outcome: "exited" });
-    expect(result.breakpoints[0]?.locations[0]?.source_location).toEqual({
-      file_path: null,
-      line: 23,
-      column: null,
-    });
-
-    expect(result.target.environment).toEqual(
-      JSON.parse(
+  expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
+  const called = await client.callTool({
+    name: "observe_native_calls",
+    arguments: {
+      breakpoints: [{ kind: "function", name: "open" }],
+      duration_ms: 1000,
+      environment: JSON.parse(
         '{"__proto__":"selected literal value","constructor":"ordinary value"}',
       ),
-    );
-    expect(Object.hasOwn(result.target.environment, "__proto__")).toBe(true);
-    expect(result.breakpoints[0]?.request).toEqual({
-      kind: "function",
-      name: "open",
-      module: null,
-    });
-    const invalidEnvironment = await client.callTool({
-      name: "observe_native_calls",
-      arguments: {
-        breakpoints: [{ kind: "function", name: "open" }],
-        environment: JSON.parse('{"__proto__":7}'),
-      },
-    });
-    expect(parseMcpToolError(invalidEnvironment).error).toMatchObject({
-      code: "invalid_request",
-      details: {
-        issues: [
-          expect.objectContaining({
-            path: ["environment", "__proto__"],
-            reason: "invalid_type",
-            expected: "string",
-          }),
-        ],
-      },
-    });
-    const rejected = await client.callTool({
-      name: "observe_native_calls",
-      arguments: {
-        breakpoints: [{ kind: "function", name: "open" }],
-        duration_ms: 1,
-      },
-    });
-    expect(rejected.isError).toBe(true);
-    expect(tracer.calls).toBe(1);
-  } finally {
-    await client.close();
-    await server.close();
-  }
+    },
+  });
+  expect(called.isError, JSON.stringify(called.structuredContent)).not.toBe(
+    true,
+  );
+  const result = nativeCallObservationResultSchema.parse(
+    z.object({ normalized_result: z.unknown() }).parse(called.structuredContent)
+      .normalized_result,
+  );
+  expect(result.process).toMatchObject({ pid: 99, outcome: "exited" });
+  expect(result.breakpoints[0]?.locations[0]?.source_location).toEqual({
+    file_path: null,
+    line: 23,
+    column: null,
+  });
+
+  expect(result.target.environment).toEqual(
+    JSON.parse(
+      '{"__proto__":"selected literal value","constructor":"ordinary value"}',
+    ),
+  );
+  expect(Object.hasOwn(result.target.environment, "__proto__")).toBe(true);
+  expect(result.breakpoints[0]?.request).toEqual({
+    kind: "function",
+    name: "open",
+    module: null,
+  });
+  const invalidEnvironment = await client.callTool({
+    name: "observe_native_calls",
+    arguments: {
+      breakpoints: [{ kind: "function", name: "open" }],
+      environment: JSON.parse('{"__proto__":7}'),
+    },
+  });
+  expect(parseMcpToolError(invalidEnvironment).error).toMatchObject({
+    code: "invalid_request",
+    details: {
+      issues: [
+        expect.objectContaining({
+          path: ["environment", "__proto__"],
+          reason: "invalid_type",
+          expected: "string",
+        }),
+      ],
+    },
+  });
+  const rejected = await client.callTool({
+    name: "observe_native_calls",
+    arguments: {
+      breakpoints: [{ kind: "function", name: "open" }],
+      duration_ms: 1,
+    },
+  });
+  expect(rejected.isError).toBe(true);
+  expect(tracer.calls).toBe(1);
 });
 
 const partialObservationFor = (options: {
@@ -307,69 +305,66 @@ it.each([
         () => tracer,
       ),
     );
-    const server = createServer({ kind: "session", session });
-    const client = await linkFixtureClient(server, {
-      name: "native-calls-partial-mcp-test",
-      version: "1",
+    const server = closedAfterTest(createServer({ kind: "session", session }));
+    const client = closedAfterTest(
+      await linkFixtureClient(server, {
+        name: "native-calls-partial-mcp-test",
+        version: "1",
+      }),
+    );
+    const opened = await client.callTool({
+      name: "open_binary",
+      arguments: { path },
     });
-    try {
-      const opened = await client.callTool({
-        name: "open_binary",
-        arguments: { path },
-      });
-      expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
+    expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
 
-      const called = await client.callTool({
-        name: "observe_native_calls",
-        arguments: {
-          breakpoints: [{ kind: "function", name: "open" }],
-          arguments: launchArguments,
-          environment: launchEnvironment,
-          working_directory: workingDirectory,
-          duration_ms: 1000,
-        },
-      });
+    const called = await client.callTool({
+      name: "observe_native_calls",
+      arguments: {
+        breakpoints: [{ kind: "function", name: "open" }],
+        arguments: launchArguments,
+        environment: launchEnvironment,
+        working_directory: workingDirectory,
+        duration_ms: 1000,
+      },
+    });
 
-      expect(called.isError).toBe(true);
-      expect(parseMcpToolError(called)).toMatchObject({
-        error: {
-          code: expectedCode,
-          details: {
-            ...(cleanup === undefined
-              ? { cleanup: "complete" }
-              : {
-                  execution_failure: "execution_failure",
-                  cleanup: "incomplete",
-                  cleanup_reason: cleanup.reason,
-                }),
-            partial_observation: {
-              kind: "native-call-observation",
-              target: {
-                path,
-                sha256,
-                architecture: "arm64",
-                arguments: launchArguments,
-                environment: launchEnvironment,
-                working_directory: workingDirectory,
-              },
-              debugger: { version: "lldb-fixture" },
-              process: {
-                pid: 4242,
-                stdout: {
-                  text: "partial target output",
-                  bytes: 21,
-                  truncated: true,
-                  complete: false,
-                },
-              },
-              events: [{ sequence: 0, symbol: "open" }],
+    expect(called.isError).toBe(true);
+    expect(parseMcpToolError(called)).toMatchObject({
+      error: {
+        code: expectedCode,
+        details: {
+          ...(cleanup === undefined
+            ? { cleanup: "complete" }
+            : {
+                execution_failure: "execution_failure",
+                cleanup: "incomplete",
+                cleanup_reason: cleanup.reason,
+              }),
+          partial_observation: {
+            kind: "native-call-observation",
+            target: {
+              path,
+              sha256,
+              architecture: "arm64",
+              arguments: launchArguments,
+              environment: launchEnvironment,
+              working_directory: workingDirectory,
             },
+            debugger: { version: "lldb-fixture" },
+            process: {
+              pid: 4242,
+              stdout: {
+                text: "partial target output",
+                bytes: 21,
+                truncated: true,
+                complete: false,
+              },
+            },
+            events: [{ sequence: 0, symbol: "open" }],
           },
         },
-      });
-    } finally {
-      await client.close();
-      await server.close();
-    }
+      },
+    });
   },
 );
