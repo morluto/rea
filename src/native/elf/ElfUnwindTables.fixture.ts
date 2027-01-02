@@ -72,6 +72,7 @@ export interface ElfUnwindFixtureOptions {
   readonly indirectStart?: boolean;
   readonly nullPersonality?: boolean;
   readonly sharedName?: { readonly symbols: number; readonly bytes: number };
+  readonly symbolAliases?: number;
   readonly suffixNames?: number;
   readonly ifunc?: boolean;
   readonly thumb?: boolean;
@@ -508,6 +509,32 @@ const buildSharedNameSymbolTable = (
   return { symbols, strings };
 };
 
+const buildSymbolAliasTable = (
+  bits: 32 | 64,
+  little: boolean,
+  aliases: number,
+): { readonly symbols: Buffer; readonly strings: Buffer } => {
+  const width = bits === 64 ? 24 : 16;
+  const symbols = Buffer.alloc(width * aliases);
+  const strings = Buffer.alloc(1 + aliases * 2);
+  for (let index = 0; index < aliases; index += 1) {
+    const at = index * width;
+    const nameOffset = 1 + index * 2;
+    write32(symbols, at, nameOffset, little);
+    strings[nameOffset] = 0x61;
+    if (bits === 64) {
+      symbols[at + 4] = 0x12;
+      write16(symbols, at + 6, 1, little);
+      writeWord(symbols, at + 8, UNWIND_FN_A, bits, little);
+    } else {
+      writeWord(symbols, at + 4, UNWIND_FN_A, bits, little);
+      symbols[at + 12] = 0x12;
+      write16(symbols, at + 14, 1, little);
+    }
+  }
+  return { symbols, strings };
+};
+
 const buildSuffixNameSymbolTable = (
   bits: 32 | 64,
   little: boolean,
@@ -738,14 +765,16 @@ export const elfUnwindFixture = (
       ? null
       : options.sharedName !== undefined
         ? buildSharedNameSymbolTable(bits, little, options.sharedName)
-        : options.suffixNames !== undefined
-          ? buildSuffixNameSymbolTable(bits, little, options.suffixNames)
-          : buildSymbolTable(
-              bits,
-              little,
-              options.ifunc === true,
-              options.thumb === true,
-            );
+        : options.symbolAliases !== undefined
+          ? buildSymbolAliasTable(bits, little, options.symbolAliases)
+          : options.suffixNames !== undefined
+            ? buildSuffixNameSymbolTable(bits, little, options.suffixNames)
+            : buildSymbolTable(
+                bits,
+                little,
+                options.ifunc === true,
+                options.thumb === true,
+              );
   const debug =
     options.debugFrame === false || !unwind ? null : Buffer.alloc(4);
   const sections: SectionSpec[] = [

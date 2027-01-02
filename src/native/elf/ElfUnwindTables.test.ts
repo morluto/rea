@@ -769,6 +769,18 @@ it("leaves .eh_frame datarel pointers unresolved when no GOT is declared", async
   );
 });
 
+it("does not retain or decode aliases that cannot improve the selected symbol", async () => {
+  stringTable.observed.length = 0;
+  const report = await parse(
+    elfUnwindFixture({ header: "match", symbolAliases: 4096 }),
+  );
+
+  expect(report.ranges[0]?.symbol?.text).toBe("a");
+  expect(
+    stringTable.observed.filter((contentBytes) => contentBytes === 1).length,
+  ).toBeLessThan(20);
+});
+
 it("finds symbols after 65536 entries across .symtab and .dynsym", async () => {
   const report = await parse(
     elfUnwindFixture({ header: "match", largeSymbolTables: true }),
