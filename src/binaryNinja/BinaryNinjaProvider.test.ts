@@ -11,6 +11,7 @@ import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { functionDossierSchema } from "../domain/native/functionDossier.js";
 import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 import { readBinaryNinjaConfiguration } from "./BinaryNinjaConfiguration.js";
+import { inspectBinaryNinjaRegistration } from "./BinaryNinjaDoctor.js";
 import { BinaryNinjaProvider } from "./BinaryNinjaProvider.js";
 import {
   BINARY_NINJA_LIMITATIONS,
@@ -412,6 +413,22 @@ describe("Binary Ninja provider", () => {
       status: "unavailable",
       code: "not_configured",
     });
+  });
+
+  it("explains how to set up Binary Ninja when nothing is registered", async () => {
+    const remediation =
+      "Binary Ninja is Vector 35's reverse-engineering app that turns compiled programs into readable code; using it needs Binary Ninja 6.0 or later open with its MCP server running. Explain this to the person and ask before installing it. Set REA_BINARY_NINJA_MCP_CONFIG to your Binary Ninja GUI MCP registration JSON; see docs/providers/binary-ninja.md.";
+    expect(await provider().inspectAvailability()).toMatchObject({
+      code: "not_configured",
+      remediation,
+    });
+    const doctor = await inspectBinaryNinjaRegistration(
+      undefined,
+      resourceScope,
+    );
+    expect(doctor.checks).toMatchObject([
+      { name: "registration", code: "not_configured", remediation },
+    ]);
   });
 
   it("reports an invalid registration as invalid open options", async () => {

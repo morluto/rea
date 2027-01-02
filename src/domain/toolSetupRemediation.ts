@@ -4,6 +4,8 @@ export const EXTERNAL_TOOL_ABOUT = {
     "agentenv-framework packages desktop apps as environments for AI agents; setting it up installs it as a uv tool.",
   apktool:
     "Apktool is an open-source tool that unpacks Android apps into their resources and code; setting it up installs Apktool, which needs Java.",
+  "binary-ninja":
+    "Binary Ninja is Vector 35's reverse-engineering app that turns compiled programs into readable code; using it needs Binary Ninja 6.0 or later open with its MCP server running.",
   binwalk:
     "Binwalk is an open-source tool that finds files and code inside firmware images; setting it up installs Binwalk.",
   chromium:

@@ -1,5 +1,6 @@
 import type { DoctorProviderInspection } from "../ports/DoctorProviderInspection.js";
 import {
+  BINARY_NINJA_NOT_CONFIGURED_REMEDIATION,
   readBinaryNinjaConfiguration,
   type BinaryNinjaConfiguration,
 } from "./BinaryNinjaConfiguration.js";
@@ -54,7 +55,9 @@ export const inspectBinaryNinjaRegistration = async (
                 ? parsed.error.message
                 : "Binary Ninja MCP registration is not configured.",
             remediation:
-              "Set REA_BINARY_NINJA_MCP_CONFIG to your Binary Ninja GUI MCP registration JSON; see docs/providers/binary-ninja.md.",
+              path === undefined
+                ? BINARY_NINJA_NOT_CONFIGURED_REMEDIATION
+                : "Set REA_BINARY_NINJA_MCP_CONFIG to your Binary Ninja GUI MCP registration JSON; see docs/providers/binary-ninja.md.",
             classification:
               path === undefined ? "missing_analysis_engine" : "config_drift",
           },
