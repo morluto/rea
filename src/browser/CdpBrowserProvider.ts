@@ -274,7 +274,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
   ): Promise<Result<WebBundleAnalysis, AnalysisError>> {
     const memberMutationAllowance = this.#memberMutationAllowance();
     if (!memberMutationAllowance.ok) return memberMutationAllowance;
-    const admission = await this.#bundleAnalyzer.reserve();
+    const admission = await this.#bundleAnalyzer.reserve(options.signal);
     if (!admission.ok) return admission;
     let captured: CapturedPage | undefined;
     try {

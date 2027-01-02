@@ -24,7 +24,10 @@ import { analyzeCapturedWebScript } from "../domain/webBundleAnalyzer.js";
 import { unavailableWebScriptRecovery } from "../domain/webBundleScriptAnalysis.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { OwnedWorkerRuntime } from "../process/OwnedWorkerRuntime.js";
+import {
+  OwnedWorkerRuntime,
+  type RetainedWorkerCleanup,
+} from "../process/OwnedWorkerRuntime.js";
 import { err, ok } from "../domain/result.js";
 import {
   IsolatedWebBundleAnalyzer,
@@ -550,6 +553,112 @@ it("does not fail one admission's analysis when another host's worker runtime is
     fail = false;
     await stuck.close();
   }
+});
+
+it("cancels reservation while a previous analyzer's worker cleanup is retried", async () => {
+  const captured = inspection(["fetch('/one');"]);
+  const workerClose = phaseGate();
+  let attempts = 0;
+  const admission = new WebBundleAnalysisAdmission();
+  const first = new IsolatedWebBundleAnalyzer(
+    () => ({
+      analyze: async (script) => ok(analyzeCapturedWebScript(script)),
+      close: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error("worker cleanup remains pending");
+        await workerClose.hold();
+      },
+    }),
+    admission,
+  );
+  expect((await first.reserve()).ok).toBe(true);
+  const firstResult = await first.analyze(captured, noSourceMaps, input);
+  if (firstResult.ok) throw new Error("Expected retained worker cleanup");
+  first.releaseReservation();
+
+  const replacement = new IsolatedWebBundleAnalyzer(inertWorker, admission);
+  const controller = new AbortController();
+  const reason = new Error("caller cancelled while cleanup was retried");
+  const pending = replacement.reserve(controller.signal);
+  try {
+    await workerClose.reached(pending, "previous analyzer worker close");
+    controller.abort(reason);
+    const result = await pending;
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error._tag).toBe("AnalysisCancelledError");
+    expect(result.error.cause).toBe(reason);
+    expect(admission.active()).toBeUndefined();
+  } finally {
+    workerClose.release();
+    await pending;
+  }
+});
+
+it("cancels reservation while retained worker runtimes are retried", async () => {
+  const cleanup = phaseGate();
+  const admission = new WebBundleAnalysisAdmission();
+  const retained: RetainedWorkerCleanup = {
+    retryRetainedCleanup: async () => {
+      await cleanup.hold();
+      admission.workers.runtimes.delete(retained);
+    },
+  };
+  admission.workers.runtimes.add(retained);
+  const analyzer = new IsolatedWebBundleAnalyzer(inertWorker, admission);
+  const controller = new AbortController();
+  const reason = new Error("caller cancelled worker cleanup retry");
+  const pending = analyzer.reserve(controller.signal);
+  try {
+    await cleanup.reached(pending, "retained worker runtime cleanup");
+    controller.abort(reason);
+    const result = await pending;
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error._tag).toBe("AnalysisCancelledError");
+    expect(result.error.cause).toBe(reason);
+    expect(admission.active()).toBeUndefined();
+  } finally {
+    cleanup.release();
+    await pending;
+  }
+});
+
+it("cancels analysis while retained worker runtimes are retried", async () => {
+  const captured = inspection(["fetch('/one');"]);
+  const cleanup = phaseGate();
+  const admission = new WebBundleAnalysisAdmission();
+  const analyzer = new IsolatedWebBundleAnalyzer(inertWorker, admission);
+  expect((await analyzer.reserve()).ok).toBe(true);
+  const retained: RetainedWorkerCleanup = {
+    retryRetainedCleanup: async () => {
+      await cleanup.hold();
+      admission.workers.runtimes.delete(retained);
+    },
+  };
+  admission.workers.runtimes.add(retained);
+  const controller = new AbortController();
+  const reason = new Error("caller cancelled analysis during cleanup retry");
+  const pending = analyzer.analyze(
+    captured,
+    noSourceMaps,
+    input,
+    controller.signal,
+  );
+  let result: Awaited<typeof pending>;
+  try {
+    await cleanup.reached(pending, "retained worker runtime cleanup");
+    controller.abort(reason);
+    result = await pending;
+  } finally {
+    cleanup.release();
+    await pending;
+    analyzer.releaseReservation();
+  }
+  if (result.ok) throw new Error("Expected cancellation");
+  expect(result.error._tag).toBe("AnalysisCancelledError");
+  expect(result.error.cause).toBe(reason);
+  expect(result.error.partialObservation).toMatchObject({
+    completeness: { status: "partial", parsed_scripts: 0 },
+  });
 });
 
 const inertWorker = (): WebBundleAnalysisWorkerPort => ({
