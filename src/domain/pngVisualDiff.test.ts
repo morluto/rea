@@ -268,6 +268,55 @@ describe("PNG visual diff", () => {
     });
   });
 
+  it.each([
+    ["full palette", 3, 1],
+    ["RGB", 2, 3],
+    ["grayscale", 0, 1],
+    ["grayscale with alpha", 4, 2],
+  ] as const)(
+    "skips RGBA expansion for refiltered %s rows",
+    (_, type, channels) => {
+      const width = 512;
+      const stride = 1 + width * channels;
+      const palette = Buffer.alloc(768);
+      palette[3] = 255;
+      const frame = (rows: Buffer) =>
+        createWebScreenshotArtifact(
+          pngFromIdat(
+            width,
+            2,
+            type,
+            deflateSync(rows),
+            undefined,
+            8,
+            type === 3 ? palette : undefined,
+          ),
+        );
+      const rows = Buffer.alloc(stride * 2, 1);
+      rows[0] = rows[stride] = 0;
+      const before = frame(rows);
+      rows[stride] = 2;
+      rows.fill(0, stride + 1);
+      const after = frame(rows);
+      const pixels = vi.spyOn(globalThis, "Uint32Array");
+      const bytes = vi.spyOn(Buffer, "alloc");
+      try {
+        expect(
+          compareFixture({ before, after, include_diff_image: true }).status,
+        ).toBe("identical");
+        expect(pixels).not.toHaveBeenCalledWith(width * 2);
+        expect(bytes).not.toHaveBeenCalledWith(width * 2 * 4);
+      } finally {
+        bytes.mockRestore();
+        pixels.mockRestore();
+      }
+      rows[rows.length - 1] = 255;
+      expect(
+        compareFixture({ before, after: frame(rows) }).changed_pixels,
+      ).toBe(1);
+    },
+  );
+
   it("compares refiltered short palettes before expanding the frames", () => {
     const width = 512;
     const height = 256;

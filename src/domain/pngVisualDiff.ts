@@ -503,28 +503,27 @@ const decodePngPair = (
     validatePngPixels(before);
     return undefined;
   }
-  let first: Buffer | undefined;
+  if (!sameFormat || !canRetainScanlines)
+    return {
+      before: expandPng(before, readSamples(before, "retained")),
+      after: expandPng(after, readSamples(after, "temporary")),
+    };
+
+  const indexed = partialPalette(before);
+  const first = readScanlines(before);
   let second: Buffer | undefined;
-  if (sameFormat && canRetainScanlines) {
-    const indexed = partialPalette(before);
-    if (indexed !== undefined) {
-      const left = readSamples(before, "temporary");
-      inspectPaletteSamples(left, before, indexed);
-      const right = readSamples(after, "temporary");
-      if (left.equals(right)) return undefined;
-      return {
-        before: expandPng(before, left),
-        after: expandPng(after, right),
-      };
-    }
-    first = readScanlines(before);
+  if (indexed === undefined) {
     unfilter(first, undefined, before);
     second = readScanlines(after);
     if (first.equals(second)) return undefined;
   }
+  const left = readSamples(before, "retained", first);
+  if (indexed !== undefined) inspectPaletteSamples(left, before, indexed);
+  const right = readSamples(after, "temporary", second);
+  if (before.channels !== 4 && left.equals(right)) return undefined;
   return {
-    before: expandPng(before, readSamples(before, "retained", first)),
-    after: expandPng(after, readSamples(after, "temporary", second)),
+    before: expandPng(before, left),
+    after: expandPng(after, right),
   };
 };
 
