@@ -96,7 +96,11 @@ it.each([
       const projected = projectAnalysisError(retry);
       expect(projected).toMatchObject({
         code: "cleanup_incomplete",
-        details: { resources: expect.arrayContaining(["browser_transport"]) },
+        details: {
+          resources: expect.arrayContaining([
+            late ? "browser_process" : "browser_transport",
+          ]),
+        },
       });
       const retryProjection = JSON.stringify(projected);
       expect(retryProjection).not.toContain(secret);
