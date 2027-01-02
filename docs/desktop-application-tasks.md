@@ -100,6 +100,41 @@ operation `describe_desktop_application_task` and predicate type
   When a file remains after an edit and all its suggested checks would
   pass if it were missing, the draft adds `file_present`. For example,
   removing a line from a list requires keeping the list itself.
+  For bulk edits to JSON arrays or XML lists, including those in readable
+  ZIP entries, the draft reserves space for member counts within the ten
+  checks per file. It gives separate lists a count each before using both
+  count slots for different kinds in one list. If individual counts cannot
+  all be suggested, the draft prefers a changed total for the array or XML
+  tag. For example, importing 15 cards of three kinds and replaying only 14
+  fails the total even if the individual card checks all pass.
+  If a sampled addition or removal has no usable kind, the draft
+  prefers a changed total even when the other counts explain the change
+  in size. For XML, this also applies when an unchanged element of
+  the same tag lacks the attribute used to count a kind. For example,
+  importing 12 notes alongside an untyped card should increase the
+  number of cards by 12. The note count alone would accept a missing
+  or duplicate untyped card. The total can take the place of a second
+  kind’s count, so replacing a task with an extra untyped card can still
+  pass when the size and note count are correct.
+  When one list fills the 100 displayed paths, the draft can still check
+  a second list. For example, start with a JSON Canvas document with
+  one node and no `edges` field. After importing 100 nodes and 100 edges,
+  the draft checks for 101 nodes and 100 edges. It samples arrays added
+  inside newly added JSON objects too, including those in readable ZIP
+  entries. For example, adding a whole board under a new `board` key
+  checks both lists even if the nodes fill the displayed paths. The
+  draft follows object keys down to each array without sampling inside
+  its rows. It samples up to 100 additional paths per direction for
+  counts only. It gives lists on existing objects priority over lists
+  inside new objects. It takes a first sample for each JSON list or XML
+  tag before sampling more kinds in the same list or tag. Even 201 distinct
+  card kinds leave room to check a second list. A single task after 100
+  notes still gets a count. For XML, a kind beyond the displayed paths
+  can fill a spare count slot. For example, importing 100 untyped objects
+  and a second line under the same tag checks both the total and the two
+  lines. A circle in place of the new line fails. If both slots are in
+  use, the late kind gets no separate check. Replacing a record without
+  changing its kind’s count leaves both slots available for other kinds.
   A text file gains `lines_present` for its new lines and `lines_absent` for
   lines it lost (when either is at most ten), and `line_count` for each line
   holding a letter whose count changed. If a new line containing a letter

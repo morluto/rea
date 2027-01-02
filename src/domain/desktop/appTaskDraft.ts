@@ -4,6 +4,7 @@ import { ellipsisExcerpt } from "../excerpt.js";
 import type { JsonValue } from "../jsonValue.js";
 import { isTimestamp, type DesktopTaskCheckInput } from "./appTask.js";
 import { passesWithoutFile } from "./appTaskChecks.js";
+import { withMemberCounts } from "./appTaskDraftCounts.js";
 import {
   decisive,
   generatedValue,
@@ -14,7 +15,6 @@ import {
   positionalNotes,
   recordGuards,
 } from "./appTaskDraftJson.js";
-import { outermostBy } from "./appTaskDraftSteps.js";
 import {
   fileNotes,
   generatedReferenceNotes,
@@ -220,6 +220,7 @@ const plainChange = (
     difference ?? diffStateViews(format, baseline.view, final.view);
   return {
     ...change,
+    forCounts: change,
     added: change.added.map(keyEntryPointer),
     changed: change.changed.map(keyEntryPointer),
     removed: change.removed.map(keyEntryPointer),
@@ -306,37 +307,39 @@ const valueSuggestions = (
       edits.push({ kind: "value_equals", file, pointer: at, value });
   }
   const listed = ownNamesUnreadOtherwise(edits);
+  const members = plainChange(format, baseline, final, change);
   const removals =
     format === "keyfile"
       ? { checks: [], remaining: change.removed }
-      : jsonRemovals(
-          file,
-          ends,
-          outermostBy(change.removed, (entry) => entry),
-        );
+      : jsonRemovals(file, ends, members);
   listed.push(...removals.checks);
   for (const entry of removals.remaining) {
     const at = pointer(entry);
     if (at !== "") listed.push({ kind: "value_absent", file, pointer: at });
   }
   const suggestions = decisive(listed, ends);
-  const { values, cut } = plainValues(
-    plainChange(format, baseline, final, change),
-    ends,
-  );
+  const { values, cut } = plainValues(members, ends);
   if (format === "keyfile")
     return { suggested: suggestions, values, valuesCut: cut, guards: [] };
-  const counts = jsonCounts(file, change, ends);
-  const suggested = [...suggestions, ...counts.checks];
+  const counts = jsonCounts(
+    file,
+    {
+      added: [...new Set([...change.added, ...members.forCounts.added])],
+      removed: members.forCounts.removed,
+      changed: change.changed,
+    },
+    ends,
+  );
+  const suggested = withMemberCounts(
+    suggestions,
+    counts.checks,
+    options.limit.suggestions,
+  );
   return {
     suggested,
     values,
     valuesCut: cut,
-    guards: [
-      // generation-cap: suggested checks an author picks among
-      ...recordGuards(file, suggested.slice(0, MAX_SUGGESTIONS), ends, added),
-      ...counts.guards,
-    ],
+    guards: [...recordGuards(file, suggested, ends, added), ...counts.guards],
     notes: [
       ...positionalNotes(file, suggested, final.view),
       ...generatedReferenceNotes(file, generatedReferences),

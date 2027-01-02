@@ -12,9 +12,13 @@ import {
   readsText,
   textAttributes,
 } from "./appTaskDraftAttributeText.js";
-import { draftCounts } from "./appTaskDraftCounts.js";
+import { draftCounts, withMemberCounts } from "./appTaskDraftCounts.js";
 import { nestedRecordChecks } from "./appTaskDraftNested.js";
-import { type generatedValue, jsonRemovals } from "./appTaskDraftJson.js";
+import {
+  type generatedValue,
+  jsonCounts,
+  jsonRemovals,
+} from "./appTaskDraftJson.js";
 import {
   generatedReferenceNotes,
   type FileNote,
@@ -156,14 +160,15 @@ interface CollectContext {
 const isNoisy = (noise: CollectContext["noise"], check: Suggestion): boolean =>
   "pointer" in check && noise(check.pointer) !== undefined;
 
-interface Collected {
-  readonly context: CollectContext;
+interface CheckLists {
   readonly elements: Suggestion[];
   readonly values: Suggestion[];
-  readonly noise: {
-    readonly elements: Suggestion[];
-    readonly values: Suggestion[];
-  };
+  readonly arrayCounts: Suggestion[];
+}
+
+interface Collected extends CheckLists {
+  readonly context: CollectContext;
+  readonly noise: CheckLists;
   readonly positional: {
     count: number;
     real: number;
@@ -204,7 +209,7 @@ const room = ({ context }: Collected, list: readonly Suggestion[]) =>
 
 const take = (
   collected: Collected,
-  kind: "elements" | "values",
+  kind: keyof CheckLists,
   checks: readonly Suggestion[],
 ) => {
   for (const check of checks) {
@@ -415,13 +420,14 @@ const renamedFrom = (collected: Collected, pointer: string) => {
 
 const collectChecks = (
   context: CollectContext,
-  change: DesktopStateDifference,
+  change: ReturnType<typeof diffNamedMembers>,
 ): Collected & { readonly runs: ReturnType<typeof readsText> } => {
   const collected: Collected = {
     context,
     elements: [],
     values: [],
-    noise: { elements: [], values: [] },
+    arrayCounts: [],
+    noise: { elements: [], values: [], arrayCounts: [] },
     positional: { count: 0, real: 0, tags: new Set() },
     fieldLong: [],
   };
@@ -440,21 +446,28 @@ const collectChecks = (
       equals(collected, pointer, resolveEndValue(tree, ends, "final", pointer));
       if (context.noise(pointer) === undefined) renamedFrom(collected, pointer);
     }
-  const removed = change.removed.filter((at) => !runs(at, ends.baseline));
-  const readableJson = (view: JsonValue, list: string) =>
-    completeJsonEntry(view, list) && named(collected, view, list);
-  const removals =
-    tree === ARCHIVE
-      ? jsonRemovals(
-          context.file,
-          ends,
-          removed,
-          (list) =>
-            readableJson(ends.baseline, list) && readableJson(ends.final, list),
-        )
-      : { checks: [], remaining: removed };
-  take(collected, "values", removals.checks);
-  for (const pointer of removals.remaining) removedCheck(collected, pointer);
+  let removed = change.removed.filter((at) => !runs(at, ends.baseline));
+  if (tree === ARCHIVE) {
+    const readableJson = (view: JsonValue, list: string) =>
+      completeJsonEntry(view, list) && named(collected, view, list);
+    const canCount = (list: string) =>
+      readableJson(ends.baseline, list) && readableJson(ends.final, list);
+    const removals = jsonRemovals(
+      context.file,
+      ends,
+      { ...change, removed },
+      canCount,
+    );
+    const resized = jsonCounts(
+      context.file,
+      { ...change.forCounts, changed: [] },
+      ends,
+      canCount,
+    );
+    take(collected, "arrayCounts", [...removals.checks, ...resized.checks]);
+    removed = removals.remaining;
+  }
+  for (const pointer of removed) removedCheck(collected, pointer);
   return { ...collected, runs };
 };
 
@@ -551,18 +564,23 @@ const namedDraftWithin = (
       covered: texts.covers,
       coveredRun: checks.runs,
     },
-    xmlChange(change, ends, tree),
+    xmlChange(change.forCounts, ends, tree),
+    change.xmlKinds,
   );
-  const clean = [
-    ...texts.suggestions.filter((check) => !noisy(check)),
-    ...checks.elements,
-    ...checks.values,
-    ...counts.checks,
-  ];
+  const clean = withMemberCounts(
+    [
+      ...texts.suggestions.filter((check) => !noisy(check)),
+      ...checks.elements,
+      ...checks.values,
+    ],
+    [...checks.arrayCounts, ...counts.checks],
+    options.limit.suggestions,
+  );
   const flaggable = [
     ...texts.suggestions.filter(noisy),
     ...checks.noise.elements,
     ...checks.noise.values,
+    ...checks.noise.arrayCounts,
   ];
   const edited = clean.length > 0 || checks.positional.real > 0;
   const suggested = (

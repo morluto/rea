@@ -1,9 +1,11 @@
 import { escapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import { countValues } from "../valueCounts.js";
+import { xmlCountKind } from "./attributeRank.js";
+import { jsonCountKind } from "./jsonRecordPairing.js";
 import type { DesktopStateFormat } from "./stateFormats.js";
 import { holdsTagOnly, pairMembers } from "./memberPairing.js";
-import { memberLookup } from "./viewPointer.js";
+import { isXmlElement, memberLookup } from "./viewPointer.js";
 import { zipEntryFormatAt, zipLeavesOut } from "./zipView.js";
 import { textViewLines } from "./desktopTextSyntax.js";
 import { isRecord, ownField } from "../../kernel/isRecord.js";
@@ -61,6 +63,7 @@ interface WalkOptions {
   readonly generated?: GeneratedRecordIds | undefined;
   readonly keyed?: boolean;
   readonly outermost?: boolean;
+  readonly unlisted?: { added: CountSamples; removed: CountSamples };
   readonly format?: (
     pointer: string,
     older: boolean,
@@ -179,6 +182,73 @@ const keyedMembers = (
   });
 };
 
+type CountSamples = ReturnType<typeof countSamples>;
+
+const countPriority = ["list", "nested", "kind", "xmlKind"] as const;
+type CountSample = (typeof countPriority)[number];
+
+const countSamples = () => {
+  const samples: Record<CountSample, string[]> = {
+    list: [],
+    nested: [],
+    kind: [],
+    xmlKind: [],
+  };
+  let size = 0;
+  const lowestPriority = () =>
+    countPriority.findLast((key) => samples[key].length > 0)!;
+  return {
+    full: (sample: CountSample) =>
+      size === MAX_LISTED &&
+      countPriority.indexOf(sample) >= countPriority.indexOf(lowestPriority()),
+    add: (pointer: string, sample: CountSample) => {
+      if (size === MAX_LISTED) samples[lowestPriority()].pop();
+      else size += 1;
+      samples[sample].push(pointer);
+    },
+    paths: () => [...samples.list, ...samples.nested, ...samples.kind],
+    xmlKinds: samples.xmlKind,
+  };
+};
+
+const sampleKind = (kind: { key: string; value: string } | undefined) =>
+  kind ? `${kind.key}\u0000${kind.value}` : "";
+
+const sampleAddedArrays = (
+  added: CountSamples,
+  list: string,
+  value: JsonValue,
+  source: "list" | "nested" = "list",
+): void => {
+  if (list.length >= MAX_LISTED_POINTER || added.full(source)) return;
+  if (isRecord(value)) {
+    for (const key of Object.keys(value)) {
+      if (added.full("nested")) break;
+      const child = value[key]!;
+      if (child !== null && typeof child === "object")
+        sampleAddedArrays(
+          added,
+          `${list}/${escapeJsonPointerToken(key)}`,
+          child,
+          "nested",
+        );
+    }
+    return;
+  }
+  if (!Array.isArray(value) || value.length < 2) return;
+  const seen = new Set<string>();
+  for (const [index, item] of value.entries()) {
+    const sample = seen.size > 0 ? "kind" : source;
+    if (added.full(sample)) break;
+    const group = sampleKind(jsonCountKind(item));
+    if (seen.has(group)) continue;
+    const pointer = `${list}/${String(index)}`;
+    if (pointer.length > MAX_LISTED_POINTER) break;
+    seen.add(group);
+    added.add(pointer, sample);
+  }
+};
+
 const walk = (
   from: JsonValue,
   other: JsonValue | undefined,
@@ -197,10 +267,21 @@ const walk = (
     const segment = escapeJsonPointerToken(key);
     path.text = `${parent}/${segment}`;
     path.length = parentLength + segment.length + 1;
+    if (
+      counterpart === undefined &&
+      into.unlisted &&
+      !into.older &&
+      !Array.isArray(from) &&
+      item !== null &&
+      typeof item === "object" &&
+      into.format?.(path.text, false) === "json"
+    )
+      sampleAddedArrays(into.unlisted.added, path.text, item);
     walk(item, counterpart, path, into);
   };
   if (Array.isArray(from) && into.keyed === true) {
     const list = parent;
+    const format = into.format?.(list, into.older === true);
     const members = keyedMembers(
       from,
       other,
@@ -208,14 +289,41 @@ const walk = (
         generated: into.generated,
         older: into.older === true,
         list,
-        format: into.format?.(list, into.older === true),
+        format,
         otherFormat: into.format?.(list, into.older !== true),
       },
       into.memo,
     );
+    const unlisted = into.older ? into.unlisted?.removed : into.unlisted?.added;
+    let seen: Map<string, Set<string>> | undefined;
+    const sampleForCounts = (item: JsonValue, key: string) => {
+      if (!unlisted) return;
+      const element = format === "xml" && isXmlElement(item) ? item : undefined;
+      const tag = element?.name ?? "";
+      const kinds = seen?.get(tag);
+      const sample =
+        kinds === undefined ? "list" : element ? "xmlKind" : "kind";
+      if (unlisted.full(sample)) return;
+      const kind = sampleKind(
+        element
+          ? xmlCountKind(element.attributes)
+          : format === "json"
+            ? jsonCountKind(item)
+            : undefined,
+      );
+      if (kinds?.has(kind)) return;
+      const pointer = `${list}/${escapeJsonPointerToken(key)}`;
+      if (pointer.length > MAX_LISTED_POINTER) return;
+      if (kinds) kinds.add(kind);
+      else (seen ??= new Map()).set(tag, new Set([kind]));
+      if (into.missing.listed.length < MAX_LISTED) return;
+      if (sample !== "xmlKind" || kind) unlisted.add(pointer, sample);
+    };
     from.forEach((item, index) => {
       const member = members[index];
-      if (member !== undefined) visit(member.key, item, member.counterpart);
+      if (member === undefined) return;
+      if (member.counterpart === undefined) sampleForCounts(item, member.key);
+      visit(member.key, item, member.counterpart);
     });
   } else if (Array.isArray(from) || isRecord(from)) {
     const lookup = memberLookup(
@@ -517,12 +625,27 @@ export const diffNamedMembers = (
   before: JsonValue,
   after: JsonValue,
   format: "json" | "xml" | "zip" = "xml",
-): DesktopStateDifference =>
-  compareTrees(before, after, {
+) => {
+  const unlisted = { added: countSamples(), removed: countSamples() };
+  const change = compareTrees(before, after, {
     keyed: true,
     outermost: true,
+    unlisted,
     format: format === "zip" ? archiveFormat(after, before) : () => format,
   });
+  return {
+    ...change,
+    xmlKinds: {
+      added: unlisted.added.xmlKinds,
+      removed: unlisted.removed.xmlKinds,
+    },
+    forCounts: {
+      ...change,
+      added: [...change.added, ...unlisted.added.paths()],
+      removed: [...change.removed, ...unlisted.removed.paths()],
+    },
+  };
+};
 
 const archiveFormat =
   (after: JsonValue, before: JsonValue) =>

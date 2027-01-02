@@ -168,6 +168,30 @@ describe("draftTaskFiles for items placed by their own position", () => {
   });
 });
 
+it("keeps the layer total when placed notes fill the suggestion limit", () => {
+  const layer = (length: number) =>
+    notebook(
+      PNG("AAAA"),
+      ...Array.from(
+        { length },
+        (_, i) => [String(60 + i), `Note number ${String(i)}`] as const,
+      ),
+    );
+  const { suggested, guards } = xmlDraft(layer(1), layer(16));
+  const accepts = (length: number) =>
+    passing(FILE, xml(layer(length)), [...suggested, ...guards]).every(Boolean);
+  expect(accepts(16)).toBe(true);
+  expect(accepts(15)).toBe(false);
+  expect(accepts(17)).toBe(false);
+  expect(suggested).toHaveLength(10);
+  expect(suggested).toContainEqual(
+    expect.objectContaining({ kind: "member_count", equals: 16 }),
+  );
+  expect(suggested).toContainEqual(
+    expect.objectContaining({ kind: "member_count", at_least: 1 }),
+  );
+});
+
 it("keeps every seeded note as a guard when several notes are added to the layer", () => {
   const notes = (
     count: number,

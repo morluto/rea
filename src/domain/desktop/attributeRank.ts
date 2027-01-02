@@ -1,3 +1,13 @@
+const KIND_KEY = /^(?:[^:]*:)?(?:type|kind|shape)$/iu;
+
+export const xmlCountKind = (attributes: Readonly<Record<string, unknown>>) => {
+  const key = Object.keys(attributes).find((name) => KIND_KEY.test(name));
+  const value = key === undefined ? undefined : attributes[key];
+  return key !== undefined && typeof value === "string" && !value.includes("][")
+    ? { key, value }
+    : undefined;
+};
+
 export const isIdentifyingAttribute = (key: string): boolean =>
   /^(?:name|id|xid|.+:id)$/iu.test(key);
 
