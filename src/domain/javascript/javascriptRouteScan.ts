@@ -45,6 +45,10 @@ import {
   routePath,
 } from "./javascriptRoutePaths.js";
 import { globalReferenceNamespace } from "./javascriptSemanticGlobalReference.js";
+import {
+  EXPRESS_HTTP_METHODS,
+  isProvenExpressVerbCall,
+} from "./javascriptExpressProvenance.js";
 import type {
   JavaScriptRouteCandidate,
   JavaScriptRouteSegment,
@@ -256,6 +260,10 @@ export class JavaScriptRouteScan {
     node: t.CallExpression | t.OptionalCallExpression;
     typed: boolean;
     namedParent?: boolean;
+  }[] = [];
+  readonly #expressCalls: {
+    node: t.CallExpression | t.OptionalCallExpression;
+    method: string;
   }[] = [];
   readonly #navigationValues = new WeakMap<
     t.Node,
@@ -709,7 +717,24 @@ export class JavaScriptRouteScan {
         this.#calls.push({ node, typed: false, namedParent: true });
       return;
     }
-    if (name === "route" || name === "addRoute") this.#registeredPath(first);
+    if (name === "route" || name === "addRoute") {
+      this.#registeredPath(first);
+      return;
+    }
+    const unwrappedCallee = unwrapJavaScriptExpression(node.callee).node;
+    if (
+      EXPRESS_HTTP_METHODS.has(name) &&
+      node.arguments.length >= 2 &&
+      (t.isMemberExpression(unwrappedCallee) ||
+        t.isOptionalMemberExpression(unwrappedCallee)) &&
+      semanticStaticPropertyName(
+        unwrappedCallee.property,
+        unwrappedCallee.computed,
+      ) === name &&
+      this.#queue(node)
+    ) {
+      this.#expressCalls.push({ node, method: name });
+    }
   }
 
   #registeredPath(first: t.Node): void {
@@ -789,9 +814,25 @@ export class JavaScriptRouteScan {
     if (
       this.#calls.length > 0 ||
       this.#automaticRoots.size > 0 ||
-      this.#routeChildren.length > 0
+      this.#routeChildren.length > 0 ||
+      this.#expressCalls.length > 0
     )
       yield* index.indexMemberMutationFactsSteps();
+    const claimedExpressArgs = new WeakSet<t.Node>();
+    for (const { node, method } of this.#expressCalls) {
+      if (this.#result.capacity !== null) break;
+      yield;
+      const first = node.arguments[0];
+      if (
+        first === undefined ||
+        t.isSpreadElement(first) ||
+        t.isArgumentPlaceholder(first)
+      )
+        continue;
+      if (!isProvenExpressVerbCall(node, method, index)) continue;
+      if (stringValue(first) === undefined) claimedExpressArgs.add(first);
+      this.#registeredPath(first);
+    }
     yield* this.#indexRouteParents(index);
     for (const call of this.#calls) {
       if (this.#result.capacity !== null) break;
@@ -866,6 +907,16 @@ export class JavaScriptRouteScan {
         yield* this.#walk(root, root, typed, index, { inferredRoot: true });
       }
     }
+    const isClaimedExpressFragment = (node: t.Node): boolean => {
+      for (
+        let current: t.Node | undefined = node;
+        current !== undefined;
+        current = index.bindings.parentsByNode.get(current)
+      ) {
+        if (claimedExpressArgs.has(current)) return true;
+      }
+      return false;
+    };
     const roots = new Set(
       this.#result.candidates
         .map(({ path }) => path.split("/")[1])
@@ -874,7 +925,11 @@ export class JavaScriptRouteScan {
     for (const literal of this.#literalPaths) {
       if (this.#result.capacity !== null) break;
       yield;
-      if (this.#propertyValues.has(literal.node)) continue;
+      if (
+        this.#propertyValues.has(literal.node) ||
+        isClaimedExpressFragment(literal.node)
+      )
+        continue;
       const path = routePath(literal.value, { navigation: true });
       if (path === undefined) continue;
       if (this.#nextRuntime || roots.has(path.split("/")[1]!))

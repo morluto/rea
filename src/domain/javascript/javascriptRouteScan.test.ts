@@ -1611,3 +1611,139 @@ it("admits Expo Router context keys one at a time within the fact budget", () =>
   expect(facts.candidates.length).toBeGreaterThan(0);
   expect(facts.candidates.length).toBeLessThan(keys.length);
 });
+
+it("lists proven Express verb and Router routes alongside app.route and ignores axios and settings getters", () => {
+  const facts = analyze(`
+    import express, { Router } from "express";
+    import axios from "axios";
+    const app = express();
+    const router = Router();
+    const v1 = app;
+    app.use(express.json());
+    app.use(express.urlencoded({ extended: false }));
+    app.get("title");
+    app.route("/orders/:id");
+    app.get("/health", handler);
+    v1.put("/v1/ping", handler);
+    router.post("/orders", handler);
+    app.use("/v1", router);
+    router.delete("/orders/:id", handler);
+    axios.get("/external", config);
+  `);
+  expect(facts.unresolved).toEqual([]);
+  expect(
+    facts.candidates.map(({ path, mechanism }) => [path, mechanism]),
+  ).toEqual([
+    ["/orders/:id", "router-call"],
+    ["/health", "router-call"],
+    ["/v1/ping", "router-call"],
+    ["/orders", "router-call"],
+    ["/orders/:id", "router-call"],
+  ]);
+});
+
+it.each([
+  [
+    "routes.mjs",
+    'import * as express from "express"; const r = express.Router(); r.patch("/items/:id", h);',
+    ["/items/:id"],
+  ],
+  [
+    "routes.cjs",
+    'const express = require("express"); const app = express(); app.head("/ping", h); app.options("/ping", h); app.all("/any", h);',
+    ["/ping", "/ping", "/any"],
+  ],
+  [
+    "routes.cjs",
+    'const { Router } = require("express"); const r = Router(); r.post("/cjs-orders", h);',
+    ["/cjs-orders"],
+  ],
+  [
+    "routes.js",
+    'require("express").Router().get("/chained", h);',
+    ["/chained"],
+  ],
+] as const)(
+  "lists proven Express routes across ESM and CommonJS forms in %s",
+  (filename, source, expected) => {
+    const facts = analyze(source, undefined, filename);
+    expect(facts.unresolved).toEqual([]);
+    expect(facts.candidates.map(({ path }) => path)).toEqual(expected);
+  },
+);
+
+it.each([
+  ["unbound receiver", "routes.mjs", 'app.get("/ghost", handler);'],
+  [
+    "local express factory",
+    "routes.mjs",
+    'const express = () => ({ get() {} }); express().get("/ghost", handler);',
+  ],
+  [
+    "shadowed require",
+    "routes.cjs",
+    'function boot(require) { const app = require("express")(); app.get("/ghost", handler); }',
+  ],
+  [
+    "__importDefault interop wrapper",
+    "routes.cjs",
+    'const express_1 = __importDefault(require("express")); express_1.default().get("/ghost", handler);',
+  ],
+  [
+    "reassigned receiver",
+    "routes.mjs",
+    'import express from "express"; let app = express(); app = other; app.get("/ghost", handler);',
+  ],
+  [
+    "mutated verb property",
+    "routes.mjs",
+    'import express from "express"; const app = express(); app.get = custom; app.get("/ghost", handler);',
+  ],
+  [
+    "escaped Express instance",
+    "routes.mjs",
+    'import express from "express"; const app = express(); expose(app); app.get("/ghost", handler);',
+  ],
+  [
+    "escaped Express module",
+    "routes.mjs",
+    'import express from "express"; expose(express); const app = express(); app.get("/ghost", handler);',
+  ],
+  [
+    "ESM cross-import Router mutation",
+    "routes.mjs",
+    'import express from "express"; import express2 from "express"; express2.Router = fake; const r = express.Router(); r.get("/ghost", handler);',
+  ],
+  [
+    "CommonJS cross-require Router mutation",
+    "routes.cjs",
+    'const e = require("express"); const e2 = require("express"); e2.Router = fake; const r = e.Router(); r.get("/ghost", handler);',
+  ],
+  [
+    "eval-driven Express export mutation",
+    "routes.mjs",
+    'import express from "express"; eval("express.Router = () => ({ get() {} })"); express.Router().get("/ghost", () => {});',
+  ],
+] as const)(
+  "refuses unproven or potentially mutated Express routes (%s)",
+  (_label, filename, source) => {
+    const facts = analyze(source, undefined, filename);
+    expect(facts.candidates).toEqual([]);
+  },
+);
+
+it("records an unresolved router-call for dynamic Express paths without leaking child fragments", () => {
+  const facts = analyze(`
+    import express from "express";
+    const app = express();
+    app.get("/api/ok", handler);
+    app.get((flag ? "/api/a" : "/api/b") + "/detail", handler);
+  `);
+  expect(facts.candidates.map(({ path }) => path)).toEqual(["/api/ok"]);
+  expect(facts.unresolved).toEqual([
+    expect.objectContaining({
+      mechanism: "router-call",
+      reason: "The registered path is not a supported literal.",
+    }),
+  ]);
+});
