@@ -2,9 +2,13 @@ import { z } from "zod";
 
 import {
   SUPPORTED_CLIENT_DEFINITIONS,
-  supportedClientDefinition,
   type SupportedClientName,
 } from "../application/SupportedClients.js";
+import {
+  isMcpRegistrationClientId,
+  MCP_REGISTRATION_CLIENT_ALIASES,
+  MCP_REGISTRATION_CLIENTS,
+} from "../contracts/mcpRegistration.js";
 import { suggestCommand } from "./commandSuggestion.js";
 
 const supportedClientIds = SUPPORTED_CLIENT_DEFINITIONS.map(({ name }) => name);
@@ -19,14 +23,15 @@ export const resolveSupportedClientName = (
   input: string,
 ): SupportedClientName | undefined => {
   const key = normalizedClientName(input);
-  return (
-    supportedClientIds.find((id) => id === key) ??
-    supportedClientIds.find((id) =>
-      (supportedClientDefinition(id).mcpAdd?.aliases ?? []).some(
-        (alias) => normalizedClientName(alias) === key,
-      ),
-    )
-  );
+  const direct = supportedClientIds.find((id) => id === key);
+  if (direct !== undefined) return direct;
+  for (const id of Object.keys(MCP_REGISTRATION_CLIENTS)) {
+    if (!isMcpRegistrationClientId(id)) continue;
+    const aliases = MCP_REGISTRATION_CLIENT_ALIASES[id] ?? [];
+    if (aliases.some((alias) => normalizedClientName(alias) === key))
+      return MCP_REGISTRATION_CLIENTS[id];
+  }
+  return undefined;
 };
 
 const unknownClientMessage = (

@@ -16,15 +16,8 @@ it.each([
   },
   {
     name: "MCP registration",
-    args: [
-      "mcp",
-      "add",
-      "--agent",
-      "fixture-not-a-client",
-      "--command",
-      "fixture-mcp",
-    ],
-    exitCode: 1,
+    args: ["mcp", "add", "--agent", "amp", "--command", "fixture-mcp"],
+    exitCode: 0,
   },
 ])(
   "closes the resource scope acquired by $name",

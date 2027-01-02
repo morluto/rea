@@ -213,7 +213,6 @@ export type ClientDefinitionLocation =
     };
 
 type McpAddExposure = {
-  readonly aliases?: readonly string[];
   readonly projectFormat?: ClientConfigurationFormat;
   readonly verifyEffectiveProject?: true;
 } & (
@@ -738,7 +737,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
           "google-gemini/gemini-cli packages/core/src/tools/mcp-client.ts: MCP_DEFAULT_TIMEOUT_MSEC = 10 min",
       },
     ],
-    mcpAdd: { aliases: ["gemini"], projectPaths: [".gemini/settings.json"] },
+    mcpAdd: { projectPaths: [".gemini/settings.json"] },
     registrationConnection: {
       kind: "flat",
       fields: ["type", "url", "httpUrl"],
@@ -781,7 +780,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "windsurf",
-    mcpAdd: { aliases: ["codeium", "cascade"] },
+    mcpAdd: {},
     registrationConnection: cortexMcpConnection,
     registrationOwner: "devin",
     displayName: "Windsurf",
@@ -859,7 +858,6 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   defineClient({
     name: "copilot_cli",
     mcpAdd: {
-      aliases: ["github-copilot"],
       projectPaths: [".mcp.json", ".github/mcp.json"],
       projectFormat: "copilot_cli_project",
     },
@@ -931,7 +929,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
         source: "Kimi Code MCP configuration documentation",
       },
     ],
-    mcpAdd: { aliases: ["kimi"], projectPaths: [".kimi-code/mcp.json"] },
+    mcpAdd: { projectPaths: [".kimi-code/mcp.json"] },
     registrationConnection: {
       kind: "flat",
       fields: ["type", "url", "transport"],
@@ -949,7 +947,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "vscode",
-    mcpAdd: { aliases: ["vscode_local"], projectPaths: [".vscode/mcp.json"] },
+    mcpAdd: { projectPaths: [".vscode/mcp.json"] },
     registrationConnection: {
       kind: "flat",
       fields: ["url", "transport"],
@@ -1014,7 +1012,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
         source: "https://docs.x.ai/build/features/mcp-servers",
       },
     ],
-    mcpAdd: { aliases: ["grok"], projectPaths: [".grok/config.toml"] },
+    mcpAdd: { projectPaths: [".grok/config.toml"] },
     registrationConnection: {
       kind: "flat",
       fields: ["url"],
@@ -1045,7 +1043,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "pi",
-    mcpAdd: { aliases: ["pi-agent"], projectPaths: [".pi/mcp.json"] },
+    mcpAdd: { projectPaths: [".pi/mcp.json"] },
     registrationConnection: {
       kind: "flat",
       fields: ["url"],
@@ -1082,7 +1080,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
           "NousResearch/hermes-agent tools/mcp/common.py: _DEFAULT_TOOL_TIMEOUT = 300, per-server mcp_servers.<name>.timeout",
       },
     ],
-    mcpAdd: { aliases: ["hermes-agent"] },
+    mcpAdd: {},
     registrationConnection: {
       kind: "flat",
       fields: ["url", "transport"],
@@ -1122,7 +1120,6 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   defineClient({
     name: "droid",
     mcpAdd: {
-      aliases: ["droid", "factory"],
       projectPaths: [".factory/mcp.json"],
     },
     registrationConnection: typeAndUrlMcpConnection,
@@ -1188,7 +1185,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   {
     ...clineEditorClient("cline_vscode", "Cline VS Code extension", "Code"),
-    mcpAdd: { aliases: ["cline-vscode"] },
+    mcpAdd: {},
   },
   clineEditorClient(
     "cline_vscode_insiders",
@@ -1200,7 +1197,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   clineEditorClient("cline_windsurf", "Cline in Windsurf", "Windsurf"),
   defineClient({
     name: "kiro",
-    mcpAdd: { aliases: ["kiro"], projectPaths: [".kiro/settings/mcp.json"] },
+    mcpAdd: { projectPaths: [".kiro/settings/mcp.json"] },
     registrationConnection: typeAndUrlMcpConnection,
     displayName: "Kiro",
     location: kiroLocation,
@@ -1209,7 +1206,6 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   defineClient({
     name: "mastracode",
     mcpAdd: {
-      aliases: ["mastra"],
       projectPaths: [MASTRA_CODE_CONFIGURATION_PATH.join("/")],
     },
     registrationConnection: {
@@ -1355,7 +1351,6 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     },
     displayName: "Kilo Code",
     mcpAdd: {
-      aliases: ["kilo", "kilocode"],
       projectLocation: kiloProjectLocation,
     },
     location: kiloLocation,
@@ -1388,7 +1383,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
       ],
     },
     displayName: "Muse Code",
-    mcpAdd: { aliases: ["muse-code"], projectPaths: [".mcp.json"] },
+    mcpAdd: { projectPaths: [".mcp.json"] },
     configPath: ({ home, env }: ClientPathContext) =>
       join(xdgConfigHomeOrDefault({ home, env }), "muse", "settings.json"),
     markerPath: ({ home, env }: ClientPathContext) =>

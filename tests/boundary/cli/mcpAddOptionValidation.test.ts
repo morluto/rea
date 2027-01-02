@@ -58,6 +58,42 @@ cliTest(
 );
 
 cliTest(
+  "mcp add reports an unknown --agent as an argument error listing supported values",
+  async ({ cli }) => {
+    const { run, settingsPath } = await isolatedRegistration(cli);
+    for (const options of [
+      ["--agent", "nope", "--command", "node server.js"],
+      ["--agent", "amp", "--agent", "nope", "--command", "node server.js"],
+    ]) {
+      const result = await run(options);
+      expect(result.exitCode).toBe(1);
+      expect(result.json).toMatchObject({
+        code: "VALIDATION_ERROR",
+        message: expect.stringContaining(
+          "Unknown MCP client 'nope'. Supported --agent values: antigravity, cline, cline-cli, claude-code,",
+        ),
+        fieldErrors: [
+          {
+            code: "invalid_value",
+            missing: false,
+            path: "agent",
+            message: expect.stringContaining("github-copilot-cli"),
+          },
+        ],
+      });
+      expect(result.json).not.toHaveProperty("error");
+      expect(JSON.stringify(result.json)).not.toContain(
+        "configuration_invalid",
+      );
+      expect(JSON.stringify(result.json)).not.toContain("rea doctor");
+      await expect(access(settingsPath)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    }
+  },
+);
+
+cliTest(
   "mcp add reports invalid options before deciding project scope",
   async ({ cli }) => {
     const { home, run, settingsPath } = await isolatedRegistration(cli);
