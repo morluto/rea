@@ -88,6 +88,10 @@ import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.
 import { PWNTOOLS_PROVIDER_IDENTITY } from "./PwntoolsProviderIdentity.js";
 import { pwntoolsInputBytes } from "../../config/pwntoolsInputLimit.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
+import {
+  AbortedWait,
+  waitForAbortable,
+} from "../../process/AbortablePromise.js";
 
 const pwntoolsHostRequirement = (
   platform: NodeJS.Platform,
@@ -268,7 +272,7 @@ export class PwntoolsDecoder<
           input,
         ),
       );
-    const pending = await this.#retire();
+    const pending = await this.#retire(options?.signal);
     if (pending !== undefined) return err(pending);
     const OPERATION = this.profile.operation;
     const timeoutMs =
@@ -889,10 +893,18 @@ export class PwntoolsDecoder<
     return undefined;
   }
 
-  async #retire(): Promise<AnalysisError | undefined> {
+  async #retire(signal?: AbortSignal): Promise<AnalysisError | undefined> {
     let failure: AnalysisError | undefined;
     try {
-      await this.#resources.retryCleanup();
+      const retried = await waitForAbortable(
+        this.#resources.retryCleanup(),
+        signal,
+      );
+      if (retried instanceof AbortedWait)
+        return cancelledBy(
+          this.profile.operation,
+          carriedReason(retried.carried),
+        );
     } catch (cause: unknown) {
       const observation = ArtifactReaderFailure.cleanupObservation(
         cause,

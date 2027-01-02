@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { writeFile, readFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 import { z } from "zod";
 
 const closeState = vi.hoisted(() => ({
@@ -13,6 +15,7 @@ const closeState = vi.hoisted(() => ({
   replyFail: false,
   abort: undefined as AbortController | undefined,
   inputAbort: undefined as AbortController | undefined,
+  holdClose: undefined as (() => Promise<void>) | undefined,
 }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -25,6 +28,11 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       const close = handle.close.bind(handle);
       handle.close = async () => {
         closeState.closes++;
+        if (
+          String(args[0]).endsWith("selected.bin") &&
+          closeState.holdClose !== undefined
+        )
+          await closeState.holdClose();
         if (String(args[0]).endsWith("selected.bin"))
           closeState.inputAbort?.abort("selected-close-cancel");
         if (String(args[0]).endsWith("reply.json")) {
@@ -177,6 +185,52 @@ it("retains selected target identity when cancellation arrives after its complet
     });
   } finally {
     closeState.inputAbort = undefined;
+    await decoder.close();
+  }
+});
+
+it("cancels an inspection waiting for retained input cleanup", async () => {
+  const root = await createTestTempDirectory(
+    "rea-pwntools-input-retry-cancel-",
+  );
+  const path = join(root, "selected.bin");
+  await writeFile(path, "selected evidence");
+  closeState.fail = true;
+  closeState.failOnce = false;
+  closeState.holdClose = undefined;
+  const retry = phaseGate();
+  const decoder = makeDecoder();
+  try {
+    const first = await decoder.inspect({ path });
+    expect(first.ok).toBe(false);
+    if (first.ok) throw new Error("Persistent close failure was not returned");
+    expect(first.error.cleanupIncomplete).toBe(true);
+    closeState.fail = false;
+    closeState.holdClose = () => retry.hold();
+    const controller = new AbortController();
+    const reason = { caller: "cancel during retained input cleanup" };
+    const waiting = decoder.inspect({ path }, { signal: controller.signal });
+    await retry.reached(waiting, "pwntools retained input cleanup retry");
+    controller.abort(reason);
+    const settled = await Promise.race([
+      waiting,
+      nextTurn("waiting for retained input cleanup" as const),
+    ]);
+    if (typeof settled === "string") throw new Error(settled);
+    if (settled.ok) throw new Error("expected the inspection to be cancelled");
+    expect(settled.error._tag).toBe("AnalysisCancelledError");
+    expect(settled.error.cause).toBe(reason);
+    expect(projectAnalysisError(settled.error).code).toBe("cancelled");
+    expect(first.error.cleanupIncomplete).toBe(true);
+    closeState.holdClose = undefined;
+    retry.release();
+    await decoder.close();
+    expect(first.error.cleanupIncomplete).toBe(false);
+  } finally {
+    closeState.fail = false;
+    closeState.failOnce = false;
+    closeState.holdClose = undefined;
+    retry.release();
     await decoder.close();
   }
 });
