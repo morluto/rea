@@ -19,6 +19,10 @@ import type {
   ProviderIdentity,
 } from "../ports/AnalysisProvider.js";
 import type { BrowserScenario } from "../domain/browserScenario.js";
+import type {
+  OwnedCaptureWebScreenshotInput,
+  WebScreenshot,
+} from "../domain/webScreenshot.js";
 import {
   BROWSER_SCENARIO_START_STEP_ID,
   type BrowserScenarioAction,
@@ -391,14 +395,53 @@ const runScenario = async (
   return completeCapture();
 };
 
+const SCREENSHOT_OPERATION = "capture_web_screenshot" as const;
+type OwnedOperation = typeof OPERATION | typeof SCREENSHOT_OPERATION;
+
+export type OwnedScreenshotCaptureOpener = (
+  input: OwnedCaptureWebScreenshotInput,
+  options: ExecutionOptions,
+  retainCleanup: (
+    lease: AnalysisCleanupLease,
+    redactText?: (value: string) => string,
+  ) => void,
+) => Promise<WebScreenshot>;
+
+interface PendingCleanupEntry {
+  readonly operation: OwnedOperation;
+  readonly redactText: (value: string) => string;
+}
+
+interface OwnedCleanupMessages {
+  readonly reason: string;
+  readonly combinedReason: string;
+  readonly combinedMessage: string;
+}
+
+const SCENARIO_CLEANUP_MESSAGES: OwnedCleanupMessages = {
+  reason: "Browser scenario cleanup capabilities remain retained.",
+  combinedReason: "One or more browser scenario resources remain owned.",
+  combinedMessage: "Browser scenario cleanup failed",
+};
+
+const SCREENSHOT_CLEANUP_MESSAGES: OwnedCleanupMessages = {
+  reason: "Owned screenshot browser cleanup capabilities remain retained.",
+  combinedReason:
+    "One or more owned screenshot browser resources remain owned.",
+  combinedMessage: "Owned screenshot browser cleanup failed",
+};
+
 export class PlaywrightBrowserScenarioProvider implements BrowserScenarioCapturePort {
   readonly #closeState = new QueuedProviderClose();
   readonly #pendingCleanup = new Map<
     AnalysisCleanupLease,
-    (value: string) => string
+    PendingCleanupEntry
   >();
 
-  constructor(private readonly openSession: BrowserScenarioSessionOpener) {}
+  constructor(
+    private readonly openSession: BrowserScenarioSessionOpener,
+    private readonly openScreenshot?: OwnedScreenshotCaptureOpener,
+  ) {}
 
   identity(): ProviderIdentity {
     return PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY;
@@ -410,7 +453,17 @@ export class PlaywrightBrowserScenarioProvider implements BrowserScenarioCapture
   ): Promise<Result<BrowserScenarioCapture, AnalysisError>> {
     return this.#closeState.run(
       () => this.#captureScenario(scenario, options),
-      () => err(this.#closedError()),
+      () => err(this.#closedError(OPERATION)),
+    );
+  }
+
+  captureScreenshot(
+    input: OwnedCaptureWebScreenshotInput,
+    options: ExecutionOptions = {},
+  ): Promise<Result<WebScreenshot, AnalysisError>> {
+    return this.#closeState.run(
+      () => this.#captureScreenshot(input, options),
+      () => err(this.#closedError(SCREENSHOT_OPERATION)),
     );
   }
 
@@ -418,20 +471,53 @@ export class PlaywrightBrowserScenarioProvider implements BrowserScenarioCapture
     scenario: BrowserScenario,
     options: ExecutionOptions,
   ): Promise<Result<BrowserScenarioCapture, AnalysisError>> {
+    return await this.#captureOwned(
+      OPERATION,
+      SCENARIO_CLEANUP_MESSAGES,
+      (retainCleanup) =>
+        runScenario(this.openSession, scenario, options, retainCleanup),
+    );
+  }
+
+  async #captureScreenshot(
+    input: OwnedCaptureWebScreenshotInput,
+    options: ExecutionOptions,
+  ): Promise<Result<WebScreenshot, AnalysisError>> {
+    const openScreenshot = this.openScreenshot;
+    if (openScreenshot === undefined)
+      return err(
+        new AnalysisCapabilityUnavailableError(
+          PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY.id,
+          SCREENSHOT_OPERATION,
+          "Owned screenshot capture is not configured.",
+        ),
+      );
+    return await this.#captureOwned(
+      SCREENSHOT_OPERATION,
+      SCREENSHOT_CLEANUP_MESSAGES,
+      (retainCleanup) => openScreenshot(input, options, retainCleanup),
+    );
+  }
+
+  async #captureOwned<T>(
+    operation: OwnedOperation,
+    messages: OwnedCleanupMessages,
+    run: (
+      retainCleanup: (
+        lease: AnalysisCleanupLease,
+        redactText?: (value: string) => string,
+      ) => void,
+    ) => Promise<T>,
+  ): Promise<Result<T, AnalysisError>> {
     const pending = await this.#retryCleanup();
     if (pending !== undefined) return err(pending);
     const retained: AnalysisCleanupLease[] = [];
     try {
       return ok(
-        await runScenario(
-          this.openSession,
-          scenario,
-          options,
-          (lease, redactText = (value) => value) => {
-            this.#pendingCleanup.set(lease, redactText);
-            retained.push(lease);
-          },
-        ),
+        await run((lease, redactText = (value) => value) => {
+          this.#pendingCleanup.set(lease, { operation, redactText });
+          retained.push(lease);
+        }),
       );
     } catch (cause: unknown) {
       const primary =
@@ -439,7 +525,7 @@ export class PlaywrightBrowserScenarioProvider implements BrowserScenarioCapture
           ? cause
           : new ProviderAdapterError(
               PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY.id,
-              OPERATION,
+              operation,
               { cause },
             );
       for (const lease of retained)
@@ -448,17 +534,17 @@ export class PlaywrightBrowserScenarioProvider implements BrowserScenarioCapture
       if (unreleased.length === 0) return err(primary);
       const cleanup = new ProviderCleanupError(
         PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY.id,
-        unreleased.flatMap((lease) =>
-          (lease.cleanupResources ?? []).map(
-            this.#pendingCleanup.get(lease) ?? ((value) => value),
-          ),
-        ),
-        { reason: "Browser scenario cleanup capabilities remain retained." },
-        { operation: OPERATION, cause },
+        unreleased.flatMap((lease) => {
+          const redactText =
+            this.#pendingCleanup.get(lease)?.redactText ?? ((value) => value);
+          return (lease.cleanupResources ?? []).map(redactText);
+        }),
+        { reason: messages.reason },
+        { operation, cause },
       );
       this.#bindCleanup(cleanup, unreleased);
       return err(
-        analysisErrorWithCleanupDependencies(primary, cleanup, OPERATION),
+        analysisErrorWithCleanupDependencies(primary, cleanup, operation),
       );
     }
   }
@@ -467,10 +553,10 @@ export class PlaywrightBrowserScenarioProvider implements BrowserScenarioCapture
     return this.#closeState.close(() => this.#retryCleanup());
   }
 
-  #closedError(): AnalysisError {
+  #closedError(operation: OwnedOperation): AnalysisError {
     return new AnalysisCapabilityUnavailableError(
       PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY.id,
-      OPERATION,
+      operation,
       "Browser scenario provider is closing.",
     );
   }
@@ -490,7 +576,7 @@ export class PlaywrightBrowserScenarioProvider implements BrowserScenarioCapture
           ...new Set(
             pending.flatMap((lease) =>
               (lease.cleanupResources ?? []).map(
-                projections.get(lease) ?? ((value) => value),
+                projections.get(lease)?.redactText ?? ((value) => value),
               ),
             ),
           ),
@@ -501,7 +587,10 @@ export class PlaywrightBrowserScenarioProvider implements BrowserScenarioCapture
 
   async #retryCleanup(): Promise<AnalysisError | undefined> {
     const failures: AnalysisError[] = [];
-    for (const [pending, redactText] of this.#pendingCleanup) {
+    let combinedOperation: OwnedOperation = OPERATION;
+    let combinedReason = SCENARIO_CLEANUP_MESSAGES.combinedReason;
+    let combinedMessage = SCENARIO_CLEANUP_MESSAGES.combinedMessage;
+    for (const [pending, { operation, redactText }] of this.#pendingCleanup) {
       try {
         await withPlaywrightExecutionBoundary(
           () => pending.release(),
@@ -515,10 +604,17 @@ export class PlaywrightBrowserScenarioProvider implements BrowserScenarioCapture
           {
             reason: redactText(browserCleanupObservation(cause).reason),
           },
-          { operation: OPERATION, cause },
+          { operation, cause },
         );
         this.#bindCleanup(failure, [pending]);
         failures.push(failure);
+        combinedOperation = operation;
+        const messages =
+          operation === OPERATION
+            ? SCENARIO_CLEANUP_MESSAGES
+            : SCREENSHOT_CLEANUP_MESSAGES;
+        combinedReason = messages.combinedReason;
+        combinedMessage = messages.combinedMessage;
       }
     }
     if (failures.length === 0) return undefined;
@@ -526,8 +622,8 @@ export class PlaywrightBrowserScenarioProvider implements BrowserScenarioCapture
     return providerCleanupErrorFromFailures(
       PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY.id,
       failures,
-      "One or more browser scenario resources remain owned.",
-      { operation: OPERATION, message: "Browser scenario cleanup failed" },
+      combinedReason,
+      { operation: combinedOperation, message: combinedMessage },
     );
   }
 }

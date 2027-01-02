@@ -329,9 +329,19 @@ export const BROWSER_TOOL_CONTRACTS = [
   {
     name: "capture_web_screenshot",
     cli: true,
-    ...toolContractMetadata("capture_web_screenshot", browserEvidenceEffects),
+    ...toolContractMetadata(
+      "capture_web_screenshot",
+      toolEffects({
+        ...browserEvidenceEffects,
+        mutatesTarget: true,
+        writesFilesystem: true,
+        launchesProcess: true,
+        executesForeignCode: true,
+        idempotent: false,
+      }),
+    ),
     description:
-      "Capture the current visible viewport of one configured page as an inline, content-addressed PNG artifact. The operation never scrolls, navigates, or evaluates page JavaScript.",
+      "Capture the current visible viewport of one page as an inline, content-addressed PNG artifact. Passive mode selects a configured CDP page with cdp_endpoint and target_id and never scrolls, navigates, or evaluates page JavaScript. Owned mode instead takes url and an optional viewport: REA launches a disposable headless browser with a private profile, loads the page, waits for load, captures, tears it down, and records that lifecycle in the Evidence without using user browsers.",
     kind: "browser-provider",
     inputSchema: captureWebScreenshotInputSchema,
     outputSchema: screenshotOutputSchema,
@@ -341,6 +351,13 @@ export const BROWSER_TOOL_CONTRACTS = [
         input: {
           cdp_endpoint: endpoint,
           target_id: "TARGET_ID_FROM_LIST_BROWSER_TARGETS",
+        },
+      },
+      {
+        title: "Capture a viewport in an owned headless browser",
+        input: {
+          url: "https://app.example.test/",
+          viewport: { width: 1280, height: 720 },
         },
       },
     ],

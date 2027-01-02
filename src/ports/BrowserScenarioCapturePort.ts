@@ -2,6 +2,10 @@ import type { ExecutionOptions, ProviderIdentity } from "./AnalysisProvider.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { BrowserScenario } from "../domain/browserScenario.js";
 import type { BrowserScenarioCapture } from "../domain/browserScenarioCapture.js";
+import type {
+  OwnedCaptureWebScreenshotInput,
+  WebScreenshot,
+} from "../domain/webScreenshot.js";
 import type { Result } from "../domain/result.js";
 
 export interface BrowserScenarioCapturePort {
@@ -11,4 +15,8 @@ export interface BrowserScenarioCapturePort {
     scenario: BrowserScenario,
     options?: ExecutionOptions,
   ): Promise<Result<BrowserScenarioCapture, AnalysisError>>;
+  captureScreenshot?(
+    input: OwnedCaptureWebScreenshotInput,
+    options?: ExecutionOptions,
+  ): Promise<Result<WebScreenshot, AnalysisError>>;
 }

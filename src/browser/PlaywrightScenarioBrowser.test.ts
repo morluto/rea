@@ -12,6 +12,7 @@ import {
   observeOutcome,
   phaseGate,
 } from "../../tests/support/lifecycleHarness.js";
+import { waitFor } from "../../tests/support/testWait.js";
 import type {
   Browser,
   BrowserContext,
@@ -431,6 +432,12 @@ it.each([false, true])(
           throw new Error("Expected typed cancellation");
         expect(result.cause.cause).toBe(reason);
         expect(newPage).not.toHaveBeenCalled();
+        await waitFor(() => expect(close).toHaveBeenCalledOnce());
+        await waitFor(async () => {
+          await expect(access(profile)).rejects.toMatchObject({
+            code: "ENOENT",
+          });
+        });
       }
       expect(close).toHaveBeenCalledOnce();
       await expect(access(profile)).rejects.toMatchObject({ code: "ENOENT" });
