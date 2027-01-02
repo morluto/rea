@@ -228,3 +228,96 @@ it("keeps every signer, digest and lineage row across byte-bounded pages", () =>
     })),
   );
 });
+
+it("keeps v3.2 unknown in Evidence recorded before it was examined", () => {
+  const report = makeReport(["CN=older"]);
+  const older = projectAnalysisView(makeParent(report), { kind: "summary" });
+  if (!older.ok) throw older.error;
+  expect(older.value).toMatchObject({
+    unknowns: expect.arrayContaining([
+      expect.stringMatching(/^v3\.2 signing was not examined/u),
+    ]),
+  });
+  expect(older.value).not.toHaveProperty(["summary", "schemes", "v3.2"]);
+
+  const current = projectAnalysisView(
+    makeParent({
+      ...report,
+      schemes: {
+        ...report.schemes,
+        "v3.2": { present: false, signers: [], uninterpreted_bytes: 0 },
+      },
+    }),
+    { kind: "summary" },
+  );
+  if (!current.ok) throw current.error;
+  expect(current.value).toHaveProperty(["summary", "schemes", "v3.2"], {
+    present: false,
+    signers: 0,
+  });
+  expect(JSON.stringify(current.value)).not.toContain("was not examined");
+});
+
+it("pages v3.2 signers, lineage and the requirement a v3 signer declares", () => {
+  const report = makeReport(["CN=base"]);
+  const base = report.schemes.v2.signers[0]!;
+  const rotation = {
+    present: true,
+    lineage: [
+      {
+        certificate: base.certificate,
+        flags: 1,
+        capabilities: {
+          installed_data: true,
+          shared_uid: false,
+          permission: false,
+          rollback: false,
+          auth: false,
+        },
+      },
+    ],
+    decode_error: null,
+  };
+  const requirement = { min_sdk: 37, max_sdk: null, decode_error: null };
+  const parent = makeParent({
+    ...report,
+    schemes: {
+      ...report.schemes,
+      v3: {
+        present: true,
+        signers: [{ ...base, rotation, hybrid_requirement: requirement }],
+        uninterpreted_bytes: 0,
+      },
+      "v3.2": {
+        present: true,
+        signers: [
+          { ...base, rotation },
+          { ...base, rotation },
+        ],
+        uninterpreted_bytes: 0,
+      },
+    },
+  });
+  const page = (
+    collection: "signers" | "lineage",
+    scheme: "v3" | "v3.2",
+  ): unknown => {
+    const result = projectAnalysisView(parent, {
+      kind: "apk-signature",
+      collection,
+      schemes: [scheme],
+      offset: 0,
+      limit: 32,
+    });
+    if (!result.ok) throw result.error;
+    return (result.value as { items?: unknown }).items;
+  };
+  expect(page("signers", "v3")).toMatchObject([
+    { hybrid_requirement: requirement },
+  ]);
+  expect(page("signers", "v3.2")).toMatchObject([
+    { id: `apk:${ART_SHA}:v3.2:signer:0` },
+    { id: `apk:${ART_SHA}:v3.2:signer:1` },
+  ]);
+  expect(page("lineage", "v3.2")).toHaveLength(2);
+});

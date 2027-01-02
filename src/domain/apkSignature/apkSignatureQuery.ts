@@ -83,7 +83,13 @@ export const apkSignatureBudgetLimit =
 export const resolveApkSignatureBudgets =
   parameterBudgetDefaultsFor<ApkSignatureBudget>(APK_SIGNATURE_BUDGETS);
 
-export const apkSignatureSchemeSchema = z.enum(["v1", "v2", "v3", "v3.1"]);
+export const apkSignatureSchemeSchema = z.enum([
+  "v1",
+  "v2",
+  "v3",
+  "v3.1",
+  "v3.2",
+]);
 const position = z.int().nonnegative();
 const identity = {
   id: z.string().min(1),
@@ -105,6 +111,7 @@ export const apkSignerRowSchema = z.strictObject({
   uninterpreted_signer_bytes: position.nullable(),
   min_sdk: apkSignerSchema.shape.min_sdk,
   max_sdk: apkSignerSchema.shape.max_sdk,
+  hybrid_requirement: apkSignerV3Schema.shape.hybrid_requirement,
   signature_file: z.string().nullable(),
   block_file: z.string().nullable(),
   signer_infos:
@@ -217,17 +224,17 @@ export const inspectApkSignatureInputSchema = z
     max_signers: parameterBudgetSchema(
       APK_SIGNATURE_BUDGETS.max_signers,
     ).describe(
-      "Maximum signers decoded per v2/v3/v3.1 scheme (default 32, up to 512)",
+      "Maximum signers decoded per v2/v3/v3.1/v3.2 scheme (default 32, up to 512)",
     ),
     max_lineage_nodes: parameterBudgetSchema(
       APK_SIGNATURE_BUDGETS.max_lineage_nodes,
     ).describe(
-      "Maximum rotation-lineage nodes decoded per v3/v3.1 signer (default 32, up to 512)",
+      "Maximum rotation-lineage nodes decoded per v3/v3.1/v3.2 signer (default 32, up to 512)",
     ),
     max_scheme_elements: parameterBudgetSchema(
       APK_SIGNATURE_BUDGETS.max_scheme_elements,
     ).describe(
-      "Maximum digests, certificates, attributes, or signatures decoded per v2/v3/v3.1 signer (default 4096, up to 65536)",
+      "Maximum digests, certificates, attributes, or signatures decoded per v2/v3/v3.1/v3.2 signer (default 4096, up to 65536)",
     ),
     detail: z.enum(["summary", "complete"]).default("summary"),
     view: apkSignatureSelectionSchema.optional(),

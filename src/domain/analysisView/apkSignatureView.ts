@@ -46,7 +46,7 @@ const identityFields = new Set([
   "signer_index",
   "certificate_sha256",
 ]);
-const schemes = ["v1", "v2", "v3", "v3.1"] as const;
+const schemes = ["v1", "v2", "v3", "v3.1", "v3.2"] as const;
 type Scheme = (typeof schemes)[number];
 type Selection = z.infer<typeof apkSignatureViewRequestSchema>;
 const signerId = (
@@ -54,6 +54,22 @@ const signerId = (
   scheme: Scheme,
   index: number,
 ): string => `apk:${report.artifact.sha256}:${scheme}:signer:${String(index)}`;
+const rotationOf = (
+  report: ApkSignatureResult,
+  scheme: Scheme,
+  index: number,
+) =>
+  scheme === "v1" || scheme === "v2"
+    ? undefined
+    : report.schemes[scheme]?.signers[index]?.rotation;
+const hybridRequirementOf = (
+  report: ApkSignatureResult,
+  scheme: Scheme,
+  index: number,
+) =>
+  scheme === "v3" || scheme === "v3.1"
+    ? report.schemes[scheme].signers[index]?.hybrid_requirement
+    : undefined;
 const recordId = (
   signer: string,
   collection: "digests" | "lineage",
@@ -71,7 +87,7 @@ export const apkSignatureSourceCoverageSchema = z.strictObject({
 });
 export const apkSignatureSummarySchema = z.strictObject({
   artifact: apkSignatureResultSchema.shape.artifact,
-  schemes: z.record(
+  schemes: z.partialRecord(
     apkSignatureSchemeSchema,
     z.strictObject({ present: z.boolean(), signers: z.int().nonnegative() }),
   ),
@@ -112,7 +128,14 @@ const buildChecked = (report: ApkSignatureResult): Checked => {
     unknownIdentity = false,
     unknownLineage = false;
   for (const scheme of schemes) {
-    const { present, signers } = report.schemes[scheme];
+    const recorded = report.schemes[scheme];
+    if (recorded === undefined) {
+      unknowns.push(
+        `${scheme} signing was not examined when this Evidence was recorded; inspect the APK again to read it.`,
+      );
+      continue;
+    }
+    const { present, signers } = recorded;
     schemeCounts[scheme] = { present, signers: signers.length };
     for (const [index, signer] of signers.entries()) {
       identities.push({
@@ -131,8 +154,8 @@ const buildChecked = (report: ApkSignatureResult): Checked => {
           `${scheme} signer ${String(index)}: ${String(signer.decode_error)}`,
         );
       if ("digests" in signer) digests += signer.digests.length;
-      if (scheme === "v3" || scheme === "v3.1") {
-        const rotation = report.schemes[scheme].signers[index]!.rotation;
+      const rotation = rotationOf(report, scheme, index);
+      if (rotation !== undefined) {
         lineage += rotation.lineage.length;
         unknownLineage ||= rotation.decode_error !== null;
         if (rotation.decode_error !== null)
@@ -190,13 +213,18 @@ function* records(
   const wanted = filterSet(selection.schemes);
   for (const scheme of schemes) {
     if (wanted !== undefined && !wanted.has(scheme)) continue;
-    for (const [signerIndex, signer] of report.schemes[
-      scheme
-    ].signers.entries()) {
+    for (const [signerIndex, signer] of (
+      report.schemes[scheme]?.signers ?? []
+    ).entries()) {
       const id = signerId(report, scheme, signerIndex);
       if (selection.collection === "signers") {
         const jarSigner = "signature_file" in signer ? signer : undefined;
         const blockSigner = "digests" in signer ? signer : undefined;
+        const hybridRequirement = hybridRequirementOf(
+          report,
+          scheme,
+          signerIndex,
+        );
         yield {
           id,
           scheme,
@@ -211,6 +239,9 @@ function* records(
           public_key_bytes: blockSigner?.public_key_bytes ?? null,
           min_sdk: blockSigner?.min_sdk ?? null,
           max_sdk: blockSigner?.max_sdk ?? null,
+          ...(hybridRequirement === undefined
+            ? {}
+            : { hybrid_requirement: hybridRequirement }),
           signature_file: jarSigner?.signature_file ?? null,
           block_file: jarSigner?.block_file ?? null,
           signer_infos: jarSigner?.signer_infos ?? [],
@@ -226,13 +257,9 @@ function* records(
             signer_id: id,
             signer_index: signerIndex,
           };
-      } else if (
-        selection.collection === "lineage" &&
-        (scheme === "v3" || scheme === "v3.1")
-      ) {
-        for (const [index, node] of report.schemes[scheme].signers[
-          signerIndex
-        ]!.rotation.lineage.entries())
+      } else if (selection.collection === "lineage") {
+        const lineage = rotationOf(report, scheme, signerIndex)?.lineage ?? [];
+        for (const [index, node] of lineage.entries())
           yield {
             ...node,
             certificate_sha256: node.certificate?.sha256_fingerprint ?? null,

@@ -692,7 +692,7 @@ scope and signer links; `fields: []` keeps identity links. Empty pages preserve
 partial decoding reasons and unknown authenticity. CLI compact delivery needs
 `--evidence_output` to preserve the complete parent.
 It reads the APK
-Signing Block (v2/v3/v3.1) and v1 `META-INF` signing without executing anything,
+Signing Block (v2/v3/v3.1/v3.2) and v1 `META-INF` signing without executing anything,
 and reports each signer's certificate facts (for v1, the certificate the PKCS#7
 block's SignerInfo names), the declared v3 rotation lineage,
 the declared source-stamp certificate and, for SHA-256/SHA-512 digests, whether
@@ -702,7 +702,8 @@ signature verification: anyone who changes the bytes can recompute the digest.
 whose v2/v3 block was removed), observed signer agreement across schemes,
 whether the v1 signer equals the block-scheme signer (`false` is notable),
 whether every differing signer appears in a declared (unverified) rotation
-lineage, and the strongest scheme.
+lineage, the strongest scheme, and whether a v3.2 hybrid block that a v3/v3.1
+signer requires is present (`hybrid_requirement_met: false` is notable).
 It never claims authenticity: no signature or lineage is cryptographically
 verified.
 
