@@ -14,6 +14,7 @@ const base: ApkPostureInput = {
   v2Present: false,
   v3Present: false,
   v31Present: false,
+  v32Present: false,
   sourceStampPresent: false,
   blockSchemes: [],
   v1SignerFingerprints: [],
@@ -61,6 +62,7 @@ it.each(["v3", "v3.1"] as const)(
       v1Present: true,
       v3Present: scheme === "v3",
       v31Present: scheme === "v3.1",
+      v32Present: false,
       blockSchemes: [
         { scheme, signers: [signer(null, decoded("old", "new"))] },
       ],
@@ -267,6 +269,7 @@ describe("deriveApkPosture v1 comparison", () => {
       v2Present: (schemes[0]?.length ?? 0) > 0,
       v3Present: (schemes[1]?.length ?? 0) > 0,
       v31Present: (schemes[2]?.length ?? 0) > 0,
+      v32Present: false,
       blockSchemes: blocks(...schemes),
       v1SignerFingerprints,
     });

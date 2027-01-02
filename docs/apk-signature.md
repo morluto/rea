@@ -89,7 +89,7 @@ share the application workflow, projection, retention and publication owners.
 ## What it reports
 
 - **Schemes present:** v1 (JAR signing, from the central directory), and the
-  APK Signing Block's v2, v3 and v3.1. v1 follows apksig's selection: entries
+  APK Signing Block's v2, v3, v3.1 and v3.2. v1 follows apksig's selection: entries
   under `META-INF/` at any depth ending in `.SF`, or in `.RSA`/`.DSA`/`.EC`
   (case-sensitive). v1 is `present` only when a signature block has its
   matching `.SF` file (`META-INF/x/CERT.RSA` pairs with `META-INF/x/CERT.SF`);
@@ -163,8 +163,18 @@ share the application workflow, projection, retention and publication owners.
   fingerprint; embedded PEM text and trailing data cannot select a different
   certificate. Raw signature algorithm IDs, declared
   digest hex and digest algorithms, signature lengths and public-key length; and for
-  v3/v3.1 the signer's declared min/max SDK.
-- **Key rotation (v3/v3.1):** the declared proof-of-rotation lineage, oldest
+  v3/v3.1/v3.2 the signer's declared min/max SDK.
+- **Hybrid signing (v3.2):** Android 17's
+  [v3.2 block](https://source.android.com/docs/security/features/apksigning/v3-2)
+  is decoded like a v3 block. It normally holds two signers, one with a
+  classical key and one with an ML-DSA key; any other count adds a limitation.
+  REA does not judge which algorithm each signer uses. Algorithm `0x0501`
+  (ML-DSA-65 and ML-DSA-87) declares a SHA-512 content digest, so
+  `matches_apk` is reported for it. A v3/v3.1 signer can
+  declare that a v3.2 block is required: `v32_requirement` holds the declared
+  `min_sdk`/`max_sdk` (`null` when it declares neither), and a limitation says
+  so when the block is missing.
+- **Key rotation (v3/v3.1/v3.2):** the declared proof-of-rotation lineage, oldest
   first. Each node carries its certificate and the capability flags **retained
   by that node's own certificate** after rotation (installed data, shared UID,
   permission, rollback, auth). A lineage attribute that cannot be decoded is
@@ -175,7 +185,7 @@ share the application workflow, projection, retention and publication owners.
   could not be decoded and `decode_error` says why. Stamp signatures are not
   verified.
 - **Declared digest consistency:** for SHA-256/SHA-512 digests, REA recomputes
-  the v2/v3 content digest and reports `matches_apk` per digest and
+  the block schemes' content digest and reports `matches_apk` per digest and
   `posture.self_consistent`. This only shows that the **declared** digest
   equals the digest of the current bytes. It is **not a signature
   verification**: anyone who changes the bytes can recompute the digest and
@@ -183,7 +193,7 @@ share the application workflow, projection, retention and publication owners.
   `apksigner verify` rejects the APK. A changed byte with an unchanged
   declared digest reads `false`.
 - **Posture** (derived from the facts above):
-  - `v1_only`: v1 is present and no v2/v3/v3.1 block is. The v1
+  - `v1_only`: v1 is present and no v2/v3/v3.1/v3.2 block is. The v1
     `X-Android-APK-Signed` marker is not read, so this cannot distinguish an
     APK signed only with v1 from one whose v2/v3 block was removed.
   - `schemes_agree_on_signer` (observed): every present block scheme presents

@@ -41,6 +41,7 @@ export const APK_BLOCK_ID = {
   signatureV2: 0x7109871a,
   signatureV3: 0xf05368c0,
   signatureV31: 0x1b93ad61,
+  signatureV32: 0x70e1c89f,
   sourceStampV1: 0x2b09189e,
   sourceStampV2: 0x6dff800d,
 } as const;

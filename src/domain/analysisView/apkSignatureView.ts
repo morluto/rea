@@ -46,8 +46,11 @@ const identityFields = new Set([
   "signer_index",
   "certificate_sha256",
 ]);
-const schemes = ["v1", "v2", "v3", "v3.1"] as const;
+const schemes = ["v1", "v2", "v3", "v3.1", "v3.2"] as const;
 type Scheme = (typeof schemes)[number];
+type RotatingScheme = Exclude<Scheme, "v1" | "v2">;
+const carriesRotation = (scheme: Scheme): scheme is RotatingScheme =>
+  scheme !== "v1" && scheme !== "v2";
 type Selection = z.infer<typeof apkSignatureViewRequestSchema>;
 const signerId = (
   report: ApkSignatureResult,
@@ -71,7 +74,7 @@ export const apkSignatureSourceCoverageSchema = z.strictObject({
 });
 export const apkSignatureSummarySchema = z.strictObject({
   artifact: apkSignatureResultSchema.shape.artifact,
-  schemes: z.record(
+  schemes: z.partialRecord(
     apkSignatureSchemeSchema,
     z.strictObject({ present: z.boolean(), signers: z.int().nonnegative() }),
   ),
@@ -112,7 +115,9 @@ const buildChecked = (report: ApkSignatureResult): Checked => {
     unknownIdentity = false,
     unknownLineage = false;
   for (const scheme of schemes) {
-    const { present, signers } = report.schemes[scheme];
+    const declared = report.schemes[scheme];
+    if (declared === undefined) continue;
+    const { present, signers } = declared;
     schemeCounts[scheme] = { present, signers: signers.length };
     for (const [index, signer] of signers.entries()) {
       identities.push({
@@ -131,8 +136,8 @@ const buildChecked = (report: ApkSignatureResult): Checked => {
           `${scheme} signer ${String(index)}: ${String(signer.decode_error)}`,
         );
       if ("digests" in signer) digests += signer.digests.length;
-      if (scheme === "v3" || scheme === "v3.1") {
-        const rotation = report.schemes[scheme].signers[index]!.rotation;
+      if (carriesRotation(scheme)) {
+        const { rotation } = report.schemes[scheme]!.signers[index]!;
         lineage += rotation.lineage.length;
         unknownLineage ||= rotation.decode_error !== null;
         if (rotation.decode_error !== null)
@@ -190,9 +195,9 @@ function* records(
   const wanted = filterSet(selection.schemes);
   for (const scheme of schemes) {
     if (wanted !== undefined && !wanted.has(scheme)) continue;
-    for (const [signerIndex, signer] of report.schemes[
-      scheme
-    ].signers.entries()) {
+    for (const [signerIndex, signer] of (
+      report.schemes[scheme]?.signers ?? []
+    ).entries()) {
       const id = signerId(report, scheme, signerIndex);
       if (selection.collection === "signers") {
         const jarSigner = "signature_file" in signer ? signer : undefined;
@@ -228,9 +233,9 @@ function* records(
           };
       } else if (
         selection.collection === "lineage" &&
-        (scheme === "v3" || scheme === "v3.1")
+        carriesRotation(scheme)
       ) {
-        for (const [index, node] of report.schemes[scheme].signers[
+        for (const [index, node] of report.schemes[scheme]!.signers[
           signerIndex
         ]!.rotation.lineage.entries())
           yield {

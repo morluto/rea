@@ -104,6 +104,7 @@ const syntheticSigned = (
 const V2 = 0x7109871a;
 const STAMP_V2 = 0x6dff800d;
 const V31 = 0x1b93ad61;
+const V32 = 0x70e1c89f;
 
 const BOGUS_DIGEST = [
   ...u32(0x0103),
@@ -790,6 +791,114 @@ const registerSignatureInputAdmissionCases = () => {
   });
 };
 
+const registerHybridSchemeCases = () => {
+  const hybridBounds = [
+    [...u32(0xbf940529), ...u32(37)],
+    [...u32(0x9f06b79c), ...u32(0x7fffffff)],
+  ];
+  const twoV32Signers = (): Uint8Array => {
+    const one = Buffer.from(v3Value([])).subarray(4);
+    return Uint8Array.from(lpBuf(Buffer.concat([one, one])));
+  };
+
+  it("reports the two signers of a v3.2 block and ranks it strongest", async () => {
+    const r = await reportOf(
+      await write(
+        "v32.apk",
+        syntheticSigned([
+          { id: APK_SIGNATURE_V3_ID, value: v3Value(hybridBounds) },
+          { id: V32, value: twoV32Signers() },
+        ]),
+      ),
+    );
+    expect(r.posture.strongest_scheme).toBe("v3.2");
+    expect(r.schemes["v3.2"]?.present).toBe(true);
+    expect(r.schemes["v3.2"]?.signers).toMatchObject([
+      { min_sdk: 28 },
+      { min_sdk: 28 },
+    ]);
+    expect(r.schemes.v3.signers[0]!.v32_requirement).toEqual({
+      min_sdk: 37,
+      max_sdk: 0x7fffffff,
+    });
+  });
+
+  it("says when a signer requires a v3.2 block the APK does not hold", async () => {
+    const result = await provider.inspect({
+      path: await write(
+        "v32-stripped.apk",
+        syntheticSigned([
+          { id: APK_SIGNATURE_V3_ID, value: v3Value(hybridBounds) },
+        ]),
+      ),
+    });
+    if (!result.ok) throw new Error(result.error.message);
+    const r = apkSignatureResultSchema.parse(result.value.result);
+    expect(r.schemes["v3.2"]).toMatchObject({ present: false, signers: [] });
+    expect(r.posture.strongest_scheme).toBe("v3");
+    expect(result.value.limitations).toContain(
+      "A v3/v3.1 signer declares that a v3.2 block is required, but the APK holds none.",
+    );
+  });
+
+  it("refuses a truncated v3.2 SDK bound instead of ignoring it", async () => {
+    const result = await provider.inspect({
+      path: await write(
+        "v32-bound.apk",
+        syntheticSigned([
+          {
+            id: APK_SIGNATURE_V3_ID,
+            value: v3Value([[...u32(0xbf940529), 37]]),
+          },
+        ]),
+      ),
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(JSON.stringify(result.error)).toContain("Scheme v3 block");
+  });
+
+  it("recomputes the SHA-512 digest an ML-DSA signer declares", async () => {
+    const mlDsaDigest = [
+      ...u32(0x0501),
+      ...lp(Array.from({ length: 64 }, () => 0xab)),
+    ];
+    const signed = Uint8Array.from([
+      ...seq([mlDsaDigest]),
+      ...seq([BOGUS_CERT]),
+      ...u32(36),
+      ...u32(0x7fffffff),
+      ...seq([]),
+    ]);
+    const r = await reportOf(
+      await write(
+        "v32-mldsa.apk",
+        syntheticSigned([
+          {
+            id: V32,
+            value: apkSchemeValue(signed, { min: 36, max: 0x7fffffff }),
+          },
+        ]),
+      ),
+    );
+    expect(r.schemes["v3.2"]?.signers[0]!.digests).toMatchObject([
+      { algorithm: "sha512", matches_apk: false },
+    ]);
+  });
+
+  it("names v3.2 when its block is malformed", async () => {
+    const result = await provider.inspect({
+      path: await write(
+        "bad32.apk",
+        syntheticSigned([{ id: V32, value: Uint8Array.from(u32(77)) }]),
+      ),
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(JSON.stringify(result.error)).toContain("Scheme v3.2 block");
+  });
+};
+
 const registerSigningStructureFailureCases = () => {
   it("reports a malformed signing block as a malformed target", async () => {
     const result = await provider.inspect({
@@ -835,6 +944,8 @@ const registerSigningStructureFailureCases = () => {
     if (result.ok) return;
     expect(JSON.stringify(result.error)).toContain("Scheme v3.1 block");
   });
+
+  registerHybridSchemeCases();
 
   it("refuses a central directory that cannot be walked", async () => {
     const result = await provider.inspect({

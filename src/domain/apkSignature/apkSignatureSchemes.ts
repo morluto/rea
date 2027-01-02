@@ -2,7 +2,7 @@ import { BinaryReader } from "../binaryContainer.js";
 import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
 import { type Result, err, ok } from "../result.js";
 
-export type ApkSchemeVersion = "v2" | "v3" | "v3.1";
+export type ApkSchemeVersion = "v2" | "v3" | "v3.1" | "v3.2";
 
 interface ApkMalformedSigner {
   readonly kind: "malformed-signer";
@@ -41,6 +41,8 @@ export interface ApkSigner {
 }
 
 export const PROOF_OF_ROTATION_ATTR_ID = 0x3ba06f8c;
+const V32_MIN_SDK_ATTR_ID = 0xbf940529;
+const V32_MAX_SDK_ATTR_ID = 0x9f06b79c;
 
 export const APK_SCHEME_MAX_ELEMENTS = 4096;
 export const APK_SCHEME_MAX_SIGNERS = 32;
@@ -308,6 +310,27 @@ export const decodeRotationLineage = (
   return ok(nodes);
 };
 
+export interface ApkV32Requirement {
+  readonly minSdk: number | null;
+  readonly maxSdk: number | null;
+}
+
+export const declaredV32Requirement = (
+  attributes: readonly ApkSignerAttribute[],
+): Result<ApkV32Requirement | null, ApkMalformedSigner> => {
+  const bound = (id: number): number | null | undefined => {
+    const attribute = attributes.find((a) => a.id === id);
+    return attribute === undefined
+      ? null
+      : (new LeReader(attribute.value).u32() ?? undefined);
+  };
+  const minSdk = bound(V32_MIN_SDK_ATTR_ID);
+  const maxSdk = bound(V32_MAX_SDK_ATTR_ID);
+  if (minSdk === undefined || maxSdk === undefined)
+    return malformed("v3.2 SDK bound attribute truncated");
+  return ok(minSdk === null && maxSdk === null ? null : { minSdk, maxSdk });
+};
+
 export const decodeSourceStampCertificate = (
   value: Uint8Array,
 ): Result<Uint8Array, ApkMalformedSigner> => {
@@ -331,6 +354,7 @@ export const contentDigestAlgorithm = (
     case 0x0102:
     case 0x0104:
     case 0x0202: // ECDSA SHA2-512
+    case 0x0501:
       return "sha512";
     case 0x0421:
     case 0x0423: // ECDSA SHA2-256 over the verity tree
