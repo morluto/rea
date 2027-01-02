@@ -1385,6 +1385,7 @@ export function* readGnuPropertyWordsSteps(
   maxEntries: number,
   propertyAlign: number,
   signal?: AbortSignal,
+  relocatable = false,
 ): Generator<NoteRangeRead, Map<number, GnuPropertyWord>, Buffer> {
   const text: TextBudget = {
     limit: Math.max(fileSize, 1),
@@ -1496,7 +1497,7 @@ export function* readGnuPropertyWordsSteps(
       const step = Math.ceil((8 + dataSize) / propertyAlign) * propertyAlign;
       if (cursor + step > size)
         shortProperty(offset + cursor, size - cursor, step);
-      if (previousType !== undefined && type <= previousType)
+      if (!relocatable && previousType !== undefined && type <= previousType)
         fail(
           "ELF GNU property types must be strictly increasing within a note.",
         );

@@ -16,7 +16,12 @@ import {
   machoHardeningFixture,
   peHardeningImage,
 } from "../../../src/native/hardening/BinaryHardening.fixture.js";
+import {
+  elfNote,
+  elfNoteFixture,
+} from "../../../src/native/elf/ElfNotes.fixture.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
 
@@ -161,5 +166,72 @@ mcpTest(
         state,
       );
     }
+  },
+);
+
+const gasUnsortedProperties =
+  "020001c0040000000100000000000000010001c0040000000b00000000000000";
+const cetWord = (value: "01" | "03") =>
+  `020000c004000000${value}00000000000000`;
+
+const propertyImage = (type: number, descriptor: string): Buffer =>
+  elfNoteFixture({
+    type,
+    notes: elfNote("GNU", 5, Buffer.from(descriptor, "hex"), true, 8),
+    alignment: 8,
+    sectionName: ".note.gnu.property",
+    ownership: type === 1 ? "section" : "both",
+  });
+
+mcpTest(
+  "reads GNU properties in any order from relocatable objects only",
+  async ({ mcp }) => {
+    const session = closedAfterTest(
+      createTestBinarySession(() => {
+        throw new Error("Must not start a deep provider");
+      }),
+    );
+    const client = await mcp.connect(
+      createServer({ kind: "session", session }),
+    );
+    const root = await createTestTempDirectory("rea-elf-property-order-");
+    const path = join(root, "object.o");
+    const inspect = async (bytes: Buffer) => {
+      await writeFile(path, bytes);
+      return client.callTool({
+        name: "inspect_binary_hardening",
+        arguments: { path },
+      });
+    };
+    for (const [descriptor, state] of [
+      [gasUnsortedProperties, "disabled"],
+      [gasUnsortedProperties + cetWord("03"), "enabled"],
+      [cetWord("01") + cetWord("03"), "unknown"],
+    ] as const) {
+      const bytes = propertyImage(1, descriptor);
+      const response = await inspect(bytes);
+      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+      const evidence = toolContract(
+        "inspect_binary_hardening",
+      ).outputSchema.parse(response.structuredContent);
+      expect(
+        evidence.normalized_result.images[0]?.rows.find(
+          (row) => row.property === "cet_ibt_shstk",
+        )?.state,
+      ).toBe(state);
+      expect((await readFile(path)).equals(bytes)).toBe(true);
+    }
+    for (const type of [2, 3])
+      for (const descriptor of [
+        gasUnsortedProperties,
+        cetWord("03") + cetWord("03"),
+      ]) {
+        const response = await inspect(propertyImage(type, descriptor));
+        expect(parseMcpToolError(response).error.details).toMatchObject({
+          failure_kind: "malformed",
+          reason:
+            "ELF GNU property types must be strictly increasing within a note.",
+        });
+      }
   },
 );

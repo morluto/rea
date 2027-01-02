@@ -95,6 +95,7 @@ import {
 } from "../../domain/byteSource.js";
 import { partitionPoint } from "../../kernel/partitionPoint.js";
 
+const ET_REL = 1;
 const ET_EXEC = 2;
 const ET_DYN = 3;
 const OPERATION = "inspect_binary_hardening";
@@ -351,6 +352,7 @@ function* elfHardeningSteps(
     };
   }
   const features = yield* readFeatureNotes(
+    directory.elf_type,
     fileSize,
     sections,
     propertyProgram,
@@ -1084,6 +1086,7 @@ const admitDisjointTables = (
 };
 
 function* readFeatureNotes(
+  elfType: number,
   fileSize: number,
   sections: readonly NativeSection[],
   program: SpanProgram | null,
@@ -1174,6 +1177,7 @@ function* readFeatureNotes(
       MAX_INSPECT_ELF_NOTE_ENTRIES,
       propertyAlign,
       signal,
+      elfType === ET_REL,
     );
     return {
       words,
