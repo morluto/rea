@@ -51,6 +51,7 @@ import {
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { readPngHeaderDimensions } from "../domain/pngHeader.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import { finalizedResult, runOwned } from "../providers/runOwned.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { jsonObjectSchema } from "../domain/jsonValue.js";
@@ -243,7 +244,13 @@ export class AdbProvider {
     if (isAborted(signal)) throw cancelledBy("inspect_adb_client", signal);
     const release = this.#beginOperation();
     try {
-      const retried = await this.#retryPendingCleanup("inspect_adb_client", {});
+      const pending = await waitForAbortable(
+        this.#retryPendingCleanup("inspect_adb_client", {}),
+        signal,
+      );
+      if (pending instanceof AbortedWait)
+        throw cancelledBy("inspect_adb_client", pending);
+      const retried = pending;
       if (!retried.ok) throw retried.error;
       const selection = await this.selection(signal);
       await inspectAdbClient(selection, signal);
@@ -592,10 +599,16 @@ export class AdbProvider {
       return err(cancelledBy(request.operation, OwnerCancellation.ownerClosed));
     const release = this.#beginOperation();
     try {
-      const retried = await this.#retryPendingCleanup(
-        request.operation,
-        jsonObjectSchema.parse(request.input),
+      const pending = await waitForAbortable(
+        this.#retryPendingCleanup(
+          request.operation,
+          jsonObjectSchema.parse(request.input),
+        ),
+        options?.signal,
       );
+      if (pending instanceof AbortedWait)
+        return err(cancelledBy(request.operation, pending));
+      const retried = pending;
       if (!retried.ok) return retried;
       return observedExecution(await this.#executeOperation(request, options));
     } finally {

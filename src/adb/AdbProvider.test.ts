@@ -12,13 +12,16 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { primaryAnalysisError } from "../domain/analysisErrorBase.js";
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 
 const adbTestHooks = vi.hoisted(() => ({
   afterScreencap: undefined as (() => void) | undefined,
   afterBugreportCleanup: undefined as (() => void) | undefined,
   bugreportCleanupFailure: undefined as Error | undefined,
+  bugreportCleanupGate: undefined as Promise<void> | undefined,
   versionProbeFailure: undefined as Error | undefined,
   digestCheckFailure: undefined as Error | undefined,
 }));
@@ -31,6 +34,8 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       const path = arguments_[0];
       if (typeof path !== "string" || !path.includes("/.rea-bugreport-"))
         return actual.rm(...arguments_);
+      if (adbTestHooks.bugreportCleanupGate !== undefined)
+        await adbTestHooks.bugreportCleanupGate;
       const failure = adbTestHooks.bugreportCleanupFailure;
       if (failure !== undefined) {
         adbTestHooks.bugreportCleanupFailure = undefined;
@@ -2867,6 +2872,86 @@ exit 0`,
   });
   await expect(access(join(root, "pull-ran"))).rejects.toMatchObject({
     code: "ENOENT",
+  });
+});
+
+const retainedBugreportCleanup = async () => {
+  const { binary, root } = await writeDeviceStub(
+    () => `if [ "$1" = "-s" ] && [ "$3" = "bugreport" ]; then
+  printf 'bugreport-bytes' > "$4/bugreport.zip"
+  printf 'Bug report copied to %s/bugreport.zip\\n' "$4"
+  exit 0
+fi
+exit 1`,
+  );
+  const provider = providerOver(binary);
+  const releaseRetry = createDeferred<void>();
+  adbTestHooks.bugreportCleanupFailure = new Error("directory still busy");
+  adbTestHooks.afterBugreportCleanup = () => {
+    adbTestHooks.afterBugreportCleanup = undefined;
+    adbTestHooks.bugreportCleanupGate = releaseRetry.promise;
+  };
+  onTestFinished(async () => {
+    releaseRetry.resolve();
+    adbTestHooks.bugreportCleanupGate = undefined;
+    adbTestHooks.afterBugreportCleanup = undefined;
+    adbTestHooks.bugreportCleanupFailure = undefined;
+    await provider.close();
+  });
+  const first = await provider.execute({
+    operation: "collect_adb_bugreport",
+    input: {
+      serial: "emulator-5554",
+      output_directory: root,
+    },
+  });
+  expect(first.ok).toBe(false);
+  return { provider, releaseRetry };
+};
+
+it("cancels an availability probe waiting for a retained bugreport cleanup retry", async () => {
+  const { provider, releaseRetry } = await retainedBugreportCleanup();
+  const controller = new AbortController();
+  const reason = { requested: "cancel availability while cleanup retries" };
+  const availability = provider.inspectAvailability(controller.signal);
+  await nextTurn();
+  controller.abort(reason);
+  const outcome = await Promise.race([
+    availability.then(
+      () => "resolved",
+      (error: unknown) => error,
+    ),
+    nextTurn("waiting for retained bugreport cleanup retry" as const),
+  ]);
+  releaseRetry.resolve();
+  if (typeof outcome === "string") throw new Error(outcome);
+  expect(outcome).toMatchObject({
+    _tag: "AnalysisCancelledError",
+    cause: reason,
+  });
+});
+
+it("cancels an adb command waiting for a retained bugreport cleanup retry", async () => {
+  const { provider, releaseRetry } = await retainedBugreportCleanup();
+  const controller = new AbortController();
+  const reason = { requested: "cancel adb command while cleanup retries" };
+  const execution = provider.execute(
+    { operation: "list_adb_devices", input: {} },
+    { signal: controller.signal },
+  );
+  await nextTurn();
+  controller.abort(reason);
+  const outcome = await Promise.race([
+    execution,
+    nextTurn("waiting for retained bugreport cleanup retry" as const),
+  ]);
+  releaseRetry.resolve();
+  if (typeof outcome === "string") throw new Error(outcome);
+  expect(outcome.ok).toBe(false);
+  if (outcome.ok) return;
+  expect(outcome.error).toMatchObject({
+    _tag: "AnalysisCancelledError",
+    cause: reason,
   });
 });
 
