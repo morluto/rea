@@ -103,6 +103,7 @@ const exportReaderViews =
           (reader) => readerFile(sources, content, reader.file, at),
           (argv, timeoutS) =>
             sources.taskReader(argv, timeoutS, sources.signal),
+          sources.signal,
         ),
       sources.maxBytes,
     );
