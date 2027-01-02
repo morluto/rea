@@ -1325,6 +1325,19 @@ it("reads one name for many aliases at one FDE start that name different strings
   expect(reads).toEqual([strings + aliases, strings + aliases]);
 });
 
+it("names an FDE start from a named alias after an unnamed function symbol", async () => {
+  const bytes = elfUnwindFixture({
+    header: "match",
+    sharedName: { symbols: 2, bytes: 8 },
+  });
+  const { offset: symbols } = findSection(bytes, ".symtab");
+  bytes.writeUInt32LE(0, symbols + 24);
+  bytes.writeBigUInt64LE(BigInt(UNWIND_FN_A), symbols + 24 + 8);
+  bytes.writeBigUInt64LE(BigInt(UNWIND_FN_A), symbols + 48 + 8);
+  const report = await parse(bytes, { limit: 1 });
+  expect(report.ranges[0]?.symbol?.text).toBe("n".repeat(8));
+});
+
 it("skips an FDE whose initial location is indirect instead of reporting the pointer slot", async () => {
   const report = await parse(
     elfUnwindFixture({ header: "match", indirectStart: true }),

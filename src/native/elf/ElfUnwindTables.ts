@@ -1930,7 +1930,7 @@ function* scanSymbols(
         directory.little,
       );
       if (isArm && symbolType !== STT_NOTYPE) address &= ~1n;
-      if (!wanted.has(address)) continue;
+      if (!wanted.has(address) || nameOffset === 0) continue;
       const score =
         (symbolType === STT_FUNC ? 4 : symbolType === STT_GNU_IFUNC ? 2 : 0) +
         symtabBonus;
