@@ -63,6 +63,7 @@ import {
   ProviderStartupDeadline,
   waitForAbortableDelay,
 } from "../process/ProviderDeadline.js";
+import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import {
@@ -254,9 +255,21 @@ export class LldbCallTracer implements NativeCallTracer {
     request: Parameters<NativeCallTracer["trace"]>[0],
     signal?: AbortSignal,
   ): Promise<Result<NativeCallTrace, AnalysisError>> {
-    const resolverCleanup = await this.#retryResolverCleanup();
+    const resolverCleanup = await waitForAbortable(
+      this.#retryResolverCleanup(),
+      signal,
+    );
+    if (resolverCleanup instanceof AbortedWait)
+      return err(
+        cancelledBy(OPERATION, carriedReason(resolverCleanup.carried)),
+      );
     if (resolverCleanup !== undefined) return err(resolverCleanup);
-    const pendingCleanup = await this.#retryPendingCleanup();
+    const pendingCleanup = await waitForAbortable(
+      this.#retryPendingCleanup(),
+      signal,
+    );
+    if (pendingCleanup instanceof AbortedWait)
+      return err(cancelledBy(OPERATION, carriedReason(pendingCleanup.carried)));
     if (pendingCleanup !== undefined) return err(pendingCleanup);
     const lldb = await this.resolveTool("lldb", signal);
     if (!lldb.ok) return err(this.#discoveryFailure(lldb.error));
