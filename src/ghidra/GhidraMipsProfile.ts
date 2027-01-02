@@ -38,6 +38,8 @@ const MIPS_FP_ABI_SOFT = 3;
 const MIPS_FP_ABI_FPXX = 5;
 const MIPS_MSA_ABI_ANY = 0;
 const MIPS_MSA_ABI_128 = 1;
+const isUnsupportedMipsMsaAbi = (msa: number | null | undefined): boolean =>
+  msa != null && msa !== MIPS_MSA_ABI_ANY && msa !== MIPS_MSA_ABI_128;
 const MIPS_ET_REL = 1;
 const MIPS_ET_EXEC = 2;
 const MIPS_ET_DYN = 3;
@@ -136,7 +138,7 @@ const recordlessO32FloatAbi = (
     (metadata.limitations?.length ?? 0) !== 0 ||
     !hasStandardO32Header(metadata) ||
     unsupportedRecordlessO32Options(metadata.flags) !== 0 ||
-    (attributes?.msa != null && attributes.msa !== 0)
+    isUnsupportedMipsMsaAbi(attributes?.msa)
   )
     return undefined;
 
@@ -227,11 +229,7 @@ export const ghidraMipsGnuAttributesUnsupportedReason = (
   if (attributes === undefined)
     return "GNU MIPS ABI attribute inspection is unavailable; provider selection cannot treat it as absent.";
   if (attributes === null) return null;
-  if (
-    attributes.msa !== null &&
-    attributes.msa !== MIPS_MSA_ABI_ANY &&
-    attributes.msa !== MIPS_MSA_ABI_128
-  )
+  if (isUnsupportedMipsMsaAbi(attributes.msa))
     return "The GNU MIPS MSA ABI attribute declares an unsupported or unknown vector argument ABI.";
   if (metadata.abiFlags === null) {
     const fpAbi = attributes.fpAbi;
