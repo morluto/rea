@@ -2,6 +2,7 @@ import {
   retryNativeRuntimeCleanup,
   type NativeRuntimeCleanupFailure,
 } from "./retryNativeRuntimeCleanup.js";
+import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import { SerialTaskQueue } from "../kernel/SerialTaskQueue.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -10,6 +11,7 @@ import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCle
 import {
   AnalysisCapabilityUnavailableError,
   cancelledBy,
+  carriedReason,
   isAborted,
 } from "../domain/analysisErrorCore.js";
 import type { WindowsProcessSamplingResult } from "../domain/native/windowsProcessSampling.js";
@@ -158,9 +160,14 @@ class NativeWindowsClient implements AnalysisClient {
             "Native Windows provider client is closed",
           ),
         );
-      const earlierCleanupFailures = await retryNativeRuntimeCleanup(
-        this.#pendingRuntimes,
+      const earlierCleanupFailures = await waitForAbortable(
+        retryNativeRuntimeCleanup(this.#pendingRuntimes),
+        options?.signal,
       );
+      if (earlierCleanupFailures instanceof AbortedWait)
+        return err(
+          cancelledBy(operation, carriedReason(earlierCleanupFailures.carried)),
+        );
       if (earlierCleanupFailures.length > 0)
         return err(this.#cleanupFailure(earlierCleanupFailures, operation));
       const runtime =
