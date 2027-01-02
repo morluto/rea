@@ -307,11 +307,6 @@ export const refineInspectWebPageInput = (
   context: z.RefinementCtx,
 ): void => refineStorageCaptureOptions(input, context);
 
-export const inspectWebPageWithSourceInputSchema =
-  inspectWebPageWithSourceShapeSchema
-    .omit({ worker_target_ids: true })
-    .superRefine(refineInspectWebPageInput);
-
 export const inspectWebPageInputSchema = inspectWebPageShapeSchema.superRefine(
   refineInspectWebPageInput,
 );
