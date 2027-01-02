@@ -29,6 +29,7 @@ import {
 } from "../domain/apkSignature/apkSigningBlock.js";
 import {
   contentDigestAlgorithm,
+  decodeHybridRequirement,
   decodeRotationLineage,
   decodeSigners,
   decodeSourceStampCertificate,
@@ -45,6 +46,7 @@ import {
   type ApkPostureSigner,
   type ApkSignatureResult,
 } from "../domain/apkSignature/apkSignatureReport.js";
+import { deriveApkHybridSigning } from "../domain/apkSignature/apkHybridSigning.js";
 import {
   computeApkContentDigestStreaming,
   type ContentDigestAlgorithm,
@@ -83,6 +85,9 @@ const OPERATION = "inspect_apk_signature";
 
 type Signer = ApkSignatureResult["schemes"]["v2"]["signers"][number];
 type SignerV3 = ApkSignatureResult["schemes"]["v3"]["signers"][number];
+type SignerV32 = NonNullable<
+  ApkSignatureResult["schemes"]["v3.2"]
+>["signers"][number];
 
 interface DigestMatcher {
   readonly match: (algorithmId: number, signed: Uint8Array) => boolean | null;
@@ -194,7 +199,7 @@ const projectedOutputBytes = (
   for (const signer of v1Decoded) total += projectedV1SignerBytes(signer);
   for (const scheme of schemes)
     for (const { signer, rotation } of scheme.signers) {
-      total += 512 + certificateBytes(signer.certificates[0]);
+      total += 640 + certificateBytes(signer.certificates[0]);
       for (const digest of signer.digests)
         total += 160 + 2 * digest.digest.length;
       total += 160 * signer.signatures.length;
@@ -259,13 +264,28 @@ const rotationFacts = (
   };
 };
 
-const v3Signer = (
+const v32Signer = (
   decoded: DecodedSigner,
   matcher: DigestMatcher,
-): SignerV3 => ({
+): SignerV32 => ({
   ...baseSigner(decoded.signer, matcher),
   rotation: rotationFacts(decoded.rotation),
 });
+
+const v3Signer = (decoded: DecodedSigner, matcher: DigestMatcher): SignerV3 => {
+  const requirement = decodeHybridRequirement(decoded.signer.attributes);
+  return {
+    ...v32Signer(decoded, matcher),
+    hybrid_requirement:
+      requirement === null
+        ? null
+        : {
+            min_sdk: requirement.minSdk,
+            max_sdk: requirement.maxSdk,
+            decode_error: requirement.decodeError,
+          },
+  };
+};
 
 const selfConsistency = (
   signers: readonly { readonly digests: Signer["digests"] }[],
@@ -277,7 +297,9 @@ const selfConsistency = (
   return results.every(Boolean);
 };
 
-const postureSigner = (signer: Signer | SignerV3): ApkPostureSigner => {
+const postureSigner = (
+  signer: Signer | SignerV3 | SignerV32,
+): ApkPostureSigner => {
   const fingerprint = signer.certificate?.sha256_fingerprint ?? null;
   if (!("rotation" in signer) || !signer.rotation.present)
     return { fingerprint, lineage: { kind: "absent" } };
@@ -459,9 +481,18 @@ export class ApkSignatureProvider implements ApkSignaturePort {
       budgets,
     );
     if (!v31.ok) return v31;
+    const v32 = decodeScheme(
+      block.value,
+      APK_BLOCK_ID.signatureV32,
+      "v3.2",
+      artifact.path,
+      budgets,
+    );
+    if (!v32.ok) return v32;
+    const blockSchemes = [v2.value, v3.value, v31.value, v32.value];
 
     const projected = projectedOutputBytes(
-      [v2.value, v3.value, v31.value],
+      blockSchemes,
       v1,
       v1Decoded,
       sourceStampPair(block.value)?.value,
@@ -477,7 +508,7 @@ export class ApkSignatureProvider implements ApkSignaturePort {
       block.value?.blockStart ?? null,
       centralDirectory,
       eocdBytes,
-      [v2.value, v3.value, v31.value],
+      blockSchemes,
     );
     const v1signers = v1Decoded.map(v1SignerFacts);
     const v2signers = v2.value.signers.map((s) =>
@@ -485,6 +516,39 @@ export class ApkSignatureProvider implements ApkSignaturePort {
     );
     const v3signers = v3.value.signers.map((s) => v3Signer(s, matcher));
     const v31signers = v31.value.signers.map((s) => v3Signer(s, matcher));
+    const v32signers = v32.value.signers.map((s) => v32Signer(s, matcher));
+    const schemes: ApkSignatureResult["schemes"] & {
+      "v3.2": NonNullable<ApkSignatureResult["schemes"]["v3.2"]>;
+    } = {
+      v1: {
+        present: v1.present,
+        has_manifest: v1.hasManifest,
+        signature_files: [...v1.signatureFiles],
+        block_files: [...v1.blockFiles],
+        signers: v1signers,
+      },
+      v2: {
+        present: v2.value.present,
+        signers: v2signers,
+        uninterpreted_bytes: v2.value.uninterpretedBytes,
+      },
+      v3: {
+        present: v3.value.present,
+        signers: v3signers,
+        uninterpreted_bytes: v3.value.uninterpretedBytes,
+      },
+      "v3.1": {
+        present: v31.value.present,
+        signers: v31signers,
+        uninterpreted_bytes: v31.value.uninterpretedBytes,
+      },
+      "v3.2": {
+        present: v32.value.present,
+        signers: v32signers,
+        uninterpreted_bytes: v32.value.uninterpretedBytes,
+      },
+    };
+    const hybrid = deriveApkHybridSigning(schemes, schemes["v3.2"]);
 
     const sourceStamp = sourceStampFacts(block.value);
     const derived = deriveApkPosture({
@@ -492,46 +556,27 @@ export class ApkSignatureProvider implements ApkSignaturePort {
       v2Present: v2.value.present,
       v3Present: v3.value.present,
       v31Present: v31.value.present,
+      v32Present: v32.value.present,
       sourceStampPresent: sourceStamp.present,
       blockSchemes: [
         { scheme: "v2", signers: v2signers.map(postureSigner) },
         { scheme: "v3", signers: v3signers.map(postureSigner) },
         { scheme: "v3.1", signers: v31signers.map(postureSigner) },
+        { scheme: "v3.2", signers: v32signers.map(postureSigner) },
       ],
       v1SignerFingerprints: v1signers.map(v1PostureFingerprint),
       selfConsistent: selfConsistency([
         ...v2signers,
         ...v3signers,
         ...v31signers,
+        ...v32signers,
       ]),
+      hybridRequirementMet: hybrid.requirementMet,
     });
 
     const result: ApkSignatureResult = {
       artifact,
-      schemes: {
-        v1: {
-          present: v1.present,
-          has_manifest: v1.hasManifest,
-          signature_files: [...v1.signatureFiles],
-          block_files: [...v1.blockFiles],
-          signers: v1signers,
-        },
-        v2: {
-          present: v2.value.present,
-          signers: v2signers,
-          uninterpreted_bytes: v2.value.uninterpretedBytes,
-        },
-        v3: {
-          present: v3.value.present,
-          signers: v3signers,
-          uninterpreted_bytes: v3.value.uninterpretedBytes,
-        },
-        "v3.1": {
-          present: v31.value.present,
-          signers: v31signers,
-          uninterpreted_bytes: v31.value.uninterpretedBytes,
-        },
-      },
+      schemes,
       source_stamp: sourceStamp,
       posture: derived.posture,
       runtime_execution: "not-performed",
@@ -551,6 +596,7 @@ export class ApkSignatureProvider implements ApkSignaturePort {
       ),
       ...v1SignerNotes(v1Decoded),
       ...derived.notes,
+      ...hybrid.notes,
     ];
     const serialized = Buffer.byteLength(
       JSON.stringify({ result, limitations }),

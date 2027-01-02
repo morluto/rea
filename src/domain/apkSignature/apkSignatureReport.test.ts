@@ -14,10 +14,12 @@ const base: ApkPostureInput = {
   v2Present: false,
   v3Present: false,
   v31Present: false,
+  v32Present: false,
   sourceStampPresent: false,
   blockSchemes: [],
   v1SignerFingerprints: [],
   selfConsistent: null,
+  hybridRequirementMet: null,
 };
 
 const absent: ApkPostureLineage = { kind: "absent" };
@@ -32,7 +34,7 @@ const decoded = (...fingerprints: (string | null)[]): ApkPostureLineage => ({
 const blocks = (
   ...schemes: (string | null | ApkPostureSigner)[][]
 ): ApkPostureInput["blockSchemes"] =>
-  (["v2", "v3", "v3.1"] as const).map((scheme, index) => ({
+  (["v2", "v3", "v3.1", "v3.2"] as const).map((scheme, index) => ({
     scheme,
     signers: (schemes[index] ?? []).map((s) =>
       typeof s === "object" && s !== null ? s : signer(s),
@@ -101,6 +103,36 @@ describe("deriveApkPosture", () => {
     expect(p.v1_only).toBe(false);
     expect(p.strongest_scheme).toBe("v3");
     expect(p.schemes_agree_on_signer).toBe(true);
+  });
+
+  it("ranks a v3.2 block above v3.1 and includes its signers in the comparison", () => {
+    const p = derive({
+      v1Present: true,
+      v3Present: true,
+      v31Present: true,
+      v32Present: true,
+      hybridRequirementMet: true,
+      blockSchemes: blocks(
+        [],
+        ["old"],
+        ["old"],
+        [
+          signer("classic", decoded("old", "classic")),
+          signer("pq", decoded("old", "pq")),
+        ],
+      ),
+    });
+    expect(p).toMatchObject({
+      v1_only: false,
+      strongest_scheme: "v3.2",
+      schemes_agree_on_signer: false,
+      signer_change_declared_by_rotation: true,
+      hybrid_requirement_met: true,
+    });
+    expect(
+      derive({ v1Present: true, v32Present: true, blockSchemes: blocks() })
+        .v1_only,
+    ).toBe(false);
   });
 
   it("observes different signers across schemes as disagreement", () => {

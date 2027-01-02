@@ -2,7 +2,7 @@ import { BinaryReader } from "../binaryContainer.js";
 import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
 import { type Result, err, ok } from "../result.js";
 
-export type ApkSchemeVersion = "v2" | "v3" | "v3.1";
+export type ApkSchemeVersion = "v2" | "v3" | "v3.1" | "v3.2";
 
 interface ApkMalformedSigner {
   readonly kind: "malformed-signer";
@@ -41,6 +41,9 @@ export interface ApkSigner {
 }
 
 export const PROOF_OF_ROTATION_ATTR_ID = 0x3ba06f8c;
+export const HYBRID_MIN_SDK_ATTR_ID = 0xbf940529;
+export const HYBRID_MAX_SDK_ATTR_ID = 0x9f06b79c;
+export const ML_DSA_SIGNATURE_ALGORITHM_ID = 0x0501;
 
 export const APK_SCHEME_MAX_ELEMENTS = 4096;
 export const APK_SCHEME_MAX_SIGNERS = 32;
@@ -308,6 +311,38 @@ export const decodeRotationLineage = (
   return ok(nodes);
 };
 
+export interface ApkHybridRequirement {
+  readonly minSdk: number | null;
+  readonly maxSdk: number | null;
+  readonly decodeError: string | null;
+}
+
+export const decodeHybridRequirement = (
+  attributes: readonly ApkSignerAttribute[],
+): ApkHybridRequirement | null => {
+  const declared = (id: number): ApkSignerAttribute | undefined =>
+    attributes.find((attribute) => attribute.id === id);
+  const min = declared(HYBRID_MIN_SDK_ATTR_ID);
+  const max = declared(HYBRID_MAX_SDK_ATTR_ID);
+  if (min === undefined && max === undefined) return null;
+  const sdk = (attribute: ApkSignerAttribute | undefined): number | null =>
+    attribute === undefined ? null : new LeReader(attribute.value).u32();
+  const minSdk = sdk(min);
+  const maxSdk = sdk(max);
+  const truncated = [
+    ...(min !== undefined && minSdk === null ? ["minimum"] : []),
+    ...(max !== undefined && maxSdk === null ? ["maximum"] : []),
+  ];
+  return {
+    minSdk,
+    maxSdk,
+    decodeError:
+      truncated.length === 0
+        ? null
+        : `hybrid ${truncated.join(" and ")} SDK attribute truncated`,
+  };
+};
+
 export const decodeSourceStampCertificate = (
   value: Uint8Array,
 ): Result<Uint8Array, ApkMalformedSigner> => {
@@ -331,6 +366,7 @@ export const contentDigestAlgorithm = (
     case 0x0102:
     case 0x0104:
     case 0x0202: // ECDSA SHA2-512
+    case ML_DSA_SIGNATURE_ALGORITHM_ID:
       return "sha512";
     case 0x0421:
     case 0x0423: // ECDSA SHA2-256 over the verity tree

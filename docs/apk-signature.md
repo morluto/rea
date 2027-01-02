@@ -89,7 +89,7 @@ share the application workflow, projection, retention and publication owners.
 ## What it reports
 
 - **Schemes present:** v1 (JAR signing, from the central directory), and the
-  APK Signing Block's v2, v3 and v3.1. v1 follows apksig's selection: entries
+  APK Signing Block's v2, v3, v3.1 and v3.2. v1 follows apksig's selection: entries
   under `META-INF/` at any depth ending in `.SF`, or in `.RSA`/`.DSA`/`.EC`
   (case-sensitive). v1 is `present` only when a signature block has its
   matching `.SF` file (`META-INF/x/CERT.RSA` pairs with `META-INF/x/CERT.SF`);
@@ -163,12 +163,26 @@ share the application workflow, projection, retention and publication owners.
   fingerprint; embedded PEM text and trailing data cannot select a different
   certificate. Raw signature algorithm IDs, declared
   digest hex and digest algorithms, signature lengths and public-key length; and for
-  v3/v3.1 the signer's declared min/max SDK.
-- **Key rotation (v3/v3.1):** the declared proof-of-rotation lineage, oldest
+  v3/v3.1/v3.2 the signer's declared min/max SDK.
+- **Key rotation (v3/v3.1/v3.2):** the declared proof-of-rotation lineage, oldest
   first. Each node carries its certificate and the capability flags **retained
   by that node's own certificate** after rotation (installed data, shared UID,
   permission, rollback, auth). A lineage attribute that cannot be decoded is
   reported with `decode_error`, never silently emptied.
+- **Hybrid signing (v3.2):** Android 17 adds a block with two signers, one
+  classical and one post-quantum (ML-DSA), beside the v3/v3.1 block that older
+  versions read. Both signers are listed with their certificates, digests and
+  lineage. A v3/v3.1 signer can declare that the v3.2 block must be present:
+  `hybrid_requirement` carries the minimum and maximum SDK it names, or `null`
+  when it declares none. `posture.hybrid_requirement_met` is `false` when such
+  a signer exists but the block is missing or declares another SDK range,
+  `null` when no signer declares a requirement or one cannot be decoded, and
+  `true` otherwise. A limitation explains each `false`, and also names a v3.2
+  block that does not hold two signers, one of them ML-DSA, with the same SDK
+  range. See the [v3.2 format](https://source.android.com/docs/security/features/apksigning/v3-2).
+  That page gives no number for ML-DSA; REA recognises `0x0501`, which
+  `apksigner` from Build Tools 37.0.0 writes. Evidence recorded before v3.2
+  was read omits these fields, which means unknown.
 - **Source stamp:** whether a source-stamp block is present and the stamp
   certificate it declares (the V2 stamp block is preferred over V1, as apksig
   does). `certificate` is `null` when no stamp is present, or when the block
@@ -183,7 +197,7 @@ share the application workflow, projection, retention and publication owners.
   `apksigner verify` rejects the APK. A changed byte with an unchanged
   declared digest reads `false`.
 - **Posture** (derived from the facts above):
-  - `v1_only`: v1 is present and no v2/v3/v3.1 block is. The v1
+  - `v1_only`: v1 is present and no v2/v3/v3.1/v3.2 block is. The v1
     `X-Android-APK-Signed` marker is not read, so this cannot distinguish an
     APK signed only with v1 from one whose v2/v3 block was removed.
   - `schemes_agree_on_signer` (observed): every present block scheme presents
@@ -195,13 +209,14 @@ share the application workflow, projection, retention and publication owners.
     each appears in a lineage the APK declares. Read the two together: block
     schemes with different signers covered by a declared lineage show `false`
     / `true`; differing signers without such a lineage show `false` / `false`.
+    A hybrid v3.2 block uses new keys, so it normally shows `false` / `true`.
     A lineage alone does not establish a change between block schemes. It is
     `null` when a signer's identity is unknown, or when the signers differ and
     a declared lineage could not be decoded.
   - `v1_signers_match_block_signers` (observed): the v1 signer certificates
     equal what the lowest block scheme that has signers (v2, else v3, else
-    v3.1) expects v1 to carry. That is its signer set, except that a v3/v3.1
-    signer declaring a rotation lineage expects the lineage's first
+    v3.1, else v3.2) expects v1 to carry. That is its signer set, except that a
+    v3/v3.1/v3.2 signer declaring a rotation lineage expects the lineage's first
     (original) certificate, as apksig requires. `false` is notable: the JAR
     signature names a different key than the block signature. When v1 uses
     the lineage's original key and v3 its newer key, this comparison reads
@@ -215,7 +230,7 @@ share the application workflow, projection, retention and publication owners.
     identified. When identities or a lineage origin are unknown, limitations
     explain why; absence is shown in the scheme records.
   - `strongest_scheme`, `rotation_present`, `source_stamp_present`,
-    `self_consistent`.
+    `self_consistent`, `hybrid_requirement_met`.
 
 ## What it does not claim
 

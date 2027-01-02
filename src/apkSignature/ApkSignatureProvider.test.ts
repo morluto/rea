@@ -37,7 +37,10 @@ import { ApkSignatureProvider } from "./ApkSignatureProvider.js";
 import { APK_SIGNATURE_BUDGETS } from "../domain/apkSignature/apkSignatureQuery.js";
 import { decodeV1SignerFromReader } from "./apkV1Signers.js";
 import { apkSignatureFailure } from "./apkSignatureFailures.js";
-import { apkSchemeValue } from "../../tests/fixtures/apkSignature/signingScheme.js";
+import {
+  apkSchemeSigner,
+  apkSchemeValue,
+} from "../../tests/fixtures/apkSignature/signingScheme.js";
 
 const LEAF_KEY_IDENTIFIED_SIGNER = tlv(
   0x30,
@@ -104,6 +107,11 @@ const syntheticSigned = (
 const V2 = 0x7109871a;
 const STAMP_V2 = 0x6dff800d;
 const V31 = 0x1b93ad61;
+const V3 = 0xf05368c0;
+const V32 = 0x70e1c89f;
+const HYBRID_MIN_SDK = 0xbf940529;
+const HYBRID_MAX_SDK = 0x9f06b79c;
+const ML_DSA = 0x0501;
 
 const BOGUS_DIGEST = [
   ...u32(0x0103),
@@ -127,6 +135,25 @@ const v3Value = (attributes: readonly (readonly number[])[]): Uint8Array =>
     ]),
     { min: 28, max: 0x7fffffff },
   );
+
+const hybridSigner = (
+  algorithmId: number,
+  range = { min: 37, max: 0x7fffffff },
+): Uint8Array =>
+  apkSchemeSigner(
+    Uint8Array.from([
+      ...seq([[...u32(algorithmId), ...lp([1, 2, 3])]]),
+      ...seq([[...BOGUS_CERT, algorithmId & 0xff]]),
+      ...u32(range.min),
+      ...u32(range.max),
+      ...seq([]),
+    ]),
+    range,
+    algorithmId,
+  );
+
+const hybridValue = (...signers: readonly Uint8Array[]): Uint8Array =>
+  Uint8Array.from(lp(signers.flatMap((signer) => [...signer])));
 
 const lpBuf = (bytes: Uint8Array): Buffer =>
   Buffer.concat([Buffer.from(u32(bytes.length)), bytes]);
@@ -162,7 +189,7 @@ describe("ApkSignatureProvider without the Android SDK", () => {
         await zipOf(["classes.dex", "AndroidManifest.xml"]),
       ),
     );
-    expect(Object.values(r.schemes).some((s) => s.present)).toBe(false);
+    expect(Object.values(r.schemes).some((s) => s?.present)).toBe(false);
     expect(r.posture.strongest_scheme).toBe("none");
     expect(r.posture.self_consistent).toBeNull();
     expect(r.posture.v1_only).toBe(false);
@@ -262,6 +289,152 @@ describe("ApkSignatureProvider declared facts", () => {
     expect(unpaired.schemes.v1.present).toBe(false);
     expect(unpaired.schemes.v1.signers).toEqual([]);
     expect(unpaired.posture.v1_only).toBe(false);
+  });
+});
+
+describe("ApkSignatureProvider v3.2 hybrid signing", () => {
+  const inspectPairs = async (
+    name: string,
+    pairs: Parameters<typeof syntheticSigned>[0],
+  ) => {
+    const result = await provider.inspect({
+      path: await write(name, syntheticSigned(pairs)),
+    });
+    if (!result.ok) throw new Error(result.error.message);
+    return {
+      report: apkSignatureResultSchema.parse(result.value.result),
+      limitations: result.value.limitations,
+    };
+  };
+  const requiring = (...extra: readonly (readonly number[])[]) => ({
+    id: V3,
+    value: v3Value([[...u32(HYBRID_MIN_SDK), ...u32(37)], ...extra]),
+  });
+  const pair = () => hybridValue(hybridSigner(0x0103), hybridSigner(ML_DSA));
+  const about = (limitations: readonly string[]) =>
+    limitations.filter((note) => /v3\.2 (?:block|hybrid|signers)/u.test(note));
+
+  it("reports both hybrid signers and a met requirement", async () => {
+    const { report, limitations } = await inspectPairs("hybrid.apk", [
+      requiring(),
+      { id: V32, value: pair() },
+    ]);
+    expect(report.schemes["v3.2"]).toMatchObject({
+      present: true,
+      signers: [
+        { min_sdk: 37, signatures: [{ signature_algorithm_id: 0x0103 }] },
+        {
+          min_sdk: 37,
+          digests: [{ signature_algorithm_id: ML_DSA, algorithm: "sha512" }],
+          signatures: [{ signature_algorithm_id: ML_DSA }],
+        },
+      ],
+    });
+    expect(report.schemes.v3.signers[0]!.hybrid_requirement).toEqual({
+      min_sdk: 37,
+      max_sdk: null,
+      decode_error: null,
+    });
+    expect(report.posture).toMatchObject({
+      strongest_scheme: "v3.2",
+      hybrid_requirement_met: true,
+    });
+    expect(about(limitations)).toEqual([]);
+  });
+
+  it("makes a required but missing v3.2 block visible", async () => {
+    const { report, limitations } = await inspectPairs("hybrid-gone.apk", [
+      requiring(),
+    ]);
+    expect(report.schemes["v3.2"]?.present).toBe(false);
+    expect(report.posture).toMatchObject({
+      strongest_scheme: "v3",
+      hybrid_requirement_met: false,
+    });
+    expect(about(limitations)).toEqual([
+      expect.stringMatching(/v3 signer 0.*from SDK 37.*has none/u),
+    ]);
+  });
+
+  it("reads the requirement from a v3.1 signer too", async () => {
+    const { report } = await inspectPairs("hybrid-gone31.apk", [
+      { id: V3, value: v3Value([]) },
+      { ...requiring(), id: V31 },
+    ]);
+    expect(report.schemes.v3.signers[0]!.hybrid_requirement).toBeNull();
+    expect(report.posture.hybrid_requirement_met).toBe(false);
+  });
+
+  it("leaves the requirement null when no signer declares one", async () => {
+    const { report, limitations } = await inspectPairs("plain-v3.apk", [
+      { id: V3, value: v3Value([]) },
+    ]);
+    expect(report.posture.hybrid_requirement_met).toBeNull();
+    expect(about(limitations)).toEqual([]);
+  });
+
+  it("compares both ends of the declared SDK range", async () => {
+    const maximum = (sdk: number) => [...u32(HYBRID_MAX_SDK), ...u32(sdk)];
+    const met = async (name: string, max: number) =>
+      (
+        await inspectPairs(name, [
+          requiring(maximum(max)),
+          { id: V32, value: pair() },
+        ])
+      ).report.posture.hybrid_requirement_met;
+    expect(await met("max-same.apk", 0x7fffffff)).toBe(true);
+    expect(await met("max-other.apk", 40)).toBe(false);
+  });
+
+  it("keeps an unreadable requirement unknown, and a missing block visible", async () => {
+    const damaged = {
+      id: V3,
+      value: v3Value([[...u32(HYBRID_MIN_SDK), 37]]),
+    };
+    const unknown = await inspectPairs("damaged-attribute.apk", [
+      damaged,
+      { id: V32, value: pair() },
+    ]);
+    expect(unknown.report.posture.hybrid_requirement_met).toBeNull();
+    expect(
+      unknown.report.schemes.v3.signers[0]!.hybrid_requirement,
+    ).toMatchObject({
+      min_sdk: null,
+      decode_error: "hybrid minimum SDK attribute truncated",
+    });
+    const gone = await inspectPairs("damaged-attribute-gone.apk", [damaged]);
+    expect(gone.report.posture.hybrid_requirement_met).toBe(false);
+  });
+
+  it.each([
+    ["one signer", [hybridSigner(ML_DSA)], /declares 1 signers/u],
+    [
+      "different ranges",
+      [hybridSigner(0x0103, { min: 36, max: 40 }), hybridSigner(ML_DSA)],
+      /different SDK ranges/u,
+    ],
+    [
+      "two classical signers",
+      [hybridSigner(0x0103), hybridSigner(0x0201)],
+      /^0 of the two v3\.2 signers/u,
+    ],
+  ])("says when a v3.2 block holds %s", async (_name, signers, note) => {
+    const { limitations } = await inspectPairs("odd-hybrid.apk", [
+      { id: V32, value: hybridValue(...signers) },
+    ]);
+    expect(limitations).toContainEqual(expect.stringMatching(note));
+  });
+
+  it("names v3.2 when its block is malformed", async () => {
+    const result = await provider.inspect({
+      path: await write(
+        "bad32.apk",
+        syntheticSigned([{ id: V32, value: Uint8Array.from(u32(77)) }]),
+      ),
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok)
+      expect(JSON.stringify(result.error)).toContain("Scheme v3.2 block");
   });
 });
 

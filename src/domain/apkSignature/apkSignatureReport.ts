@@ -44,12 +44,23 @@ const lineageNode = z.strictObject({
   }),
 });
 
-export const apkSignerV3Schema = apkSignerSchema.extend({
+export const apkSignerV32Schema = apkSignerSchema.extend({
   rotation: z.strictObject({
     present: z.boolean(),
     lineage: z.array(lineageNode),
     decode_error: z.string().nullable(),
   }),
+});
+
+export const apkSignerV3Schema = apkSignerV32Schema.extend({
+  hybrid_requirement: z
+    .strictObject({
+      min_sdk: z.int().nonnegative().nullable(),
+      max_sdk: z.int().nonnegative().nullable(),
+      decode_error: z.string().nullable(),
+    })
+    .nullable()
+    .exactOptional(),
 });
 
 const v1Signer = z.strictObject({
@@ -80,7 +91,7 @@ const signingBlockScheme = <Signer extends z.ZodType>(signer: Signer) =>
     uninterpreted_bytes: z.int().nonnegative(),
   });
 
-const SCHEME = z.enum(["none", "v1", "v2", "v3", "v3.1"]);
+const SCHEME = z.enum(["none", "v1", "v2", "v3", "v3.1", "v3.2"]);
 
 export const apkSignatureResultSchema = z.strictObject({
   artifact: z.strictObject({
@@ -99,6 +110,7 @@ export const apkSignatureResultSchema = z.strictObject({
     v2: signingBlockScheme(apkSignerSchema),
     v3: signingBlockScheme(apkSignerV3Schema),
     "v3.1": signingBlockScheme(apkSignerV3Schema),
+    "v3.2": signingBlockScheme(apkSignerV32Schema).exactOptional(),
   }),
   source_stamp: z.strictObject({
     present: z.boolean(),
@@ -113,6 +125,7 @@ export const apkSignatureResultSchema = z.strictObject({
     rotation_present: z.boolean(),
     source_stamp_present: z.boolean(),
     strongest_scheme: SCHEME,
+    hybrid_requirement_met: z.boolean().nullable().exactOptional(),
     self_consistent: z.boolean().nullable(),
   }),
   runtime_execution: z.literal("not-performed"),
@@ -127,7 +140,9 @@ export const apkSignatureUninterpretedBytes = (
     report.schemes.v2,
     report.schemes.v3,
     report.schemes["v3.1"],
+    report.schemes["v3.2"],
   ]) {
+    if (scheme === undefined) continue;
     total += scheme.uninterpreted_bytes;
     for (const signer of scheme.signers)
       total +=
@@ -166,13 +181,14 @@ export interface ApkPostureSigner {
   readonly lineage: ApkPostureLineage;
 }
 
-export type ApkBlockScheme = "v2" | "v3" | "v3.1";
+export type ApkBlockScheme = "v2" | "v3" | "v3.1" | "v3.2";
 
 export interface ApkPostureInput {
   readonly v1Present: boolean;
   readonly v2Present: boolean;
   readonly v3Present: boolean;
   readonly v31Present: boolean;
+  readonly v32Present: boolean;
   readonly sourceStampPresent: boolean;
   readonly blockSchemes: readonly {
     readonly scheme: ApkBlockScheme;
@@ -180,6 +196,7 @@ export interface ApkPostureInput {
   }[];
   readonly v1SignerFingerprints: readonly (string | null)[];
   readonly selfConsistent: boolean | null;
+  readonly hybridRequirementMet: boolean | null;
 }
 
 export interface ApkPostureDerivation {
@@ -267,22 +284,17 @@ const v1MatchesBlockSigners = (
 export const deriveApkPosture = (
   input: ApkPostureInput,
 ): ApkPostureDerivation => {
-  const blockPresent = input.v2Present || input.v3Present || input.v31Present;
-  const strongest = input.v31Present
-    ? "v3.1"
-    : input.v3Present
-      ? "v3"
-      : input.v2Present
-        ? "v2"
-        : input.v1Present
-          ? "v1"
-          : "none";
-  const present = input.blockSchemes.filter(({ scheme }) =>
-    scheme === "v2"
-      ? input.v2Present
-      : scheme === "v3"
-        ? input.v3Present
-        : input.v31Present,
+  const blockPresence: Readonly<Record<ApkBlockScheme, boolean>> = {
+    v2: input.v2Present,
+    v3: input.v3Present,
+    "v3.1": input.v31Present,
+    "v3.2": input.v32Present,
+  };
+  const strongestBlock = (["v3.2", "v3.1", "v3", "v2"] as const).find(
+    (scheme) => blockPresence[scheme],
+  );
+  const present = input.blockSchemes.filter(
+    ({ scheme }) => blockPresence[scheme],
   );
   const sets = present.map(({ signers }) =>
     signers.map(({ fingerprint }) => fingerprint),
@@ -313,7 +325,7 @@ export const deriveApkPosture = (
     : { match: null, notes: [] };
   return {
     posture: {
-      v1_only: input.v1Present && !blockPresent,
+      v1_only: input.v1Present && strongestBlock === undefined,
       schemes_agree_on_signer:
         union.size === 0 || signerSetsDiffer === null
           ? null
@@ -327,7 +339,8 @@ export const deriveApkPosture = (
       v1_signers_match_block_signers: v1Match.match,
       rotation_present: lineages.some((l) => l.kind !== "absent"),
       source_stamp_present: input.sourceStampPresent,
-      strongest_scheme: strongest,
+      strongest_scheme: strongestBlock ?? (input.v1Present ? "v1" : "none"),
+      hybrid_requirement_met: input.hybridRequirementMet,
       self_consistent: input.selfConsistent,
     },
     notes: v1Match.notes,
