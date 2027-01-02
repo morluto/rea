@@ -1,9 +1,13 @@
-import { isAbsolute, posix, win32 } from "node:path";
+import { posix, win32 } from "node:path";
 import {
   homeDirectoryFromEnvironment,
   selectedHomeDirectorySettings,
 } from "../config/homeDirectory.js";
-import { absoluteCallerPath, appendCallerPath } from "./callerPath.js";
+import {
+  absoluteCallerPath,
+  appendCallerPath,
+  isQualifiedCallerPath,
+} from "./callerPath.js";
 
 const selectedXdgCacheRoot = (
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -11,7 +15,9 @@ const selectedXdgCacheRoot = (
 ): string | undefined => {
   if (platform === "darwin") return undefined;
   const xdg = environment.XDG_CACHE_HOME;
-  return xdg !== undefined && isAbsolute(xdg) ? xdg : undefined;
+  return xdg !== undefined && isQualifiedCallerPath(xdg, platform)
+    ? xdg
+    : undefined;
 };
 
 export const reaCacheLocationSettings = (
