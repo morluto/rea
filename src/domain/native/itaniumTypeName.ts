@@ -161,11 +161,11 @@ class ItaniumTypeNameReader {
   #name(): string {
     return this.#nested(() => {
       if (this.#take("N")) return this.#nestedName();
-      const substituted = this.#take("St") ? undefined : this.#substitution();
-      const standard = this.text.slice(this.#position - 2, this.#position);
+      const standard = this.#take("St");
+      const substituted = standard ? undefined : this.#substitution();
       const name =
         substituted === undefined
-          ? `${standard === "St" ? "std::" : ""}${this.#sourceName()}`
+          ? `${standard ? "std::" : ""}${this.#sourceName()}`
           : joined(substituted);
       if (this.text[this.#position] !== "I") return name;
       if (substituted === undefined) this.#substitutable(plain(name));
