@@ -28,6 +28,7 @@
   --guide-tag-ink: #414b55;
   --announcement-border: rgb(20 25 30 / 50%);
   --announcement-ink: #36404a;
+  --shadow-popover: 0 5px 20px rgb(32 37 43 / 8%);
   --font-latin: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial;
   --font-code: "SFMono-Regular", Consolas, "Liberation Mono";
   --font-sans: var(--font-latin), sans-serif;
@@ -247,13 +248,13 @@ section[id] {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.15rem;
   width: min(340px, calc(100vw - 2.5rem));
-  max-height: 70vh;
+  max-height: 70svh;
   overflow: auto;
   padding: 0.6rem;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--page);
-  box-shadow: 0 5px 20px rgb(32 37 43 / 8%);
+  box-shadow: var(--shadow-popover);
 }
 .language-picker nav a {
   display: flex;
@@ -745,7 +746,7 @@ pre code {
   margin: 0;
   padding: 0;
   list-style: none;
-  max-height: 40vh;
+  max-height: 40svh;
   overflow: auto;
 }
 .guide-search a,
@@ -1185,6 +1186,7 @@ pre code {
   margin-block: 1.5rem 0.9rem;
 }
 .step-selector button {
+  min-height: 44px;
   padding: 0.55rem 0.3rem;
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -1961,7 +1963,7 @@ main:has(.home-art) {
 }
 :root[data-theme="dark"] .home-announcement a:hover,
 :root[data-theme="dark"] .home-announcement a:focus-visible {
-  border-color: #fff;
+  border-color: var(--ink);
 }
 @media (max-width: 850px) {
   .home-announcement {
@@ -2017,7 +2019,7 @@ main:has(.home-art) {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0.35rem 0.95rem;
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -2060,6 +2062,7 @@ main:has(.home-art) {
   background: var(--raised);
 }
 .showcase-tablist button {
+  min-height: 44px;
   padding: 0.5rem 0.95rem;
   border: 0;
   border-radius: 8px;
@@ -2880,7 +2883,7 @@ html[dir="rtl"] .showcase-progress {
   }
   .navigation a {
     flex: none;
-    min-height: 40px;
+    min-height: 44px;
   }
   .hero {
     padding-block: 3.5rem 3rem;
@@ -3008,6 +3011,7 @@ html[dir="rtl"] .showcase-progress {
   --guide-tag-ink: var(--article-text);
   --announcement-border: rgb(255 255 255 / 70%);
   --announcement-ink: rgb(236 240 244 / 88%);
+  --shadow-popover: 0 8px 28px rgb(0 0 0 / 45%);
 }
 :where(:root[data-theme="dark"]) .dino-stage {
   --dino-ground: var(--line-strong);
@@ -3220,7 +3224,7 @@ body:has(.language-suggestion) .back-to-top {
 .language-suggestion {
   position: fixed;
   inset-inline: 1rem;
-  inset-block-end: 1rem;
+  inset-block-end: calc(1rem + env(safe-area-inset-bottom, 0px));
   z-index: 20;
   display: flex;
   align-items: center;
@@ -3233,7 +3237,7 @@ body:has(.language-suggestion) .back-to-top {
   border: 1px solid var(--line-strong);
   border-radius: 6px;
   background: var(--page);
-  box-shadow: 0 5px 20px rgb(32 37 43 / 8%);
+  box-shadow: var(--shadow-popover);
   font-size: 0.9rem;
 }
 .language-suggestion a {
@@ -3328,6 +3332,9 @@ html[dir="rtl"] .scroll-progress {
     min-width: 44px;
     min-height: 44px;
   }
+  .section-copy {
+    min-height: 44px;
+  }
 }
 
 .toast {
@@ -3414,6 +3421,7 @@ html[dir="rtl"] .scroll-progress {
 
 @media (prefers-reduced-motion: reduce) {
   .anchor-btn,
+  .home-announcement a,
   .toast {
     transition: none;
   }
