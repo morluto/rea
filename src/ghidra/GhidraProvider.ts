@@ -639,7 +639,8 @@ export class GhidraProvider implements AnalysisProviderCandidate {
         baseProfile.parameters.psp_extension !== undefined ||
         seeds.value !== undefined ||
         this.config.ghidraLanguageOverride !== undefined ||
-        this.config.ghidraDisabledAnalyzers !== undefined)
+        this.config.ghidraDisabledAnalyzers !== undefined ||
+        this.config.ghidraAnalyzerOptions !== undefined)
     )
       return err(
         new ConfigurationError(
