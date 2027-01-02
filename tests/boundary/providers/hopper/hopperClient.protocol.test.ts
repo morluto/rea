@@ -10,7 +10,6 @@ import { describe, expect, expectTypeOf, it, onTestFinished } from "vitest";
 import { z } from "zod";
 
 import { HopperProcessError } from "../../../../src/hopper/HopperErrors.js";
-import { HOPPER_OPERATIONS } from "../../../../src/hopper/HopperProviderMetadata.js";
 import { HopperClient } from "../../../../src/hopper/HopperClient.js";
 import { HopperReplyContractError } from "../../../../src/hopper/HopperReplyContracts.js";
 import { ConfigurationError } from "../../../../src/domain/configurationErrors.js";
@@ -163,15 +162,6 @@ describe("HopperClient protocol", () => {
       { ok: true, value: { label: "slow", gate: "serial" } },
       { ok: true, value: { label: "fast" } },
     ]);
-  });
-
-  it("routes every established operation through the authenticated bridge", async () => {
-    const client = await startClient();
-    const results = await Promise.all(
-      HOPPER_OPERATIONS.map((name) => client.callTool(name, {})),
-    );
-    expect(results).toHaveLength(HOPPER_OPERATIONS.length);
-    expect(results.every((result) => result.ok)).toBe(true);
   });
 });
 

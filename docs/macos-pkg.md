@@ -65,11 +65,11 @@ identify the expression a check references.
 `allowed_os_versions` collects the `os-version` children of a top-level
 `<allowed-os-versions>` element and of an `<allowed-os-versions>` element
 inside `<volume-check>`. Top-level entries come first, followed by the
-volume-check entries, and each entry keeps its declared `min` and `max`
-strings. For example, a Distribution with a top-level `min="12.0"` and a
-volume-check entry `min="14.0" max="15.0"` reports both entries in that
-order. A Distribution that declares the list only inside `<volume-check>`
-still reports its entries.
+volume-check entries. Each entry keeps its declared `min` and `max` strings.
+When an entry declares `before`, REA also reports that exclusive upper
+bound. For example, `<os-version min="13.0" before="14.2"/>` produces
+`{"min":"13.0","max":null,"before":"14.2"}`. This range excludes 14.2.
+Entries without `before` omit the field.
 
 `pkg-ref` rows, choices entries and both groups of `os-version` entries count
 together against the Distribution metadata-record allowance described under

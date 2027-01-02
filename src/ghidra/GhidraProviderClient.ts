@@ -23,7 +23,6 @@ import {
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION,
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_EDGES,
 } from "../domain/analysisResourceLimits.js";
-import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
 import { MachoEncryptionObservation } from "../providers/MachoEncryptionObservation.js";
 import { AbortedWait } from "../process/AbortablePromise.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
@@ -31,7 +30,6 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { GHIDRA_BRIDGE_SOURCES } from "./GhidraBridgeSources.js";
 import { ghidraProfileComImport } from "./GhidraComImport.js";
-import { GHIDRA_RESTRICTED_TEMP_REMEDIATION } from "./GhidraTemporaryDirectory.js";
 
 import {
   createAnalysisExecution,
@@ -70,11 +68,11 @@ import {
 } from "./GhidraAnalyzerOptions.js";
 import { isGhidraArmSoftFloatTarget } from "./GhidraArmProfile.js";
 import {
-  ghidraMipsProfileMismatchReason,
+  ghidraMipsProfileMismatch,
   GHIDRA_MIPS_SOFT_FLOAT_STORAGE,
-  ghidraMips1Limitations,
+  ghidraMipsEarlierIsaLimitations,
   ghidraMipsAnalysisThreads,
-  ghidraMipsGnuFloatLimitations,
+  ghidraMipsRecordlessO32Limitations,
   ghidraMipsSoftFloatFailure,
   ghidraMipsElfImageBase,
   ghidraMipsElfImageBaseCommitment,
@@ -180,14 +178,7 @@ import {
   machoTargetSliceOffset,
   type MachoProgramInput,
 } from "../domain/apple/machoEncryptionLimitations.js";
-import {
-  GhidraSessionError,
-  isGhidraInputFailureCode,
-} from "./GhidraSessionError.js";
-import {
-  ghidraFileOffsetOutcome,
-  ghidraFileOffsetUnavailable,
-} from "./GhidraFileOffsetFailure.js";
+import { GhidraSessionError } from "./GhidraSessionError.js";
 import type { GhidraSessionInfo } from "./GhidraSessionValues.js";
 import { ghidraExtensionFailure } from "./extensions/GhidraExtensionFailures.js";
 import {
@@ -439,6 +430,7 @@ export const createGhidraProviderClient = (input: {
       ghidraProfileConflict(
         "open_binary",
         "Resolve the soft-float MIPS storage policy into the analysis profile before opening the session.",
+        { rejection: "mips_soft_float_storage_mismatch" },
       ),
     );
   const analysisThreads = ghidraMipsAnalysisThreads(
@@ -454,6 +446,7 @@ export const createGhidraProviderClient = (input: {
       ghidraProfileConflict(
         "open_binary",
         "The committed analysis profile records another Ghidra thread count for this MIPS import; reopen the target to resolve a new profile.",
+        { rejection: "mips_analysis_threads_mismatch" },
       ),
     );
   const elfImageBase = ghidraMipsElfImageBase(target);
@@ -466,6 +459,7 @@ export const createGhidraProviderClient = (input: {
     return err(
       new ProviderAdapterError("ghidra", "open_binary", {
         diagnostics: {
+          rejection: "mips_image_base_mismatch",
           reason:
             "Resolve the MIPS shared-image link base into the analysis profile before opening the session.",
         },
@@ -628,6 +622,7 @@ export const createGhidraProviderClient = (input: {
       ghidraProfileConflict(
         "open_binary",
         `The committed profile pins the ${pinnedLanguage.languageId} language, which the current target does not establish; reopen an admitted target to resolve a new profile.`,
+        { rejection: "pinned_language_not_established" },
       ),
     );
   if (
@@ -639,6 +634,19 @@ export const createGhidraProviderClient = (input: {
         "open_binary",
         `The committed profile pins its import language, ${pinnedLanguage.languageId}; REA_GHIDRA_LANGUAGE_ID/REA_GHIDRA_COMPILER_SPEC_ID cannot be combined with it. Reopen the target without the override.`,
       ),
+    );
+  const mipsProfileMismatch = ghidraMipsProfileMismatch(
+    target,
+    committedProfile.parameters,
+    project !== undefined &&
+      committedProfile.parameters.import_mode ===
+        "existing-project-private-copy",
+  );
+  if (mipsProfileMismatch !== null)
+    return err(
+      ghidraProfileConflict("open_binary", mipsProfileMismatch.reason, {
+        rejection: mipsProfileMismatch.rejection,
+      }),
     );
   if (
     !sameGhidraLanguageOverride(
@@ -653,18 +661,9 @@ export const createGhidraProviderClient = (input: {
     return err(
       ghidraProfileConflict(
         "open_binary",
-        "The committed analysis profile and REA_GHIDRA_LANGUAGE_ID/REA_GHIDRA_COMPILER_SPEC_ID differ; reopen the target to resolve a new profile.",
+        "The committed analysis profile and REA_GHIDRA_LANGUAGE_ID/REA_GHIDRA_COMPILER_SPEC_ID differ, or another REA version resolved the profile; reopen the target to resolve a new profile.",
       ),
     );
-  const mipsProfileMismatch = ghidraMipsProfileMismatchReason(
-    target,
-    committedProfile.parameters,
-    project !== undefined &&
-      committedProfile.parameters.import_mode ===
-        "existing-project-private-copy",
-  );
-  if (mipsProfileMismatch !== null)
-    return err(ghidraProfileConflict("open_binary", mipsProfileMismatch));
   const importLanguage = parameterLanguage;
   const disabledAnalyzers = ghidraProfileDisabledAnalyzers(
     committedProfile.parameters,
@@ -782,14 +781,8 @@ export const createGhidraProviderClient = (input: {
           "Floating-point ABI semantics are unverified for this recordless legacy admission.",
         ]
       : []),
-    ...ghidraMipsGnuFloatLimitations(target),
-    ...(committedProfile.parameters.mips_abi_basis === "declared-o32-header" &&
-    committedProfile.parameters.mips_fp_abi_basis === undefined
-      ? [
-          "The ELF header declares o32. No ABI flags record was found; the default compiler specification does not verify floating-point argument or return storage.",
-        ]
-      : []),
-    ...ghidraMips1Limitations(
+    ...ghidraMipsRecordlessO32Limitations(target),
+    ...ghidraMipsEarlierIsaLimitations(
       target,
       importLanguage,
       pinnedLanguage !== undefined,

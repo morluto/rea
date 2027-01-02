@@ -1,9 +1,10 @@
 import { constants } from "node:buffer";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import type { ExplicitValueSpan } from "../domain/explicitSensitiveValues.js";
+import { redactedDiagnosticParts } from "../providers/TransportDiagnostic.js";
 import { bufferedJsonParts } from "../domain/jsonSerialization.js";
 
 export const IDA_REDACTION_MARKER = "[redacted transport credential]";
-export type IdaDiagnosticMatch = Readonly<{ start: number; end: number }>;
 
 type DiagnosticRepresentation = "redacted-output" | "json-character-run";
 
@@ -50,33 +51,10 @@ export const joinIdaDiagnosticParts = (
 
 export const writeIdaDiagnostic = (
   text: string,
-  matches: Iterable<IdaDiagnosticMatch>,
+  matches: Iterable<ExplicitValueSpan>,
   replacement: string = IDA_REDACTION_MARKER,
-): string => {
-  function* parts(): Generator<string> {
-    let cursor = 0;
-    let pending: IdaDiagnosticMatch | undefined;
-    for (const match of matches) {
-      if (pending !== undefined && match.start < pending.end) {
-        pending = {
-          start: pending.start,
-          end: Math.max(pending.end, match.end),
-        };
-        continue;
-      }
-      if (pending !== undefined) {
-        yield text.slice(cursor, pending.start);
-        yield replacement;
-        cursor = pending.end;
-      }
-      pending = match;
-    }
-    if (pending !== undefined) {
-      yield text.slice(cursor, pending.start);
-      yield replacement;
-      cursor = pending.end;
-    }
-    yield text.slice(cursor);
-  }
-  return joinIdaDiagnosticParts(parts(), text.length);
-};
+): string =>
+  joinIdaDiagnosticParts(
+    redactedDiagnosticParts(text, matches, replacement),
+    text.length,
+  );

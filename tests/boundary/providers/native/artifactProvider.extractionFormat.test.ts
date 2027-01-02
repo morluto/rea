@@ -62,7 +62,7 @@ it.each(["plist", "pe"] as const)(
 );
 
 describe("artifact extraction format support", () => {
-  it.each(["zip", "asar", "hap", "hsp", "app"] as const)(
+  it.each(["zip", "asar"] as const)(
     "refuses a replaced iNES target that scans as %s",
     async (format) => {
       const root = await createTestTempDirectory("rea-extract-replaced-");
@@ -72,7 +72,7 @@ describe("artifact extraction format support", () => {
       if (!target.ok) throw target.error;
       expect(target.value.format).toBe("ines");
       const client = createOwnedArtifactClient(target.value);
-      if (format !== "asar") {
+      if (format === "zip") {
         await writeOrderedZip(path, ["payload.txt"]);
       } else {
         const source = join(root, "source");

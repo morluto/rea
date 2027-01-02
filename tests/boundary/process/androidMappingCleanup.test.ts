@@ -7,6 +7,12 @@ import { ProviderAdapterError } from "../../../src/domain/providerAdapterError.j
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
 import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
+import { interceptFileCloses } from "../../support/interceptFileCloses.js";
+
+import { expectCancellationDuringRetry } from "../../fixtures/descriptorCloseFailure.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
+
+type MappingClose = (owner: OwnedFileHandle) => Promise<void>;
 
 const mappingCloseFailure = async (cleanupFailure?: () => boolean) => {
   const fixture = await createJadxProtocolFixture("normal", cleanupFailure);
@@ -24,29 +30,26 @@ const mappingCloseFailure = async (cleanupFailure?: () => boolean) => {
   const cause = new Error(
     "controlled selected mapping descriptor close failure",
   );
-  const original = OwnedFileHandle.prototype.close;
   const attempts: OwnedFileHandle[] = [];
-  let allowClose = false;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if (this.handle.fd >= 0) {
-        const observed = await this.handle.stat();
-        if (observed.dev === identity.dev && observed.ino === identity.ino) {
-          attempts.push(this);
-          if (!allowClose) throw cause;
-        }
+  let release: MappingClose = () => Promise.reject(cause);
+  const close = interceptFileCloses(async ({ owner, close }) => {
+    if (owner.handle.fd >= 0) {
+      const observed = await owner.handle.stat();
+      if (observed.dev === identity.dev && observed.ino === identity.ino) {
+        attempts.push(owner);
+        await release(owner);
       }
-      await original.call(this);
-    });
+    }
+    await close();
+  });
   return {
     ...fixture,
     target: target.value,
     mapping,
     attempts,
     close,
-    allowClose: () => {
-      allowClose = true;
+    allowClose: (next: MappingClose = () => Promise.resolve()) => {
+      release = next;
     },
   };
 };
@@ -56,10 +59,11 @@ it("retries a retained mapping descriptor before a request without mapping can r
   const { apk, provider, target, mapping, launches } = fixture;
   const execute = vi.spyOn(JadxSession.prototype, "execute");
   try {
-    const first = await provider.execute(target, {
+    const request = {
       operation: "inspect_android_class",
       input: { path: apk, class_name: "fixture.Target", mapping_path: mapping },
-    });
+    } as const;
+    const first = await provider.execute(target, request);
     if (first.ok)
       throw new Error("Expected the mapping descriptor close failure");
     expect(first.error).toBeInstanceOf(ProviderAdapterError);
@@ -86,6 +90,18 @@ it("retries a retained mapping descriptor before a request without mapping can r
     expect(first.error.cleanupIncomplete).toBe(true);
     expect(execute).not.toHaveBeenCalled();
     expect(launches).toHaveLength(1);
+    const gate = phaseGate<OwnedFileHandle>();
+    fixture.allowClose((retained) => gate.hold(retained));
+    await expectCancellationDuringRetry(
+      gate,
+      (signal) => provider.execute(target, request, { signal }),
+      (held) => {
+        expect(held).toBe(owner);
+        expect(held.handle.fd).toBeGreaterThanOrEqual(0);
+        expect(first.error.cleanupIncomplete).toBe(true);
+        expect(execute).not.toHaveBeenCalled();
+      },
+    );
     fixture.allowClose();
     const recovered = await provider.execute(target, {
       operation: "inspect_android_package",

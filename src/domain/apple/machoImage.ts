@@ -134,7 +134,8 @@ const readMachoImageCore = (
   while (commands.nextOffset !== null) {
     const offset = commandStart + commands.nextOffset;
     const frame = commands.read(bytes.subarray(offset, offset + 8));
-    if (!frame.ok) throw new BinaryFormatFailure("malformed", frame.error);
+    if (!frame.ok)
+      throw new BinaryFormatFailure("malformed", frame.error.message);
     const { command, size } = frame.value;
     visit?.({
       command,

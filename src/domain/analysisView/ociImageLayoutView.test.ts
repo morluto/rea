@@ -114,3 +114,47 @@ it("summarizes OCI image-layout Evidence with counts and finding kinds", () => {
     expect.arrayContaining(["Parent condition", "Layout condition"]),
   );
 });
+
+it("preserves malformed paths in nested OCI rows and report limits", () => {
+  const result = projectAnalysisView(
+    {
+      ...parent(),
+      normalizedResult: {
+        ...report,
+        indexes: [
+          {
+            ...report.indexes[0],
+            entries: [
+              {
+                media_type: "application/vnd.oci.image.manifest.v1+json",
+                digest: "sha256:" + "e".repeat(64),
+                size: 512,
+                platform: null,
+                annotations: [{ name: "org.example.note", value: false }],
+              },
+            ],
+          },
+        ],
+        images: [{ ...report.images[0], cmd: false }],
+        limitations: [],
+      },
+    },
+    { kind: "summary" },
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      issues: expect.arrayContaining(
+        [
+          ["indexes", 0, "entries", 0, "annotations", 0, "value"],
+          ["images", 0, "cmd"],
+          ["limitations"],
+        ].map((path) =>
+          expect.objectContaining({
+            path: ["source", "normalized_result", ...path],
+          }),
+        ),
+      ),
+    },
+  });
+});

@@ -582,14 +582,18 @@ const runAnalysis = async (
     if (!recorded.ok)
       return err(recorded.error.retainPartialObservation(evidence));
     if (isWorkflowEvidenceTool(tool)) {
-      const { recordWorkflowUnknowns } = await import("./WorkflowEvidence.js");
-      const unknowns = recordWorkflowUnknowns({
-        name: tool,
-        result: evidence.normalized_result,
-        evidenceId: evidence.evidence_id,
-        recordUnknown: (unknown) => session.recordUnknown(unknown),
-        evidenceRetained: true,
-      });
+      const { recordWorkflowUnknownsForRequest } =
+        await import("./WorkflowEvidence.js");
+      const unknowns = await recordWorkflowUnknownsForRequest(
+        {
+          name: tool,
+          result: evidence.normalized_result,
+          evidenceId: evidence.evidence_id,
+          recordUnknown: (unknown) => session.recordUnknown(unknown),
+          evidenceRetained: true,
+        },
+        signal,
+      );
       if (!unknowns.ok)
         return err(unknowns.error.retainPartialObservation(evidence));
     }
@@ -613,13 +617,14 @@ const runAnalysis = async (
       }
     }
     if (!SNAPSHOT_UNWRITTEN_TOOLS.has(tool) && snapshotPath !== undefined) {
-      const snapshot = session.exportAnalysisSnapshot("immutable");
+      const snapshot = await session.prepareAnalysisSnapshot(tool, signal);
       if (!snapshot.ok)
         return err(snapshot.error.retainPartialObservation(evidence));
       const written = await session.writeAnalysisSnapshot(
         snapshot.value,
         snapshotPath,
         true,
+        { signal, operation: tool },
       );
       if (written.ok) publishedSnapshot = written.value;
       else {

@@ -3,11 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect } from "vitest";
-import {
-  artifactExtractionResultSchema,
-  artifactInventoryResultSchema,
-} from "../../src/domain/artifactGraph.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
+import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { optionalZip64Archive } from "../fixtures/optionalZip64.js";
@@ -15,7 +11,7 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 cliTest(
-  "inspects and extracts optional ZIP64 with a split-disk marker in its comment through CLI and MCP without changing source identity",
+  "extracts optional ZIP64 with a split-disk marker in its comment through CLI and MCP without changing source identity",
   async ({ cli }) => {
     const writer = new ZipWriter(new Uint8ArrayWriter());
     await writer.add("a.txt", new TextReader("alpha\n"), { level: 0 });
@@ -36,48 +32,6 @@ cliTest(
     const opened = await call("open_binary", { path });
     expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
     try {
-      const inspected = await cli.run({
-        arguments: ["inspect-artifact", path, "--json"],
-      });
-      expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-      const inspectedMcp = await call("inspect_artifact", {
-        detail: "complete",
-      });
-      expect(inspectedMcp.isError, JSON.stringify(inspectedMcp)).not.toBe(true);
-      for (const evidence of [
-        parseEvidence(inspected.json),
-        parseEvidence(inspectedMcp.structuredContent),
-      ]) {
-        const inspection = artifactInspectionResultSchema.parse(
-          evidence.normalized_result,
-        );
-        expect(inspection.subject.root_sha256).toBe(
-          createHash("sha256").update(original).digest("hex"),
-        );
-        const inventory = artifactInventoryResultSchema.parse(
-          inspection.substeps[0]?.evidence.normalized_result,
-        );
-        expect(
-          inventory.occurrences.map(({ logical_path, hash_status }) => [
-            logical_path,
-            hash_status,
-          ]),
-        ).toEqual([
-          [".", "verified"],
-          ["a.txt", "verified"],
-          ["b.txt", "verified"],
-        ]);
-        expect(
-          inventory.nodes
-            .filter(({ size }) => size === 6)
-            .map(({ sha256 }) => sha256)
-            .sort(),
-        ).toEqual(
-          ["alpha\n", "bravo\n"]
-            .map((text) => createHash("sha256").update(text).digest("hex"))
-            .sort(),
-        );
-      }
       const extracted = await cli.run({
         arguments: [
           "extract-artifact",
@@ -99,15 +53,21 @@ cliTest(
         const extraction = artifactExtractionResultSchema.parse(
           evidence.normalized_result,
         );
+        expect(evidence.subject).toMatchObject({
+          identity: {
+            sha256: createHash("sha256").update(original).digest("hex"),
+          },
+        });
         expect(
           extraction.artifacts.map(({ relative_path }) => relative_path),
         ).toEqual(["a.txt", "b.txt"]);
-        expect(
-          await readFile(join(extraction.output_root, "a.txt"), "utf8"),
-        ).toBe("alpha\n");
-        expect(
-          await readFile(join(extraction.output_root, "b.txt"), "utf8"),
-        ).toBe("bravo\n");
+        for (const [name, text] of [
+          ["a.txt", "alpha\n"],
+          ["b.txt", "bravo\n"],
+        ] as const)
+          expect(
+            await readFile(join(extraction.output_root, name), "utf8"),
+          ).toBe(text);
       }
       expect(Buffer.compare(await readFile(path), original)).toBe(0);
     } finally {

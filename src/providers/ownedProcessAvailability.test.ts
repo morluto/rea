@@ -324,3 +324,43 @@ it("joins cancelled session discovery and retains late inspector cleanup for ret
     await resources.close();
   }
 });
+
+it.each([
+  ["Termux", { TERMUX_VERSION: "0.118.3", PREFIX: undefined }, true],
+  [
+    "Android outside Termux",
+    { TERMUX_VERSION: undefined, PREFIX: "/usr" },
+    false,
+  ],
+] as const)(
+  "checks the process table before advertising workers on %s: %#",
+  async (_name, markers, checked) => {
+    for (const [name, value] of Object.entries(markers))
+      vi.stubEnv(name, value);
+    const resources = new ArtifactResourceScope();
+    const prepare = vi
+      .spyOn(ownership, "prepareProcessOwnershipInspection")
+      .mockRejectedValue(
+        new LinuxOwnedProcessPrerequisiteError(spawnFailure("ENOENT", "ps")),
+      );
+    try {
+      const availability = await inspectOwnedProcessPrerequisites(
+        { platform: "android", architecture: "arm64" },
+        resources,
+        new AbortController().signal,
+        "binary_session",
+      );
+      expect(prepare).toHaveBeenCalledTimes(checked ? 1 : 0);
+      if (checked)
+        expect(availability).toMatchObject({
+          status: "unavailable",
+          code: "runtime_unavailable",
+        });
+      else expect(availability).toBeUndefined();
+    } finally {
+      prepare.mockRestore();
+      vi.unstubAllEnvs();
+      await resources.close();
+    }
+  },
+);

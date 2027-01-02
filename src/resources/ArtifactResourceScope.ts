@@ -104,7 +104,7 @@ export interface RetainedResourceScope {
     },
     resource: string,
   ): void;
-  run<T>(operation: () => Promise<T>): Promise<T>;
+  readonly run: ArtifactResourceScope["run"];
 }
 
 const waitForCleanupAdmission = async (
@@ -159,7 +159,7 @@ export class ArtifactResourceScope {
 
   forCloseOwners(): RetainedResourceScope {
     return {
-      run: (operation) => this.run(operation),
+      run: this.run.bind(this),
       retain: (owner, resource) =>
         this.retain({
           kind: "lease",
@@ -169,14 +169,18 @@ export class ArtifactResourceScope {
     };
   }
 
-  async run<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  async run<T>(
+    operation: () => Promise<T>,
+    signal?: AbortSignal,
+    cancel?: (reason: unknown) => never,
+  ): Promise<T> {
     while (true) {
       if (this.#closed)
         throw new ArtifactReaderFailure(
           "unavailable",
           "Artifact resource scope is closed",
         );
-      assertArtifactReadActive(signal);
+      assertArtifactReadActive(signal, cancel);
       const cleanup =
         this.#draining ??
         (this.#pending.size > 0 ? this.retryCleanup() : undefined);

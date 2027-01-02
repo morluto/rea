@@ -116,113 +116,142 @@ it.skipIf(process.platform === "win32").each([false, true])(
   },
 );
 
+it
+  .skipIf(process.platform === "win32")
+  .each<
+    [
+      string,
+      NonNullable<Parameters<typeof createInjectedProcess>[0]>,
+      Record<string, unknown>,
+    ]
+  >([
+    [
+      "a failed spawn",
+      { spawnError: new Error("injected spawn failure") },
+      { reason: "injected spawn failure" },
+    ],
+    [
+      "a spawn failure that is not an Error",
+      { spawnError: "opaque" },
+      { reason: expect.any(String) },
+    ],
+    [
+      "a closed stdin",
+      { startup: (control) => control.closeStdin() },
+      {
+        reason: "Rizin stdin stream closed unexpectedly.",
+        diagnostics: { session_stop: "input-stream-failure" },
+      },
+    ],
+    [
+      "an oversized first frame",
+      {
+        startup: (control) =>
+          control.output(`${"x".repeat(16 * 1024 * 1024 + 1)}\0`),
+      },
+      { diagnostics: { session_stop: "output-correlation-failure" } },
+    ],
+  ])("refuses to start after %s", async (_name, options, error) => {
+  const { started } = await startInjected(
+    createInjectedProcess(options).spawnProcess,
+  );
+  expect(started).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisCapabilityUnavailableError", ...error },
+  });
+});
+
 it.skipIf(process.platform === "win32")(
-  "maps injected spawn errors and startup protocol failure",
+  "names a Rizin command that does not exist",
   async () => {
-    for (const spawnError of [new Error("injected spawn failure"), "opaque"]) {
-      const injected = createInjectedProcess({ spawnError });
-      const manager = createManager(
-        { REA_RIZIN_COMMAND: "injected-rizin" },
-        { spawnProcess: injected.spawnProcess },
-      );
-      const result = await manager.start({
+    const manager = createManager({ REA_RIZIN_COMMAND: "/missing/rizin" });
+    expect(
+      await manager.start({
         path: "/tmp/injected",
         inferior_tty: await rizinTestInferiorTty(),
-      });
-      expect(result.ok).toBe(false);
-    }
-
-    const injected = createInjectedProcess({
-      startup: (control) => control.closeStdin(),
-    });
-    const manager = createManager(
-      { REA_RIZIN_COMMAND: "injected-rizin" },
-      { spawnProcess: injected.spawnProcess },
-    );
-    const result = await manager.start({
-      path: "/tmp/injected",
-      inferior_tty: await rizinTestInferiorTty(),
-    });
-    expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.error.message).toContain("stdin stream closed");
-  },
-);
-
-it.skipIf(process.platform === "win32")(
-  "maps spawn rejection as cancellation when the signal changes during spawn",
-  async () => {
-    const abort = new AbortController();
-    const injected = createInjectedProcess({
-      beforeSpawnReturns: () => abort.abort(),
-      spawnError: new Error("spawn interrupted"),
-    });
-    const manager = createManager(
-      { REA_RIZIN_COMMAND: "injected-rizin" },
-      { spawnProcess: injected.spawnProcess },
-    );
-    const result = await manager.start(
-      { path: "/tmp/injected", inferior_tty: await rizinTestInferiorTty() },
-      abort.signal,
-    );
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.message).toContain("cancelled");
-  },
-);
-
-it.skipIf(process.platform === "win32")(
-  "cancels startup after receiving its initial frame",
-  async () => {
-    const abort = new AbortController();
-    const injected = createInjectedProcess({
-      startup: (control) => {
-        control.output(Buffer.from([0]));
-        abort.abort();
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisCapabilityUnavailableError",
+        reason: "spawn /missing/rizin ENOENT",
       },
     });
-    const manager = createManager(
-      { REA_RIZIN_COMMAND: "injected-rizin" },
-      { spawnProcess: injected.spawnProcess },
-    );
-    const result = await manager.start(
-      { path: "/tmp/injected", inferior_tty: await rizinTestInferiorTty() },
-      abort.signal,
-    );
-    expect(result.ok).toBe(false);
   },
 );
 
-it.skipIf(process.platform === "win32")(
-  "observes startup cancellation before the first frame waiter is installed",
-  async () => {
-    const abort = new AbortController();
-    const injected = createInjectedProcess({
-      beforeSpawnReturns: () => abort.abort(),
-    });
-    const manager = createManager(
-      { REA_RIZIN_COMMAND: "injected-rizin" },
-      { spawnProcess: injected.spawnProcess },
-    );
-    const result = await manager.start(
-      { path: "/tmp/injected", inferior_tty: await rizinTestInferiorTty() },
-      abort.signal,
-    );
-    expect(result.ok).toBe(false);
-  },
-);
+it
+  .skipIf(process.platform === "win32")
+  .each<
+    [
+      string,
+      (
+        cancel: () => void,
+      ) => NonNullable<Parameters<typeof createInjectedProcess>[0]>,
+    ]
+  >([
+    [
+      "before the spawn",
+      (cancel) => {
+        cancel();
+        return {};
+      },
+    ],
+    [
+      "by a failing spawn",
+      (cancel) => ({
+        beforeSpawnReturns: cancel,
+        spawnError: new Error("spawn interrupted"),
+      }),
+    ],
+    [
+      "before the first frame wait",
+      (cancel) => ({ beforeSpawnReturns: cancel }),
+    ],
+    ["while waiting for the first frame", (cancel) => ({ startup: cancel })],
+    [
+      "after the first frame",
+      (cancel) => ({
+        startup: (control) => {
+          control.output("\0");
+          cancel();
+        },
+      }),
+    ],
+  ])("keeps the caller's reason when cancelled %s", async (_name, options) => {
+  const controller = new AbortController();
+  const reason = { stage: "startup" };
+  const injected = createInjectedProcess(
+    options(() => controller.abort(reason)),
+  );
+  const started = await createManager(
+    { REA_RIZIN_COMMAND: "injected-rizin" },
+    { spawnProcess: injected.spawnProcess },
+  ).start(
+    { path: "/tmp/injected", inferior_tty: await rizinTestInferiorTty() },
+    controller.signal,
+  );
+  if (started.ok) throw new Error("Expected cancelled startup");
+  expect(started.error._tag).toBe("AnalysisCancelledError");
+  expect(started.error.cause).toBe(reason);
+});
 
 it.skipIf(process.platform === "win32")(
   "cancels a command after its turn is granted",
   async () => {
-    const injected = createInjectedProcess();
-    const { manager, started } = await startInjected(injected.spawnProcess);
-    expect(started.ok).toBe(true);
-    if (!started.ok) return;
+    const { manager, started } = await startInjected(
+      createInjectedProcess().spawnProcess,
+    );
+    if (!started.ok) throw started.error;
+    const reason = { stage: "granted turn" };
     const result = await manager.execute(
       started.value.session_id,
       "dr",
-      abortOnCheck(3),
+      abortOnCheck(3, reason),
     );
-    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("Expected a cancelled command");
+    expect(result.error._tag).toBe("AnalysisCancelledError");
+    expect(result.error.cause).toBe(reason);
+    expect(manager.status(started.value.session_id)?.state).toBe("ready");
   },
 );

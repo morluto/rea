@@ -100,7 +100,7 @@ const HEADER =
 const MAPPING_NAME = /^[^\s:()]+$/u;
 const FIELD_DECLARATION = /^\s+([^\s:()]+)[ \t]+([^\s:()]+)$/u;
 const METHOD_DECLARATION =
-  /^\s+(?:(\d+):(?:(\d+):)?)?([^\s:()]+)[ \t]+([^\s:()]+)\(([^()]*)\)(?::(\d+)(?::(\d+))?)?$/u;
+  /^\s+(?:(\d+):(?:(\d+):)?)?([^\s:()]+)[ \t]+([^\s:()]+)[ \t]*\(([^()]*)\)(?::(\d+)(?::(\d+))?)?$/u;
 const TYPE_TOKEN = /^[^\s(),;<>:[\]]+(?:\[\])*$/u;
 
 interface MappingDeclaration {
@@ -509,14 +509,14 @@ const parseMethod = (
     state.limits.projectionBytes
   )
     return capacity(state, "projection");
-  const parameters = args === "" ? [] : args.split(",");
   const range = methodRange(start, end);
-  if (
-    range === false ||
-    !validType(returnType, true) ||
-    !parameters.every((type) => validType(type, false))
-  )
-    return false;
+  if (range === false || !validType(returnType, true)) return false;
+  const parameters = args.trim() === "" ? [] : args.split(",");
+  for (const [index, raw] of parameters.entries()) {
+    const type = raw.trim();
+    if (!validType(type, false)) return false;
+    parameters[index] = type;
+  }
   const mapped: MappedMethod = {
     ...owner,
     return_type: returnType,

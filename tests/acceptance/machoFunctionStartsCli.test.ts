@@ -86,6 +86,49 @@ const redirectStarts = (
 };
 
 cliTest(
+  "exports the selected Mach-O table's continuation and final offset in CSV and TSV",
+  async ({ cli }) => {
+    const path = await createTestTempFile(
+      "rea-macho-pages-",
+      "program",
+      arm64FunctionStartsImage(),
+    );
+    for (const [kind, table, format] of [
+      ["starts", "starts", "csv"],
+      ["data", "data_in_code_entries", "tsv"],
+    ] as const) {
+      for (const offset of [1, 2]) {
+        const result = await cli.run({
+          arguments: [
+            command,
+            path,
+            ...cliFlags({ kind, offset, limit: 1 }),
+            "--format",
+            format,
+            "--filter-output",
+            `normalized_result.${table}`,
+            "--columns",
+            "index",
+          ],
+        });
+        expect(result.exitCode, result.stderr).toBe(0);
+        const [header, ...rows] = result.stdout.trimEnd().split(/\r?\n/u);
+        expect(rows).toEqual(["index", String(offset)]);
+        const meta = JSON.parse(header!.slice("# rea-delimited-v1 ".length));
+        expect(meta.pagination).toEqual({
+          kind,
+          offset,
+          limit: 1,
+          returned: 1,
+          total: 3,
+          next_offset: offset === 1 ? 2 : null,
+        });
+      }
+    }
+  },
+);
+
+cliTest(
   "reads Mach-O function starts identically over CLI and packaged MCP",
   async ({ cli }) => {
     const bytes = arm64FunctionStartsImage();

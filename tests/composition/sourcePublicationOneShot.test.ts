@@ -1,3 +1,4 @@
+import { directAnalysisDependencies } from "../fixtures/directAnalysisDependencies.js";
 import { projectCliAnalysisResult } from "../../src/cli/projectCliAnalysisResult.js";
 import { unknownTarget } from "../../src/domain/targetIdentity.js";
 import { expect, it, vi } from "vitest";
@@ -14,22 +15,54 @@ import {
   runDirectAnalysis,
   runProviderAnalysis,
 } from "../../src/application/DirectAnalysis.js";
-import type { DirectAnalysisDependencies } from "../../src/application/DirectAnalysisDependencies.js";
 import { createAnalysisExecution } from "../../src/ports/AnalysisProvider.js";
 import { createAnalysisExecutionEvidence } from "../../src/domain/analysisObservation.js";
-import { createEvidence } from "../../src/domain/evidence.js";
-import { parseConfig } from "../../src/config/parseConfig.js";
+import { createEvidence, type Evidence } from "../../src/domain/evidence.js";
 import { err, ok } from "../../src/domain/result.js";
 import { ProviderCleanupError } from "../../src/domain/providerCleanupError.js";
 import { primaryAnalysisError } from "../../src/domain/analysisErrorBase.js";
 import { AnalysisCancelledError } from "../../src/domain/analysisErrorCore.js";
+
+const provider = { id: "fixture", name: "Fixture", version: "1" };
+
+const RETAINED_OWNER = {
+  resources: ["fixture-owner"],
+  cleanup: "incomplete",
+  execution_failure: "resource_constraint",
+};
+
+const dosTarget = async (): Promise<string> => {
+  const path = join(
+    await createTestTempDirectory("rea-source-publication-"),
+    "fixture.com",
+  );
+  await writeFile(path, Buffer.from([0xb8, 0, 0x4c, 0xcd, 0x21]));
+  return path;
+};
+
+const publishing = (
+  source: Evidence,
+  calls: Readonly<Record<string, unknown>>[] = [],
+) =>
+  createTestProviderRouter(() => ({
+    execute: async (operation, parameters) => {
+      if (operation === "health")
+        return ok(createAnalysisExecution(null, provider, {}));
+      calls.push(parameters);
+      return ok(
+        createAnalysisExecution("completed", provider, {
+          sourceEvidence: [source],
+        }),
+      );
+    },
+    close: async () => ok(null),
+  }));
 
 it.each(["inspect_macho", "inspect_managed_members"] as const)(
   "recovers %s Evidence and caller input identity after source admission fails",
   async (tool) => {
     const [target] = await createBinarySessionTargets();
     const path = `${dirname(target)}/./${basename(target)}`;
-    const provider = { id: "fixture", name: "Fixture", version: "1" };
     const source = createEvidence(unknownTarget("not-observed"), provider, {
       operation: "health",
       parameters: {},
@@ -38,30 +71,10 @@ it.each(["inspect_macho", "inspect_managed_members"] as const)(
     const calls: Readonly<Record<string, unknown>>[] = [];
     const run = async (maximumRepresentationBytes: number) => {
       const session = new BinarySession(
-        createTestProviderRouter(() => ({
-          execute: async (operation, parameters) => {
-            if (operation !== "health") calls.push(parameters);
-            return ok(
-              createAnalysisExecution(
-                operation === "health" ? null : "completed",
-                provider,
-                operation === "health" ? {} : { sourceEvidence: [source] },
-              ),
-            );
-          },
-          close: async () => ok(null),
-        })),
+        publishing(source, calls),
         new InvestigationRecords({ maximumRepresentationBytes }),
       );
-      const create = () => session;
-      const dependencies: DirectAnalysisDependencies = {
-        readConfiguration: () => parseConfig({}),
-        createBinarySession: create,
-        createNativeDispatchBinarySession: create,
-        createArtifactBinarySession: create,
-        createNativeBinarySession: create,
-        createManagedBinarySession: create,
-      };
+      const dependencies = directAnalysisDependencies(() => session);
       return runProviderAnalysis(dependencies, path, tool, {});
     };
     const success = await run(500000);
@@ -84,40 +97,16 @@ it.each(["inspect_macho", "inspect_managed_members"] as const)(
 );
 
 it("keeps caller spelling on a raw observation when a source ID is malformed", async () => {
-  const provider = { id: "fixture", name: "Fixture", version: "1" };
   const base = createEvidence(unknownTarget("not-observed"), provider, {
     operation: "health",
     parameters: {},
     result: "source",
   });
   const source = { ...base, evidence_id: "invalid" };
-  const root = await createTestTempDirectory("rea-oneshot-invalid-source-");
-  const path = `${root}/./fixture.com`;
-  await writeFile(
-    join(root, "fixture.com"),
-    Buffer.from([0xb8, 0, 0x4c, 0xcd, 0x21]),
-  );
-  const router = createTestProviderRouter(() => ({
-    execute: async (op) =>
-      ok(
-        createAnalysisExecution(
-          op === "health" ? null : "completed",
-          provider,
-          op === "health" ? {} : { sourceEvidence: [source] },
-        ),
-      ),
-    close: async () => ok(null),
-  }));
-  const session = new BinarySession(router);
-  const create = () => session;
-  const dependencies: DirectAnalysisDependencies = {
-    readConfiguration: () => parseConfig({}),
-    createBinarySession: create,
-    createNativeDispatchBinarySession: create,
-    createArtifactBinarySession: create,
-    createNativeBinarySession: create,
-    createManagedBinarySession: create,
-  };
+  const target = await dosTarget();
+  const path = `${dirname(target)}/./${basename(target)}`;
+  const session = new BinarySession(publishing(source));
+  const dependencies = directAnalysisDependencies(() => session);
   const result = await runDirectAnalysis(
     dependencies,
     path,
@@ -150,30 +139,15 @@ it.each([
 ] as const)("delivers the completed record inline after %s", async (finish) => {
   const cancelled = finish !== "ordinary close";
   const closeFails = finish === "cancelled close with retained resources";
-  const provider = { id: "fixture", name: "Fixture", version: "1" };
   const source = createEvidence(
     unknownTarget("not-observed"),
     provider,
     { operation: "health", parameters: {}, result: "large".repeat(20000) },
     { immutable: true },
   );
-  const path = join(
-    await createTestTempDirectory("rea-source-final-close-"),
-    "fixture.com",
-  );
-  await writeFile(path, Buffer.from([0xb8, 0, 0x4c, 0xcd, 0x21]));
+  const path = await dosTarget();
   const session = new BinarySession(
-    createTestProviderRouter(() => ({
-      execute: async (op) =>
-        ok(
-          createAnalysisExecution(
-            op === "health" ? null : "completed",
-            provider,
-            op === "health" ? {} : { sourceEvidence: [source] },
-          ),
-        ),
-      close: async () => ok(null),
-    })),
+    publishing(source),
     new InvestigationRecords({ maximumRepresentationBytes: 20000 }),
   );
   const opened = await session.open(path, {
@@ -193,23 +167,16 @@ it.each([
     "observed",
   );
   expect(session.recordEvidence(primary).ok).toBe(true);
-  const create = () => session;
-  const dependencies: DirectAnalysisDependencies = {
-    readConfiguration: () => parseConfig({}),
-    createBinarySession: create,
-    createNativeDispatchBinarySession: create,
-    createArtifactBinarySession: create,
-    createNativeBinarySession: create,
-    createManagedBinarySession: create,
-  };
+  const dependencies = directAnalysisDependencies(() => session);
   const controller = new AbortController();
   const reason = { during: "final close" };
   const recordEvidence = vi.spyOn(session, "recordEvidence");
   const nativeClose = session.close.bind(session);
-  const failure = new ProviderCleanupError("fixture", ["fixture-owner"], {});
   const close = vi.spyOn(session, "close").mockImplementationOnce(async () => {
     if (cancelled) controller.abort(reason);
-    return closeFails ? err(failure) : nativeClose();
+    return closeFails
+      ? err(new ProviderCleanupError("fixture", ["fixture-owner"], {}))
+      : nativeClose();
   });
   try {
     const result = await runDirectAnalysis(
@@ -241,13 +208,7 @@ it.each([
             normalized_result: "completed",
           },
         },
-        ...(closeFails
-          ? {
-              resources: ["fixture-owner"],
-              cleanup: "incomplete",
-              execution_failure: "resource_constraint",
-            }
-          : {}),
+        ...(closeFails ? RETAINED_OWNER : {}),
       },
     });
     const sourceFailure = recordEvidence.mock.results
@@ -280,18 +241,13 @@ it.each([
 it.each([false, true])(
   "preserves admission omission during final-close cancellation (close fails: %s)",
   async (closeFails) => {
-    const provider = { id: "fixture", name: "Fixture", version: "1" };
     const source = createEvidence(
       unknownTarget("not-observed"),
       provider,
       { operation: "health", parameters: {}, result: "history" },
       { immutable: true },
     );
-    const path = join(
-      await createTestTempDirectory("rea-admission-final-close-"),
-      "fixture.com",
-    );
-    await writeFile(path, Buffer.from([0xb8, 0, 0x4c, 0xcd, 0x21]));
+    const path = await dosTarget();
     const records = new InvestigationRecords({
       maximumRepresentationBytes: 1000000,
       availableAuthenticationBytes: () => 0,
@@ -308,23 +264,16 @@ it.each([false, true])(
       })),
       records,
     );
-    const create = () => session;
-    const dependencies: DirectAnalysisDependencies = {
-      readConfiguration: () => parseConfig({}),
-      createBinarySession: create,
-      createNativeDispatchBinarySession: create,
-      createArtifactBinarySession: create,
-      createNativeBinarySession: create,
-      createManagedBinarySession: create,
-    };
+    const dependencies = directAnalysisDependencies(() => session);
     const controller = new AbortController();
     const originalClose = session.close.bind(session);
-    const failure = new ProviderCleanupError("fixture", ["fixture-owner"], {});
     const close = vi
       .spyOn(session, "close")
       .mockImplementationOnce(async () => {
         controller.abort({ during: "final close" });
-        return closeFails ? err(failure) : originalClose();
+        return closeFails
+          ? err(new ProviderCleanupError("fixture", ["fixture-owner"], {}))
+          : originalClose();
       });
     try {
       const result = await runDirectAnalysis(
@@ -344,13 +293,7 @@ it.each([false, true])(
             source_closure: "not-established",
           },
           secondary_failures: [expect.objectContaining({ code: "cancelled" })],
-          ...(closeFails
-            ? {
-                resources: ["fixture-owner"],
-                cleanup: "incomplete",
-                execution_failure: "resource_constraint",
-              }
-            : {}),
+          ...(closeFails ? RETAINED_OWNER : {}),
         },
       });
       expect(records.statistics().evidenceRecords).toBe(1);

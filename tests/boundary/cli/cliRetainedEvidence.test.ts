@@ -60,6 +60,7 @@ import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { cliTest } from "../../support/cli/cliFixture.js";
 
 type Output = {
   readonly summary: unknown;
@@ -239,14 +240,14 @@ it("does not renew or issue a receipt for a retained bundle with a mismatched di
   expect((await readFile(path)).equals(corrupt)).toBe(true);
 });
 
-it.each([
+cliTest.for([
   "inspect-artifact",
   "inspect-desktop-application",
   "analyze",
   "analyze-javascript-application",
 ])(
   "%s leaves a directory input unchanged when the cache is inside it",
-  async (command) => {
+  async (command, { cli }) => {
     const root = await createTestTempDirectory("rea-retain-project-");
     await writeFile(
       join(root, "app.js"),
@@ -261,13 +262,20 @@ it.each([
         await writeFile(join(root, `note-${String(i)}.txt`), "note");
     }
     const before = await readdir(root);
-    const { serve } = await workspace({
-      HOME: root,
-      USERPROFILE: root,
-      XDG_CACHE_HOME: join(root, ".cache"),
-      REA_AGENT_RESULT_BUDGET_BYTES: "4096",
-    });
-    const run = () => serve([command, root, "--json"]) as Promise<Output>;
+    const run = async () => {
+      const reply = await cli.run({
+        arguments: [command, root, "--json"],
+        delivery: "budgeted",
+        environment: {
+          HOME: root,
+          USERPROFILE: root,
+          XDG_CACHE_HOME: join(root, ".cache"),
+          REA_AGENT_RESULT_BUDGET_BYTES: "4096",
+        },
+      });
+      expect(reply.exitCode, reply.stdout + reply.stderr).toBe(0);
+      return reply.json as Output;
+    };
     const first = await run();
     expect(await readdir(root)).toEqual(before);
     expect(first.delivery).toMatchObject({
@@ -1153,12 +1161,14 @@ it.each([false, true])(
 );
 
 it("delivers an unretained over-budget extraction complete, since a rerun cannot reproduce it", async () => {
-  const { serve } = await workspace();
+  const { serve } = await workspace({
+    REA_AGENT_RESULT_BUDGET_BYTES: "16384",
+  });
   const root = await createTestTempDirectory("rea-retain-extraction-");
   const archive = join(root, "app.zip");
   await writeOrderedZip(
     archive,
-    Array.from({ length: 400 }, (_, index) => `res/item${String(index)}.txt`),
+    Array.from({ length: 60 }, (_, index) => `res/item${String(index)}.txt`),
   );
   const extract = (output: string, ...flags: string[]) =>
     serve([
@@ -1173,7 +1183,7 @@ it("delivers an unretained over-budget extraction complete, since a rerun cannot
   expect(unretained.operation).toBe("extract_artifact");
   expect(
     (unretained.normalized_result as { artifacts: unknown[] }).artifacts,
-  ).toHaveLength(400);
+  ).toHaveLength(60);
   const retained = (await extract("retained")) as Output;
   expect(parseEvidence(retained.summary).operation).toBe(
     "inspect_analysis_view",

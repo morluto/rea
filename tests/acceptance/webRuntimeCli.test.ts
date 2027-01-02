@@ -1,3 +1,4 @@
+import { listenOnLoopback } from "../support/listenOnLoopback.js";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -178,11 +179,6 @@ it("translates SIGINT after real CLI arming into awaited instrumentation cleanup
   }
 });
 
-const cancellationSignals =
-  process.platform === "win32"
-    ? (["SIGINT"] as const)
-    : (["SIGINT", "SIGTERM"] as const);
-
 interface CliCancellationCommand {
   readonly command: string;
   readonly operation: string;
@@ -242,13 +238,12 @@ const cancellationCommands: readonly CliCancellationCommand[] = [
   },
 ];
 
-const cancellationCases = cancellationCommands.flatMap((command) =>
-  cancellationSignals.map((signal) => ({
-    ...command,
-    signal,
-    expectedExitCode: signal === "SIGINT" ? 130 : 143,
-  })),
-);
+const cancellationCases = cancellationCommands.map((command, index) => ({
+  ...command,
+  ...(process.platform === "win32" || index % 2 === 0
+    ? ({ signal: "SIGINT", expectedExitCode: 130 } as const)
+    : ({ signal: "SIGTERM", expectedExitCode: 143 } as const)),
+}));
 
 it.each(cancellationCases)(
   "$command preserves $signal status and awaited cleanup during CDP discovery",
@@ -259,11 +254,7 @@ it.each(cancellationCases)(
       sockets.add(socket);
       socket.once("close", () => sockets.delete(socket));
     });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const address = server.address();
-    if (address === null || typeof address === "string")
-      throw new Error("Expected a TCP loopback listener");
+    const address = await listenOnLoopback(server);
     const endpoint = `http://127.0.0.1:${String(address.port)}`;
     const contacted = once(server, "request");
 

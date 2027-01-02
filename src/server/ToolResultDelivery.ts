@@ -20,6 +20,7 @@ import {
   projectAnalysisErrorWithoutPartialObservation,
   unretainedEvidenceCandidates,
   type AnalysisErrorProjection,
+  type UnretainedEvidenceCandidate,
 } from "../domain/analysisErrorProjection.js";
 import type {
   AnalysisError,
@@ -62,7 +63,10 @@ import {
   PARTIAL_OBSERVATION_DELIVERY,
   type AgentBudgetDelivery,
 } from "../domain/agentResultBudget.js";
-import { currentMcpToolRequest } from "./McpToolRequest.js";
+import {
+  currentMcpToolRequest,
+  type McpToolRequest,
+} from "./McpToolRequest.js";
 import { isAgentBudgetOperation } from "../domain/analysisView/retainedViewOperations.js";
 import {
   canPageRetainedEvidence,
@@ -264,7 +268,8 @@ export const projectedErrorEncoding = (
 
 type EvidenceSummarizer = (
   evidence: Evidence,
-) => Result<Evidence, AnalysisError>;
+  signal?: AbortSignal,
+) => Result<Evidence, AnalysisError> | Promise<Result<Evidence, AnalysisError>>;
 
 interface DeliveryOptions {
   readonly nativeContinuation?:
@@ -290,6 +295,38 @@ const structuredResult = (
   structuredContent: value,
   ...(targetContent ? { _meta: TARGET_CONTENT_RESULT_META } : {}),
 });
+
+const referenceKnownMetadata = (
+  payload: CallToolResult["structuredContent"],
+  tool: string,
+  { digest, retainedId }: NonNullable<McpToolRequest["knownMetadata"]>,
+): JsonValue | undefined => {
+  if (!isRecord(payload)) return undefined;
+  if (tool === "binary_session") {
+    if (!isRecord(payload.result)) return undefined;
+    const { capabilities, tool_availability, ...status } = payload.result;
+    if (
+      !Array.isArray(capabilities) ||
+      !isRecord(tool_availability) ||
+      digestCanonicalValue({ capabilities, tool_availability }) !== digest
+    )
+      return undefined;
+    return { ...payload, result: { ...status, session_metadata_ref: digest } };
+  }
+  if (retainedId === undefined || payload.evidence_id !== retainedId)
+    return undefined;
+  const { analysis_profile, provider_selection, limitations, ...observed } =
+    payload;
+  if (
+    digestCanonicalValue({
+      analysis_profile,
+      provider_selection,
+      limitations,
+    }) !== digest
+  )
+    return undefined;
+  return { ...observed, session_metadata_ref: digest };
+};
 
 export class ToolResultDelivery {
   readonly maximumResponseBytes: number;
@@ -607,29 +644,18 @@ export class ToolResultDelivery {
 
   async presentKnownMetadata(
     result: CallToolResult,
-    retainedId: string,
-    digest: string,
+    tool: string,
+    known: NonNullable<McpToolRequest["knownMetadata"]>,
     signal: AbortSignal | undefined,
   ): Promise<CallToolResult | undefined> {
     const [first, ...rest] = result.content;
-    const evidence = result.structuredContent;
-    if (
-      first?.type !== "text" ||
-      !isRecord(evidence) ||
-      evidence.evidence_id !== retainedId
-    )
-      return result;
-    const { analysis_profile, provider_selection, limitations, ...observed } =
-      evidence;
-    if (
-      digestCanonicalValue({
-        analysis_profile,
-        provider_selection,
-        limitations,
-      }) !== digest
-    )
-      return result;
-    const structuredContent = { ...observed, session_metadata_ref: digest };
+    if (first?.type !== "text") return result;
+    const structuredContent = referenceKnownMetadata(
+      result.structuredContent,
+      tool,
+      known,
+    );
+    if (structuredContent === undefined) return result;
     const encoded = await encodeToolResultCooperatively(
       structuredContent,
       rest.reduce(
@@ -943,22 +969,12 @@ export class ToolResultDelivery {
     if (encoded === undefined) return failureResult;
     if (!encoded.ok) {
       let candidateProjection = projected;
-      const rawCandidates = [
-        ...unretainedEvidenceCandidates(candidateProjection),
-      ];
-      const remaining =
-        rawCandidates.length <= 1
-          ? rawCandidates
-          : rawCandidates
-              .map((candidate) => ({
-                candidate,
-                size: errorTextWireBytes(
-                  candidate.value,
-                  this.resultBudgetBytes,
-                ),
-              }))
-              .sort((left, right) => right.size - left.size)
-              .map(({ candidate }) => candidate);
+      const remaining = await rankErrorOmissions(
+        projected,
+        this.resultBudgetBytes,
+        signal,
+      );
+      if (remaining === undefined) return failureResult;
       for (const candidate of remaining) {
         const compact = omitUnretainedEvidenceFromError(
           candidateProjection,
@@ -1175,7 +1191,8 @@ const overBudgetSummary = async (
     limits.signal,
   );
   if (completeBytes === undefined || budget === undefined) return undefined;
-  const summary = limits.summarizeEvidence?.(evidence);
+  const summary = await limits.summarizeEvidence?.(evidence, limits.signal);
+  limits.signal?.throwIfAborted();
   if (
     summary?.ok !== true ||
     !contract.outputSchema.safeParse(summary.value).success
@@ -1299,6 +1316,28 @@ const retainedSummaryExample = (
 const contentBlockBytes = (block: CallToolResult["content"][number]): number =>
   Buffer.byteLength(JSON.stringify(block)) + 1;
 
+const rankErrorOmissions = async (
+  error: AnalysisErrorProjection,
+  budgetBytes: number,
+  signal: AbortSignal | undefined,
+): Promise<UnretainedEvidenceCandidate[] | undefined> => {
+  const candidates = [...unretainedEvidenceCandidates(error)];
+  if (candidates.length <= 1) return candidates;
+  const measured = [];
+  for (const candidate of candidates) {
+    const size = await errorTextWireBytes(candidate.value, budgetBytes, signal);
+    if (size === undefined) return undefined;
+    measured.push({ candidate, size });
+  }
+  if (signal !== undefined) {
+    await dispatchQueuedInterrupts();
+    if (signal.aborted) return undefined;
+  }
+  return measured
+    .sort((left, right) => right.size - left.size)
+    .map(({ candidate }) => candidate);
+};
+
 const unencodedError = (
   structuredContent: { readonly error: AnalysisErrorProjection },
   targetContent: boolean,
@@ -1355,7 +1394,7 @@ const budgetedPartialObservation = async (
     signal,
   );
   if (completeBytes === undefined || budget === undefined) return undefined;
-  const summary = summarizeEvidence?.(partial);
+  const summary = await summarizeEvidence?.(partial, signal);
   signal?.throwIfAborted();
   if (summary?.ok !== true) return undefined;
   if (!retained && !record(partial).ok) return undefined;

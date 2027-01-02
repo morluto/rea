@@ -54,6 +54,7 @@ export class BinaryHardeningProvider implements BinaryHardeningPort {
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
     try {
+      const signal = options?.signal;
       return await this.#resources.run(async () => {
         const report = await withStableArtifactHandle(
           input.path,
@@ -63,7 +64,7 @@ export class BinaryHardeningProvider implements BinaryHardeningPort {
               input.max_file_bytes,
               MAX_INSPECT_BINARY_HARDENING_FILE_BYTES,
             ),
-            signal: options?.signal,
+            signal,
             resourceScope: this.#resources,
             retainBytes: (size) => Math.min(size, HEADER_PREFIX_BYTES),
             onIdentity: (identity) => {
@@ -71,7 +72,7 @@ export class BinaryHardeningProvider implements BinaryHardeningPort {
             },
           },
           async (handle) => {
-            assertArtifactReadActive(options?.signal);
+            assertArtifactReadActive(signal);
             const artifact = {
               path: input.path,
               sha256: handle.sha256,
@@ -84,7 +85,7 @@ export class BinaryHardeningProvider implements BinaryHardeningPort {
                 images: [
                   await readElfHardeningFromHandle(
                     handle,
-                    options?.signal,
+                    signal,
                     input.max_structure_bytes,
                     input.max_table_entries,
                   ),
@@ -96,11 +97,7 @@ export class BinaryHardeningProvider implements BinaryHardeningPort {
                 artifact,
                 format: "pe" as const,
                 images: [
-                  await readPeHardeningFromHandle(
-                    handle,
-                    artifact,
-                    options?.signal,
-                  ),
+                  await readPeHardeningFromHandle(handle, artifact, signal),
                 ],
                 limitations: [...BINARY_HARDENING_LIMITATIONS],
               };
@@ -109,16 +106,16 @@ export class BinaryHardeningProvider implements BinaryHardeningPort {
               format: "mach-o" as const,
               images: await readMachoHardeningFromHandle(
                 handle,
-                options?.signal,
+                signal,
                 input.max_table_entries,
               ),
               limitations: [...BINARY_HARDENING_LIMITATIONS],
             };
           },
         );
-        assertArtifactReadActive(options?.signal);
+        assertArtifactReadActive(signal);
         return ok(report);
-      });
+      }, signal);
     } catch (cause) {
       return err(binaryHardeningFailure(cause, input, snapshot));
     }

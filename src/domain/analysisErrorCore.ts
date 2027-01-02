@@ -133,22 +133,48 @@ export class AnalysisResourceConstraintError extends AnalysisError {
   }
 }
 
+export const measuredResourceConstraint = (
+  operation: string,
+  resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
+  reason: string,
+  reportedLimits: Readonly<Record<string, JsonValue>>,
+  options?: ExclusiveLimitOrRemediation & ResourceConstraintRecovery,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    resource,
+    reason,
+    reportedLimits,
+    options,
+  );
+
+export const measuredReaderConstraint = (
+  operation: string,
+  resource: "capacity" | "memory",
+  cause: Error,
+  reportedLimits: Readonly<Record<string, JsonValue>>,
+): AnalysisResourceConstraintError =>
+  measuredResourceConstraint(
+    operation,
+    resource,
+    cause.message,
+    reportedLimits,
+    {
+      cause,
+      measuredExhaustion: true,
+    },
+  );
+
 export const measuredHeapConstraint = (
   operation: string,
   reason: string,
   reportedLimits: Readonly<Record<string, JsonValue>>,
   remediationAction: string,
 ): AnalysisResourceConstraintError =>
-  new AnalysisResourceConstraintError(
-    operation,
-    "memory",
-    reason,
-    reportedLimits,
-    {
-      measuredExhaustion: true,
-      remediationAction,
-    },
-  );
+  measuredResourceConstraint(operation, "memory", reason, reportedLimits, {
+    measuredExhaustion: true,
+    remediationAction,
+  });
 
 export const UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION = {
   code: "unreadable_output",

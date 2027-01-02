@@ -706,8 +706,11 @@ times while a run is in progress.
 
 The [website check workflow](../.github/workflows/website-check.yml) verifies
 links, HTML fragments, SVG, and sharing metadata. It installs production npm
-dependencies and checks browser behavior in Chromium. With the preview
-environment active, run the site checks locally:
+dependencies and checks browser behavior in Chromium. When Chrome is missing,
+the workflow passes `--install-chromium` to the check command. This installs
+the Playwright headless shell and system packages after the site is built
+and verified, while Python tests finish. The local command below skips
+browser installation. Run it with the preview environment active.
 
 ```sh
 python3 scripts/website.py check

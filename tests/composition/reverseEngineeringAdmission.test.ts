@@ -1,3 +1,4 @@
+import { createDeferred } from "../fixtures/deferred.js";
 import { spawnFailure } from "../support/process/spawnFailure.js";
 import { stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -26,10 +27,7 @@ it.each([
       operation: "file_headers" as const,
       ...(budget === undefined ? {} : { max_output_bytes: budget }),
     };
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const gate = createDeferred<void>();
     let calls = 0;
     let mode: "success" | "failure" | "timeout" = "success";
     const service = new TestReverseEngineeringService({
@@ -37,7 +35,7 @@ it.each([
         calls += 1;
         if (mode === "failure") throw spawnFailure("ENOENT", spawn.command);
         if (mode === "timeout") throw ownedFailure("timeout", null);
-        await gate;
+        await gate.promise;
         return ownedOutput();
       },
     });
@@ -75,7 +73,7 @@ it.each([
       });
       expect(projected.details).not.toHaveProperty("limit");
       expect(projected.details).not.toHaveProperty("refusal");
-      release();
+      gate.resolve();
       const results = await Promise.all(active);
       expect(results.every((result) => result.ok)).toBe(true);
       expect(calls).toBe(capacity);
@@ -110,7 +108,7 @@ it.each([
         ok: true,
       });
     } finally {
-      release();
+      gate.resolve();
       await service.close();
     }
   },
@@ -122,17 +120,14 @@ it("gives a call's place back at its deadline while a file stat it gave up on ha
     join(directory, `fixture-${String(index)}.bin`),
   );
   await Promise.all(paths.map((path) => writeFile(path, "fixture")));
-  let answer!: () => void;
-  const answered = new Promise<void>((resolve) => {
-    answer = resolve;
-  });
+  const answered = createDeferred<void>();
   let stalling = true;
   const held: Promise<unknown>[] = [];
   const service = new TestReverseEngineeringService({
     run: async () => ({ stdout: "", stderr: "" }),
     stat: (path) => {
       if (!stalling) return stat(path);
-      const work = answered.then(() => stat(path));
+      const work = answered.promise.then(() => stat(path));
       held.push(work);
       return work;
     },
@@ -157,7 +152,7 @@ it("gives a call's place back at its deadline while a file stat it gave up on ha
       }),
     ).resolves.toMatchObject({ ok: true });
   } finally {
-    answer();
+    answered.resolve();
     await Promise.allSettled(held);
     await service.close();
   }

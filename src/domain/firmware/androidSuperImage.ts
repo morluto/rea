@@ -76,6 +76,9 @@ export const hasAndroidSuperGeometry = (
 const LEGACY_HEADER_BYTES = 128;
 const EXPANDED_HEADER_BYTES = 256;
 const HEADER_RESERVED_OFFSET = LEGACY_HEADER_BYTES + 4;
+const VIRTUAL_AB_HEADER_FLAG = 0x1;
+const OVERLAYS_ACTIVE_HEADER_FLAG = 0x2;
+const KNOWN_HEADER_FLAGS = VIRTUAL_AB_HEADER_FLAG | OVERLAYS_ACTIVE_HEADER_FLAG;
 const SHA256_BYTES = 32;
 
 type ReadRange = (offset: number, length: number) => Promise<Buffer>;
@@ -290,6 +293,7 @@ const readCopy = async (
     0,
   );
   admitRecords(recordCount, offset);
+  const flags = minor === 2 ? headerFields.u32(128) : null;
   const copy: Copy = {
     ...location,
     major_version: major,
@@ -298,7 +302,7 @@ const readCopy = async (
     header_sha256: headerSha256,
     tables_size: tablesSize,
     tables_sha256: tablesSha256,
-    flags: minor === 2 ? headerFields.u32(128) : null,
+    flags,
     partition_count: descriptors.partitions.count,
     extent_count: descriptors.extents.count,
     group_count: descriptors.groups.count,
@@ -312,9 +316,15 @@ const readCopy = async (
           "metadata header reserved bytes",
         )
       : undefined;
+  const unknownFlags = flags === null ? 0 : (flags & ~KNOWN_HEADER_FLAGS) >>> 0;
   return {
     copy,
     reserved,
+    ...(unknownFlags === 0
+      ? {}
+      : {
+          unknownFlags: `Android super metadata header flags set undefined bits 0x${unknownFlags.toString(16)}; they are reported but not interpreted.`,
+        }),
     ...readSuperPartitions(
       bytes,
       tablesOffset,
@@ -513,6 +523,10 @@ export const readAndroidSuperImage = async (
       if (selected.reserved !== undefined) {
         coverage = "unknown";
         limitations.push(selected.reserved);
+      }
+      if (selected.unknownFlags !== undefined) {
+        coverage = "unknown";
+        limitations.push(selected.unknownFlags);
       }
     };
     if (template) {

@@ -276,7 +276,8 @@ it.each([
   [
     "a target without its signature",
     singleTarget({ alternateSetting: 0, signature: "Tarxet", elements: [] }),
-    'byte offset 11: target 0 does not begin with the "Target" signature',
+    11,
+    'target 0 does not begin with the "Target" signature',
   ],
   [
     "an element larger than its target",
@@ -284,7 +285,8 @@ it.each([
       alternateSetting: 0,
       elements: [{ address: 0, data: [1, 2], declaredSize: 3 }],
     }),
-    "byte offset 289: target 0 element 0 declares 3 bytes, but its target ends at byte 295",
+    289,
+    "target 0 element 0 declares 3 bytes, but its target ends at byte 295",
   ],
   [
     "a target larger than the image",
@@ -293,7 +295,8 @@ it.each([
       declaredSize: 100,
       elements: [{ address: 0, data: [1] }],
     }),
-    "byte offset 277: target 0 declares 100 bytes, but the image ends at byte 294",
+    277,
+    "target 0 declares 100 bytes, but the image ends at byte 294",
   ],
   [
     "fewer elements than the target size",
@@ -302,27 +305,32 @@ it.each([
       declaredElements: 0,
       elements: [{ address: 0, data: [1] }],
     }),
-    "byte offset 285: target 0 declares 9 bytes, but its 0 element(s) end 9 bytes earlier",
+    285,
+    "target 0 declares 9 bytes, but its 0 element(s) end 9 bytes earlier",
   ],
   [
     "an image size that matches neither packer convention",
     { targets: [], imageSize: 12 },
-    "byte offset 6: DFUImageSize declares 12 bytes, but the DFU suffix begins at byte 11 and the file holds 27 bytes; the suffix CRC matches the file",
+    6,
+    "DFUImageSize declares 12 bytes, but the DFU suffix begins at byte 11 and the file holds 27 bytes; the suffix CRC matches the file",
   ],
   [
     "a larger image size contradicted by a complete suffix",
     { targets: [], imageSize: 64 },
-    "byte offset 6: DFUImageSize declares 64 bytes, but the DFU suffix begins at byte 11 and the file holds 27 bytes; the suffix CRC matches the file",
+    6,
+    "DFUImageSize declares 64 bytes, but the DFU suffix begins at byte 11 and the file holds 27 bytes; the suffix CRC matches the file",
   ],
   [
     "bytes between the last target and the suffix",
     { targets: [], gap: Uint8Array.from([0]) },
-    "byte offset 11: 0 target(s) end at byte 11, but the DFU suffix begins at byte 12",
+    11,
+    "0 target(s) end at byte 11, but the DFU suffix begins at byte 12",
   ],
   [
     "more targets than the image holds",
     { targets: [], declaredTargets: 1 },
-    "byte offset 11: target 0 prefix needs 274 bytes, but the image ends at byte 11",
+    11,
+    "target 0 prefix needs 274 bytes, but the image ends at byte 11",
   ],
   [
     "more elements than the target holds",
@@ -331,7 +339,8 @@ it.each([
       declaredElements: 2,
       elements: [{ address: 0, data: [1] }],
     }),
-    "byte offset 294: target 0 element 1 header lies beyond the target's end at byte 294",
+    294,
+    "target 0 element 1 header lies beyond the target's end at byte 294",
   ],
   [
     "an element that wraps the address space",
@@ -339,14 +348,22 @@ it.each([
       alternateSetting: 0,
       elements: [{ address: 0xffff_ffff, data: [1, 2] }],
     }),
-    "byte offset 285: target 0 element 0 at 0xffffffff with 2 bytes wraps past 0xffffffff",
+    285,
+    "target 0 element 0 at 0xffffffff with 2 bytes wraps past 0xffffffff",
   ],
-] as const)("refuses %s with its byte offset", (_name, fixture, message) => {
-  expect(decode(dfuseFile(fixture))).toEqual({
-    ok: false,
-    error: { kind: "malformed", message },
-  });
-});
+] as const)(
+  "refuses %s with its byte offset",
+  (_name, fixture, offset, detail) => {
+    expect(decode(dfuseFile(fixture))).toEqual({
+      ok: false,
+      error: {
+        kind: "malformed",
+        offset,
+        message: `byte offset ${String(offset)}: ${detail}`,
+      },
+    });
+  },
+);
 
 it("recognizes a file cut inside the DfuSe prefix as truncated", () => {
   for (const text of ["D", "Df", "Dfu", "DfuS"]) {

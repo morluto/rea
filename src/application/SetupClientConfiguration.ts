@@ -17,11 +17,12 @@ import {
   type ClientConfigurationFileError,
 } from "./ClientConfigurationFiles.js";
 import { err, ok, type Result } from "../domain/result.js";
-import type { ConfigurationError } from "../domain/configurationErrors.js";
+import { ConfigurationError } from "../domain/configurationErrors.js";
 import {
   effectiveClientServer,
   clientServerListedDisabled,
   clientServerPath,
+  legacyClientServer,
   legacyClientServerPath,
   shadowedClientServers,
   OMP_DISABLED_SERVERS_KEY,
@@ -32,6 +33,7 @@ import {
   type ClientInlineConfiguration,
   type ClientRegistrationDialect,
 } from "./ClientConfigurationDocument.js";
+import { GROK_DISABLED_SERVERS_KEY } from "./ClientConfigurationToml.js";
 import { clientConfigurationValuesEqual } from "./ClientConfigurationValues.js";
 import { DISCOVERED_REGISTRATION_SETTINGS } from "./SetupRegistrationEnvironment.js";
 import { registrationEnvironmentProposal } from "./UserConfigurationLocation.js";
@@ -70,7 +72,7 @@ import {
   isEnoentError,
   resolveClientConfigTransactionPath,
 } from "./ClientConfigPath.js";
-import { packageReadTargetChanged } from "./MsixPackageStorage.js";
+import { packageReadTargetChanged } from "../filesystem/MsixPackageStorage.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import {
   readRegularFileText,
@@ -441,6 +443,7 @@ const persistClientConfiguration = async ({
       clientServerPath(parsed, PRODUCT_IDENTITY.mcpServerKey),
       ...(legacyPath === undefined ? [] : [legacyPath]),
       ...(enableOmp ? [[OMP_DISABLED_SERVERS_KEY]] : []),
+      ...(parsed.dialect === "grok" ? [[GROK_DISABLED_SERVERS_KEY]] : []),
       ...(parsed.dialect === "muse" ? [["schema_version"]] : []),
     ],
     {
@@ -1171,9 +1174,10 @@ const registrationOwnershipBlocker = (
         paths: [client.configPath],
       })),
     );
-  if (legacyClientServerPath(parsed, name) !== undefined) {
+  const legacy = legacyClientServer(parsed, name);
+  if (legacy !== undefined) {
     entries.push({
-      value: parsed.legacyServers[name],
+      value: legacy.value,
       paths: [client.configPath],
     });
     entries.push(
@@ -1359,7 +1363,7 @@ const registrationCurrent = (
     parsed.servers[PRODUCT_IDENTITY.mcpServerKey],
     desired,
   ) &&
-  !Object.hasOwn(parsed.legacyServers, PRODUCT_IDENTITY.mcpServerKey) &&
+  legacyClientServerPath(parsed, PRODUCT_IDENTITY.mcpServerKey) === undefined &&
   !clientServerListedDisabled(parsed, PRODUCT_IDENTITY.mcpServerKey);
 
 const privateProfileCurrent = async (
@@ -1412,6 +1416,19 @@ const clientConfigurationDesired = async (
       declared: clientDeadlines(client),
       inputs: validated.value.timeoutInputs,
     });
+    if (!desired.ok) return desired;
+    if (client.dshToolLoading !== undefined)
+      desired.value.toolLoading = client.dshToolLoading;
+    if (
+      desired.value.toolLoading === "on-demand" &&
+      validated.value.runtimeEnvironment.REA_MCP_TOOL_CATALOG_PROFILE ===
+        "hot-cold"
+    )
+      return err(
+        new ConfigurationError(
+          "DSH on-demand loading requires --tool-catalog-profile full. To use hot-cold, select --dsh-tool-loading eager.",
+        ),
+      );
     return desired;
   }
   const validated = await clientRegistrationEnvironmentDetailsWithBudget(

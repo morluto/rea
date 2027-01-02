@@ -1,16 +1,12 @@
-import {
-  browserVerifierMcpClient,
-  browserVerifierMcpTransport,
-} from "./browser-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 
 import { CdpCommandRejection } from "../../dist/browser/CdpCommandRejection.js";
 import { CdpConnection } from "../../dist/browser/CdpConnection.js";
 import { createBrowserScenarioProvider } from "../../dist/composition/browserScenario.js";
 import { browserScenarioSchema } from "../../dist/domain/browserScenario.js";
 import { AnalysisCancelledError } from "../../dist/domain/analysisErrorCore.js";
+import { withScenarioMcpClient } from "./browser-scenario-verifier.mjs";
 import { requireMcpEvidenceResult } from "./mcp-verifier-results.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 
@@ -224,13 +220,7 @@ export async function verifyScenarioEnvironment(
     assertCapture(cliCapture);
     assertCallerLanguage(cliCapture, callerLanguage);
     await assertRestored();
-    const transport = browserVerifierMcpTransport(
-      fileURLToPath(new URL("../rea.mjs", import.meta.url)),
-      process.env,
-    );
-    const client = browserVerifierMcpClient("browser-environment-e2e");
-    await withVerifierCleanup(async () => {
-      await client.connect(transport);
+    const verifyMcp = async (client) => {
       const definition = (await client.listTools()).tools.find(
         ({ name }) => name === "capture_browser_scenario",
       );
@@ -257,7 +247,12 @@ export async function verifyScenarioEnvironment(
         assertRestored,
         assertUnselectedState,
       });
-    }, [() => client.close(), () => transport.close()]);
+    };
+    await withScenarioMcpClient(
+      "browser-environment-e2e",
+      process.env,
+      verifyMcp,
+    );
     await assertRestored();
     const initializationFailure = await provider.captureScenario({
       ...scenario,

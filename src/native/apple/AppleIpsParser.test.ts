@@ -942,3 +942,34 @@ it("skips unconsumed producer members and bounds fixed structural allowances", (
     parse(withBody(`{"termination":{"reasons":${reasons}}}`)),
   ).toThrow(parserLimit("termination_reasons", 256));
 });
+
+it.each(["thread", "frame", "image"] as const)(
+  "bounds unlisted %s keys per row and refuses escaped duplicates",
+  (kind) => {
+    const row = (members: string) => {
+      const at = (name: typeof kind) => (kind === name ? members : "");
+      return parse(
+        withBody(
+          `{"threads":[{${at("thread")}"id":1,"frames":[{${at("frame")}"imageIndex":0}]}],"usedImages":[{${at("image")}"arch":"arm64"}]}`,
+        ),
+      );
+    };
+    const keys = Array.from({ length: 1024 }, (_, i) => `key${String(i)}`);
+    const members = keys.map((key) => `"${key}":null,`).join("");
+    const report = row(members);
+    expect(
+      {
+        thread: report.threads[0],
+        frame: report.threads[0]?.frames[0],
+        image: report.images[0],
+      }[kind]?.unlisted_keys,
+    ).toEqual(keys);
+    expect(report.coverage.status).toBe("complete");
+    expect(() => row(`${members}"last":null,`)).toThrow(
+      parserLimit("unlisted_keys", 1024),
+    );
+    expect(() => row('"extra":null,"\\u0065xtra":false,')).toThrow(
+      "Duplicate JSON object key",
+    );
+  },
+);

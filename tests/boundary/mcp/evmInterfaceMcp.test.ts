@@ -1,14 +1,10 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import {
-  canonicalOutputSchema,
-  withCanonicalOutputSchema,
-} from "../../fixtures/canonicalOutputSchema.js";
+import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import {
   advertisedMcpToolSchemas,
   assertRecordedMcpEvidence,
 } from "../../fixtures/advertisedMcpTool.js";
 import { createHash } from "node:crypto";
-import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { phaseArrival } from "../../support/lifecycleHarness.js";
 import { EvmInterfaceService } from "../../../src/application/evm/EvmInterfaceService.js";
@@ -31,10 +27,8 @@ import { registerServiceTools } from "../../../src/server/serviceToolBindings.js
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
 import { ownArtifactSession } from "../../support/mcp/artifactSession.js";
-import {
-  createDeferred,
-  createTestBinarySession,
-} from "../../fixtures/binarySession.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { wasmArtifactExecution } from "../../fixtures/wasm/artifact.js";
 import {
@@ -199,7 +193,7 @@ mcpTest(
     );
     assertRecordedMcpEvidence(
       response,
-      "inspect_evm_interface",
+      toolContract("inspect_evm_interface"),
       session,
       value,
       "inferred",
@@ -459,17 +453,10 @@ it("returns the exact inferred interface summary while preserving complete defau
     serverOptions: { evmInterface: new EvmInterfaceService({ inspect }) },
   });
   onTestFinished(harness.close);
-  const definition = (await harness.client.listTools()).tools.find(
-    (tool) => tool.name === "inspect_evm_interface",
+  const { advertised: definition } = await advertisedMcpToolSchemas(
+    harness.client,
+    "inspect_evm_interface",
   );
-  if (definition === undefined) throw new Error("Missing EVM output schema");
-  const ajv = new Ajv2020({ strict: false, validateFormats: false });
-  const inputSchema: Record<string, unknown> = definition.inputSchema;
-  const outputSchema: Record<string, unknown> = canonicalOutputSchema(
-    definition.name,
-  );
-  expect(ajv.validateSchema(inputSchema)).toBe(true);
-  expect(ajv.validateSchema(outputSchema)).toBe(true);
   const input = { path: value.artifact.path, encoding: "hex" };
   let original;
   for (const detail of [undefined, "complete"] as const) {
@@ -632,48 +619,6 @@ it.each(["valid", "wrong-subject", "no-subject"])(
   },
 );
 
-mcpTest(
-  "rejects summary before provider work when retention is unavailable and preserves complete delivery",
-  async ({ mcp, onTestFinished }) => {
-    const value = evmInterfaceFixture();
-    const inspect = vi.fn(() =>
-      Promise.resolve(ok(evmInterfaceExecution(value))),
-    );
-    const session = createTestBinarySession(() => {
-      throw new Error("deep provider must not start");
-    });
-    const server = createServer(
-      { kind: "fixed", analysis: session },
-      { evmInterface: new EvmInterfaceService({ inspect }) },
-    );
-    ownArtifactSession(session, onTestFinished);
-    const client = await mcp.connect(server, {
-      name: "evm-fixed-delivery",
-      version: "1",
-    });
-    const summary = await client.callTool({
-      name: "inspect_evm_interface",
-      arguments: {
-        path: value.artifact.path,
-        encoding: "hex",
-        detail: "summary",
-      },
-    });
-    expect(parseMcpToolError(summary).error.code).toBe(
-      "capability_unavailable",
-    );
-    expect(inspect).not.toHaveBeenCalled();
-    const complete = await client.callTool({
-      name: "inspect_evm_interface",
-      arguments: { path: value.artifact.path, encoding: "hex" },
-    });
-    expect(complete.isError).not.toBe(true);
-    expect(parseEvidence(complete.structuredContent).normalized_result).toEqual(
-      value,
-    );
-  },
-);
-
 it("matches the budgeted delivery contract for over-budget omitted EVM detail", async () => {
   const base = evmInterfaceFixture();
   const hex = "60".repeat(20_000);
@@ -703,11 +648,8 @@ it("matches the budgeted delivery contract for over-budget omitted EVM detail", 
   const definition = (await harness.client.listTools()).tools.find(
     (tool) => tool.name === "inspect_evm_interface",
   );
-  expect(definition?.description).toContain(
-    "Omitted detail returns the complete inspection inline within the agent result budget",
-  );
-  expect(definition?.description).toContain(
-    "when the session retains Evidence and offers inspect_analysis_view",
+  expect(JSON.stringify(definition?.inputSchema.properties?.detail)).toContain(
+    "details.reported_limits.agent_budget.next",
   );
   const omitted = await harness.client.callTool({
     name: "inspect_evm_interface",

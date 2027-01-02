@@ -297,7 +297,11 @@ function initializeSectionCopy(t, beginCopy, setCopyLabel) {
     console.error("Section heading labels unavailable", cause);
   });
   for (const [id, markdown] of Object.entries(sections)) {
-    const heading = document.getElementById(id)?.querySelector(":scope > h2");
+    const heading = document
+      .getElementById(id)
+      ?.querySelector(
+        ':scope > h2:not([hidden], [inert], [aria-hidden="true" i])',
+      );
     if (!heading) continue;
     const button = document.createElement("button");
     button.type = "button";
