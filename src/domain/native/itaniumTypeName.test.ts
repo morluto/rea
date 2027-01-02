@@ -21,6 +21,10 @@ it.each([
   ["3FunIM5ShapeKFviE4PairS3_E", "Fun<void (Shape::*)(int) const, Pair, Pair>"],
   ["N3app3FooB1aB5cxx11E", "app::Foo[abi:a][abi:cxx11]"],
   ["3BoxIJidEE", "Box<int, double>"],
+  ["3BoxI4MySt4ItemE", "Box<MySt, Item>"],
+  ["3FunIFv4MySt4ItemEE", "Fun<void (MySt, Item)>"],
+  ["3BoxIM4MySt4ItemE", "Box<Item MySt::*>"],
+  ["3BoxI4MyStSt4ItemE", "Box<MySt, std::Item>"],
 ])("reads %s", (encoded, name) => {
   expect(readItaniumTypeName(encoded)).toBe(name);
 });
