@@ -26,6 +26,7 @@ import {
   inspectRawInventoryInputSchema,
   INITIAL_ZERO_RUN_BYTES,
   MAX_RAW_INVENTORY_CANDIDATES,
+  MAX_RAW_INVENTORY_PENDING_PE,
   RAW_INVENTORY_FORMATS,
   RAW_INVENTORY_PE_HEADER_DISTANCE,
   rawInventoryProbeLimit,
@@ -36,6 +37,7 @@ import {
   type RawInventoryProbe,
   type RawInventoryProbeBudget,
   type RawInventoryRange,
+  type RawInventoryScan,
 } from "../../domain/native/rawInventory.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import type { Result } from "../../domain/result.js";
@@ -249,7 +251,7 @@ const nextProbes = ({
       operation: OPERATION,
       range: { offset: nextOffset, length: windowEnd - nextOffset },
       requires_copy: false,
-      rationale: "Continue the inventory where the candidate cap stopped it.",
+      rationale: "Continue the inventory where it stopped.",
     });
   if (stopped !== null)
     probes.push({
@@ -310,7 +312,8 @@ const inventoryLimitations = (
   {
     nextOffset,
     minimumZeroRun,
-  }: { readonly nextOffset: number | null; readonly minimumZeroRun: number },
+    stoppedBy,
+  }: Pick<RawInventoryScan, "nextOffset" | "minimumZeroRun" | "stoppedBy">,
   maxPeHeaderDistance: number,
 ): string[] => [
   'Candidates are signature matches, not identifications; only extent "decoded" marks a verified compressed stream.',
@@ -325,7 +328,9 @@ const inventoryLimitations = (
   ...(nextOffset === null
     ? []
     : [
-        `The scan stopped at the cap of ${String(MAX_RAW_INVENTORY_CANDIDATES)} candidates, at offset ${String(nextOffset)}, and probing covers only the bytes before it; continue with offset ${String(nextOffset)}.`,
+        stoppedBy === "pending-pe"
+          ? `The scan stopped at offset ${String(nextOffset)} because more than ${MAX_RAW_INVENTORY_PENDING_PE.toLocaleString("en-US")} MZ starts were waiting for a distant PE header, and probing covers only the bytes before that offset; continue with offset ${String(nextOffset)} and the same max_pe_header_distance, or lower max_pe_header_distance.`
+          : `The scan stopped at the cap of ${String(MAX_RAW_INVENTORY_CANDIDATES)} candidates, at offset ${String(nextOffset)}, and probing covers only the bytes before it; continue with offset ${String(nextOffset)}.`,
       ]),
   ...(minimumZeroRun === INITIAL_ZERO_RUN_BYTES
     ? []
@@ -400,7 +405,8 @@ const beginInventory = (
     },
     finish: (sha256) => {
       const { minimumZeroRun } = scanned!;
-      const { candidates, examinedEnd, nextOffset, stopped } = streams!;
+      const { candidates, examinedEnd, nextOffset, stoppedBy, stopped } =
+        streams!;
       const identity = classifier.finish();
       const rangeBytes = { candidate: 0, zero: 0, unexplained: 0 };
       for (const range of ranges) rangeBytes[range.kind] += range.length;
@@ -439,7 +445,7 @@ const beginInventory = (
           ...inventoryLimitations(
             window,
             identity,
-            { nextOffset, minimumZeroRun },
+            { nextOffset, minimumZeroRun, stoppedBy },
             maxPeHeaderDistance,
           ),
         ],

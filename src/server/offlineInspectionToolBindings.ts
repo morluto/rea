@@ -101,10 +101,7 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
     },
   })) satisfies Bind<FileStringsService>,
   rawInventory: ((service) => ({
-    inspect_raw_inventory: {
-      admission: "sdk",
-      summary: (input, options) => service.inspect(input, options),
-    },
+    inspect_raw_inventory: applicationSummary(service),
   })) satisfies Bind<RawInventoryService>,
   fileBytes: ((service) => ({
     read_file_bytes: {

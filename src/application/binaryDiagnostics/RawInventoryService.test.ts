@@ -21,7 +21,9 @@ import { computeBlockEntropy } from "../../domain/native/byteEntropy.js";
 import {
   createRawInventoryScanner,
   MAX_RAW_INVENTORY_CANDIDATES,
+  MAX_RAW_INVENTORY_PENDING_PE,
   MAX_RAW_INVENTORY_ZERO_RUNS,
+  RAW_INVENTORY_PE_HEADER_DISTANCE,
   rawInventorySchema,
   type RawInventory,
 } from "../../domain/native/rawInventory.js";
@@ -680,6 +682,50 @@ it("finds a distant PE header when the caller raises the distance", async () => 
   expect(found.limitations).toContainEqual(
     expect.stringContaining("more than 70,000 bytes"),
   );
+});
+
+it("bounds MZ starts waiting for distant PE headers and continues past them", async () => {
+  const distance = RAW_INVENTORY_PE_HEADER_DISTANCE.maximum;
+  const fillerStart = 1024;
+  const fillerEnd = fillerStart + 4 * (2 * MAX_RAW_INVENTORY_PENDING_PE + 100);
+  const image = rawPeImage();
+  const bytes = Buffer.alloc(distance + fillerEnd + 4096);
+  image.copy(bytes, 0, 0, 128);
+  bytes.writeUInt32LE(distance, 60);
+  image.copy(bytes, distance, 128, 0x200);
+  bytes.fill(Buffer.from("4d5aff00", "hex"), fillerStart, fillerEnd);
+  image.copy(bytes, fillerEnd + 1024);
+
+  const first = await inspect(bytes, { max_pe_header_distance: distance });
+  expect(first.candidates).toMatchObject([{ format: "pe", offset: 0 }]);
+  expect(first.examined.status).toBe("partial");
+  const next = first.examined.next_offset!;
+  expect(next).toBeGreaterThan(fillerStart);
+  expect(next).toBeLessThan(fillerEnd);
+  expect(first.limitations).toContainEqual(
+    expect.stringMatching(
+      new RegExp(
+        `offset ${String(next)} because .*waiting for a distant PE header.*offset ${String(next)}`,
+        "u",
+      ),
+    ),
+  );
+  expect(first.limitations.join()).not.toContain("candidates, at offset");
+
+  const second = await inspect(bytes, {
+    offset: next,
+    max_pe_header_distance: distance,
+  });
+  expect(second.examined.next_offset).toBeNull();
+  expect(second.candidates).toMatchObject([
+    { format: "pe", offset: fillerEnd + 1024 },
+  ]);
+});
+
+it("does not stop at dense MZ starts within the default distance", async () => {
+  const bytes = Buffer.alloc(1024 * 1024, Buffer.from("4d5a0000", "hex"));
+  const report = await inspect(bytes);
+  expect(report.examined.status).toBe("complete");
 });
 
 it("records only the parameters the caller selected", async () => {

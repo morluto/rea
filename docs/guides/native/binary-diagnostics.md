@@ -649,8 +649,10 @@ probe budgets do not raise it. A PE header more than `max_pe_header_distance`
 bytes after its `MZ` (default 65,536, at most 16,777,216) is not searched, and
 `limitations` states the distance used. `offset` and `length` select a byte window as for byte entropy; the
 whole file is still read, and signatures crossing a window edge are not
-reported. One call records at most 4,096 candidates; when it stops,
-`examined.next_offset` gives the `offset` for the next call. When a window holds
+reported. One call records at most 4,096 candidates, and stops early when more
+than 65,536 `MZ` starts are waiting for a distant PE header, which only a raised
+`max_pe_header_distance` can cause. When it stops, `examined.next_offset` gives
+the `offset` for the next call. When a window holds
 more than 4,096 zero runs, `minimum_zero_run` doubles until they fit and shorter
 runs stay in the surrounding ranges; a smaller window reports them.
 

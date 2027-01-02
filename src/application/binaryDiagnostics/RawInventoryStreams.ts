@@ -34,6 +34,7 @@ export interface RawInventoryStreams {
   readonly candidates: readonly RawInventoryCandidate[];
   readonly examinedEnd: number;
   readonly nextOffset: number | null;
+  readonly stoppedBy: RawInventoryScan["stoppedBy"];
   readonly stopped: {
     readonly offset: number;
     readonly parameter: RawInventoryProbeBudget;
@@ -90,6 +91,7 @@ class StreamPass {
       candidates: this.#candidates,
       examinedEnd: this.#cappedAt ?? scan.examinedEnd,
       nextOffset: this.#cappedAt ?? scan.nextOffset,
+      stoppedBy: this.#cappedAt === null ? scan.stoppedBy : "candidates",
       stopped: this.#stopped,
       disabled: this.#disabled,
     };
