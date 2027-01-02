@@ -11,8 +11,15 @@ import {
   MAX_BYTE_ENTROPY_BLOCKS,
   wholeFileByteCounts,
 } from "../../domain/native/byteEntropy.js";
+import {
+  FILE_STRING_MIN_LENGTH,
+  MAX_FILE_STRINGS,
+} from "../../domain/native/fileStrings.js";
 import { computePeImageOverlay } from "../../domain/native/peOverlay.js";
-import { readPeImageFromReader } from "../../domain/native/peImage.js";
+import {
+  readPeHeaderOffset,
+  readPeImageAt,
+} from "../../domain/native/peImage.js";
 import {
   buildRawInventoryRanges,
   createRawInventoryScanner,
@@ -20,6 +27,7 @@ import {
   INITIAL_ZERO_RUN_BYTES,
   MAX_RAW_INVENTORY_CANDIDATES,
   RAW_INVENTORY_FORMATS,
+  RAW_INVENTORY_PE_HEADER_DISTANCE,
   rawInventorySchema,
   type RawInventory,
   type RawInventoryCandidate,
@@ -30,6 +38,7 @@ import {
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import type { Result } from "../../domain/result.js";
 import { ArtifactResourceScope } from "../../resources/index.js";
+import { callerAnalysisParameters } from "../AnalysisInput.js";
 import {
   WindowedFileInspection,
   ZERO_SIZE_LIMITATION,
@@ -45,54 +54,89 @@ const HIGH_ENTROPY = 7.2;
 const HEADER_PROBE_BYTES = 256;
 const ENTROPY_PROBE_BYTES =
   MAX_BYTE_ENTROPY_BLOCKS * BYTE_ENTROPY_BLOCK_SIZE.default_value;
+const STRINGS_PROBE_BYTES =
+  MAX_FILE_STRINGS * (FILE_STRING_MIN_LENGTH.default_value + 1);
+const MAX_PE_FILE_BYTES = 0xffffffff;
 
 export type RootFormatClassifierFactory = (fileSize: number) => {
   readonly write: (bytes: Uint8Array) => void;
   readonly finish: () => RawInventoryIdentity;
 };
 
-const resolvePe = async (
-  candidate: RawInventoryCandidate,
-  fileSize: number,
-  read: FileRangeReader,
-): Promise<RawInventoryCandidate | undefined> => {
-  const size = fileSize - candidate.offset;
-  const readRange = (offset: number, length: number): Promise<Buffer> =>
-    read(candidate.offset + offset, length);
-  const exceeds = {
-    ...candidate,
-    length: null,
-    extent: "exceeds-file",
-  } as const;
-  let image;
+type PeExtent =
+  | { readonly kind: "not-pe" }
+  | { readonly kind: "exceeds-file" }
+  | {
+      readonly kind: "declared";
+      readonly imageEnd: number;
+      readonly certificateEnd: number;
+    };
+
+const readPeExtent = async (
+  pe: number,
+  source: Parameters<typeof readPeImageAt>[1],
+): Promise<PeExtent> => {
   try {
-    const prefix = await readRange(0, Math.min(size, 64));
-    image = await readPeImageFromReader({ size, prefix, readRange }, "headers");
-  } catch (cause) {
-    if (!(cause instanceof ParseFailureError)) throw cause;
-    if (cause.kind === "truncated") return exceeds;
-    if (cause.kind === "limit") throw cause;
-    return undefined;
-  }
-  try {
-    const layout = computePeImageOverlay(image, Math.min(size, 0xffffffff));
+    const layout = computePeImageOverlay(
+      await readPeImageAt(pe, source, "headers"),
+      MAX_PE_FILE_BYTES,
+    );
     const certificates = layout.ranges.find(
       (range) => range.role === "certificate_table",
     );
     return {
-      ...candidate,
-      length:
+      kind: "declared",
+      imageEnd: layout.image_end,
+      certificateEnd:
         certificates === undefined
           ? layout.image_end
           : certificates.offset + certificates.size,
-      extent: "declared",
     };
   } catch (cause) {
-    if (!(cause instanceof ParseFailureError)) throw cause;
-    if (cause.kind === "truncated") return exceeds;
-    if (cause.kind !== "malformed") throw cause;
-    return candidate;
+    if (!(cause instanceof ParseFailureError) || cause.kind === "limit")
+      throw cause;
+    return cause.kind === "truncated"
+      ? { kind: "exceeds-file" }
+      : { kind: "not-pe" };
   }
+};
+
+const createPeResolver = (fileSize: number, read: FileRangeReader) => {
+  const extents = new Map<number, PeExtent>();
+  return async (
+    candidate: RawInventoryCandidate,
+  ): Promise<RawInventoryCandidate | undefined> => {
+    const { offset } = candidate;
+    const size = fileSize - offset;
+    const source = {
+      size,
+      prefix: await read(offset, Math.min(size, 64)),
+      readRange: (at: number, length: number) => read(offset + at, length),
+    };
+    let pe: number;
+    try {
+      pe = await readPeHeaderOffset(source);
+    } catch (cause) {
+      if (!(cause instanceof ParseFailureError)) throw cause;
+      if (cause.kind !== "truncated") return undefined;
+      return { ...candidate, length: null, extent: "exceeds-file" };
+    }
+    const header = offset + pe;
+    const extent = extents.get(header) ?? (await readPeExtent(pe, source));
+    extents.set(header, extent);
+    if (extent.kind === "not-pe") return undefined;
+    const available = Math.min(size, MAX_PE_FILE_BYTES);
+    if (extent.kind === "exceeds-file" || extent.imageEnd > available)
+      return { ...candidate, length: null, extent: "exceeds-file" };
+    return {
+      ...candidate,
+      length:
+        extent.certificateEnd <= available
+          ? extent.certificateEnd
+          : extent.imageEnd,
+      extent: "declared",
+    };
+  };
 };
 
 const rangeEntropy = async (
@@ -160,14 +204,17 @@ const nextProbes = ({
       operation: high ? "inspect_byte_entropy" : "inspect_file_strings",
       range: {
         offset: largest.offset,
-        length: high
-          ? Math.min(largest.length, ENTROPY_PROBE_BYTES)
-          : largest.length,
+        length: Math.min(
+          largest.length,
+          high ? ENTROPY_PROBE_BYTES : STRINGS_PROBE_BYTES,
+        ),
       },
       requires_copy: false,
       rationale: high
         ? "The largest unexplained range has high entropy; one call at the default block size covers at most 128 MiB of it."
-        : "The largest unexplained range may hold readable strings.",
+        : largest.length > STRINGS_PROBE_BYTES
+          ? `The largest unexplained range may hold readable strings; its first ${STRINGS_PROBE_BYTES.toLocaleString("en-US")} bytes always fit one call at the default settings, and a longer length fits when strings are sparse.`
+          : "The largest unexplained range may hold readable strings.",
     });
     probes.push({
       operation: "read_file_bytes",
@@ -196,10 +243,11 @@ const inventoryLimitations = (
     nextOffset,
     minimumZeroRun,
   }: { readonly nextOffset: number | null; readonly minimumZeroRun: number },
+  maxPeHeaderDistance: number,
 ): string[] => [
   "Candidates are signature matches, not identifications.",
   "zlib is not searched (its two-byte header matches random data), and raw deflate has no signature.",
-  "PE images whose header is more than 65,536 bytes after MZ are not searched.",
+  `PE images whose header is more than ${maxPeHeaderDistance.toLocaleString("en-US")} bytes after MZ are not searched${maxPeHeaderDistance < RAW_INVENTORY_PE_HEADER_DISTANCE.maximum ? `; raise max_pe_header_distance (at most ${RAW_INVENTORY_PE_HEADER_DISTANCE.maximum.toLocaleString("en-US")}) to search farther` : ""}.`,
   "A candidate's length is given only when its header declares one; a signature with an unknown extent stays inside an unexplained range.",
   "Entropy covers each whole unexplained range and does not separate compression from encryption.",
   ...(verdict === "unrecognised"
@@ -225,7 +273,10 @@ const inventoryLimitations = (
 
 const beginInventory = (
   classify: RootFormatClassifierFactory,
-  path: string,
+  {
+    path,
+    max_pe_header_distance: maxPeHeaderDistance,
+  }: { readonly path: string; readonly max_pe_header_distance: number },
   window: FileWindow,
 ): WindowedFileScan<RawInventory> => {
   const classifier = classify(window.size);
@@ -233,6 +284,7 @@ const beginInventory = (
     offset: window.offset,
     length: window.length,
     fileBytes: window.size,
+    maxPeHeaderDistance,
   });
   const leading = Buffer.alloc(Math.min(window.size, LEADING_BYTES));
   let scanned: ReturnType<typeof scanner.finish> | undefined;
@@ -246,11 +298,10 @@ const beginInventory = (
     },
     readRanges: async (read) => {
       scanned = scanner.finish();
+      const resolvePe = createPeResolver(window.size, read);
       for (const candidate of scanned.candidates) {
         const resolved =
-          candidate.format === "pe"
-            ? await resolvePe(candidate, window.size, read)
-            : candidate;
+          candidate.format === "pe" ? await resolvePe(candidate) : candidate;
         if (resolved !== undefined) candidates.push(resolved);
       }
       const layout = buildRawInventoryRanges(
@@ -306,7 +357,12 @@ const beginInventory = (
           nextOffset,
           windowEnd: window.offset + window.length,
         }),
-        limitations: inventoryLimitations(window, identity, scanned!),
+        limitations: inventoryLimitations(
+          window,
+          identity,
+          scanned!,
+          maxPeHeaderDistance,
+        ),
       };
     },
   };
@@ -333,12 +389,9 @@ export class RawInventoryService {
         activity: "raw inventory",
         descriptorLabel: "raw-inventory",
         unreadableMessage: "Could not read complete raw inventory evidence.",
-        parameters: (input) => ({
-          path: input.path,
-          offset: input.offset,
-          ...(input.length === undefined ? {} : { length: input.length }),
-        }),
-        begin: (input, window) => beginInventory(classify, input.path, window),
+        parameters: (input, rawInput) =>
+          callerAnalysisParameters(rawInput)(input),
+        begin: (input, window) => beginInventory(classify, input, window),
       },
       files,
       resources,

@@ -83,7 +83,10 @@ export interface WindowedFileInspectionSpec<
   readonly activity: string;
   readonly descriptorLabel: string;
   readonly unreadableMessage: string;
-  readonly parameters: (input: Input) => EvidenceObservationInput["parameters"];
+  readonly parameters: (
+    input: Input,
+    rawInput: unknown,
+  ) => EvidenceObservationInput["parameters"];
   readonly begin: (
     input: Input,
     window: FileWindow,
@@ -169,7 +172,7 @@ export class WindowedFileInspection<
           report,
           spec.provider,
           operation,
-          spec.parameters(input),
+          spec.parameters(input, rawInput),
           [],
           undefined,
           { immutable: true },

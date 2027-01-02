@@ -455,6 +455,9 @@ export const registerBinaryDiagnosticsCommands = (
         length: {
           description: "Window length in bytes; omit to extend through EOF",
         },
+        max_pe_header_distance: {
+          description: "Farthest PE header searched, in bytes after its MZ",
+        },
       },
     },
     deliverWithService(
