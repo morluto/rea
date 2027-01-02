@@ -2,7 +2,9 @@ import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
+import { expectCancellationDuringRetry } from "../../tests/fixtures/descriptorCloseFailure.js";
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 import {
   expectResultError,
   expectResultValue,
@@ -853,6 +855,59 @@ describe("Windows process sampling worker", () => {
     );
     allowClean = true;
     expect((await client.close()).ok).toBe(true);
+  });
+
+  it("cancels an observation waiting for retained Windows worker cleanup", async () => {
+    let allowClean = false;
+    const retry = phaseGate();
+    const launched = vi.fn();
+    const launchWorker: WindowsProcessSampleWorkerLauncher = () => {
+      const worker: OwnedWindowsProcessSampleWorker = {
+        resourceId: "windows-process-sample-worker:2001",
+        request: async () =>
+          JSON.stringify({ ok: true, result: makeSnapshot() }),
+        cleanup: async () => {
+          if (!allowClean)
+            return { cleaned: false, reason: "controlled job cleanup failure" };
+          await retry.hold();
+          return { cleaned: true, signaled: false };
+        },
+      };
+      launched(worker);
+      return worker;
+    };
+    const client = closedAfterTest(
+      new NativeWindowsProvider(
+        {},
+        "win32",
+        () => samplingAuthority(),
+        launchWorker,
+      ).createClient(peTarget),
+    );
+    const first = expectResultError(
+      await client.execute("sample_windows_process", ONE_SAMPLE),
+    );
+    expect(first).toBeInstanceOf(ProviderCleanupError);
+    expect(first.cleanupIncomplete).toBe(true);
+    expect(first.cleanupResources).toEqual([
+      "windows-process-sample-worker:2001",
+    ]);
+    expect(launched).toHaveBeenCalledTimes(1);
+    allowClean = true;
+    await expectCancellationDuringRetry(
+      retry,
+      (signal) =>
+        client.execute("sample_windows_process", ONE_SAMPLE, { signal }),
+      (held) => {
+        expect(held).toBeUndefined();
+        expect(launched).toHaveBeenCalledTimes(1);
+        expect(first.cleanupIncomplete).toBe(true);
+      },
+    );
+    expect(launched).toHaveBeenCalledTimes(1);
+    retry.release();
+    expect((await client.close()).ok).toBe(true);
+    expect(first.cleanupIncomplete).toBe(false);
   });
 
   it.each([{ protocolStdin: true }, { processSample: true }] as const)(
