@@ -18,6 +18,7 @@ import {
   type JavaScriptSemanticMemberEffect,
 } from "./javascriptSemanticState.js";
 import { evaluateSemanticExpressionProvenance } from "./javascriptSemanticValues.js";
+import { javaScriptRuntimeContext } from "./javascriptSourceParser.js";
 
 type JavaScriptModuleOrigin = ReturnType<
   typeof evaluateSemanticExpressionProvenance
@@ -121,153 +122,236 @@ export const isExpressFactoryCall = (
     isExpressFactoryOrigin,
   );
 
-const isSafeExpressModuleEscape = (
-  effect: {
-    readonly node?: t.Node | undefined;
-    readonly receiverEscape?: true | undefined;
-  },
-  state: JavaScriptSemanticAnalysisState,
-): boolean => {
-  if (effect.receiverEscape !== true || effect.node === undefined) return false;
-  if (
-    !t.isCallExpression(effect.node) &&
-    !t.isOptionalCallExpression(effect.node)
-  )
-    return false;
-  return hasSingleModuleOrCandidateProvenance(
-    evaluateSemanticExpressionProvenance(effect.node.callee, state),
-    isExpressSafeModuleOrigin,
-  );
-};
+export class ExpressProvenanceVerifier {
+  readonly #moduleTouchedAt = new WeakMap<t.Node, boolean>();
+  readonly #safeModuleEscapes = new WeakMap<object, boolean>();
+  readonly #safeInstanceEscapes = new WeakMap<
+    JavaScriptSemanticMemberEffect,
+    boolean
+  >();
 
-const isSafeExpressInstanceEscape = (
-  effect: JavaScriptSemanticMemberEffect,
-  allowedBindings: ReadonlySet<string>,
-  state: JavaScriptSemanticAnalysisState,
-): boolean => {
-  if (effect.receiverEscape !== true || effect.node === undefined) return false;
-  if (
-    !t.isCallExpression(effect.node) &&
-    !t.isOptionalCallExpression(effect.node)
-  )
-    return false;
-  const callee = unwrapJavaScriptExpression(effect.node.callee).node;
-  if (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee))
-    return false;
-  const method = semanticStaticPropertyName(callee.property, callee.computed);
-  if (method === undefined || !EXPRESS_SAFE_INSTANCE_METHODS.has(method))
-    return false;
-  let receiver = unwrapJavaScriptExpression(callee.object).node;
-  const visited = new Set<string>();
-  while (t.isIdentifier(receiver) && visited.size < MAX_ALIAS_HOPS) {
-    const binding = resolveSemanticBindingState(state, receiver, receiver.name);
-    if (binding === undefined || visited.has(binding.bindingId)) return false;
-    if (allowedBindings.has(binding.bindingId)) return true;
-    visited.add(binding.bindingId);
-    const initializer = semanticStableInitializer(binding, state);
-    if (initializer === undefined || initializer.projection.length !== 0)
-      return false;
-    receiver = unwrapJavaScriptExpression(initializer.node).node;
-  }
-  return false;
-};
+  constructor(private readonly state: JavaScriptSemanticAnalysisState) {}
 
-const isSafeExpressAppUseMount = (
-  escape: JavaScriptSemanticMemberEffect,
-  state: JavaScriptSemanticAnalysisState,
-  checkedBindings: Set<string>,
-): boolean => {
-  if (escape.node === undefined) return false;
-  if (
-    !t.isCallExpression(escape.node) &&
-    !t.isOptionalCallExpression(escape.node)
-  )
-    return false;
-  const callee = unwrapJavaScriptExpression(escape.node.callee).node;
-  if (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee))
-    return false;
-  if (semanticStaticPropertyName(callee.property, callee.computed) !== "use")
-    return false;
-  return isProvenExpressReceiverCall(
-    escape.node,
-    "use",
-    state,
-    checkedBindings,
-  );
-};
-
-const isProvenExpressReceiverCall = (
-  call: t.CallExpression | t.OptionalCallExpression,
-  method: string,
-  state: JavaScriptSemanticAnalysisState,
-  checkedBindings: Set<string>,
-): boolean => {
-  const callee = unwrapJavaScriptExpression(call.callee).node;
-  if (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee))
-    return false;
-  if (!state.memberMutationFactsComplete) return false;
-
-  const chain: JavaScriptSemanticBindingState[] = [];
-  const seen = new Set<string>();
-  let current = unwrapJavaScriptExpression(callee.object).node;
-
-  while (t.isIdentifier(current)) {
-    if (seen.size >= MAX_ALIAS_HOPS) return false;
-    const binding = resolveSemanticBindingState(state, current, current.name);
-    if (binding === undefined || seen.has(binding.bindingId)) return false;
-    seen.add(binding.bindingId);
-    if (!semanticBindingAtRead(binding, current, state).hasDefiniteInitializer)
-      return false;
-    const initializer = semanticStableInitializer(binding, state);
-    if (initializer === undefined || initializer.projection.length !== 0)
-      return false;
-    chain.push(binding);
-    current = unwrapJavaScriptExpression(initializer.node).node;
-  }
-
-  if (!t.isCallExpression(current) && !t.isOptionalCallExpression(current))
-    return false;
-  if (!isExpressFactoryCall(current, state)) return false;
-  const safeModuleEscape = (effect: {
-    readonly node?: t.Node | undefined;
-    readonly receiverEscape?: true | undefined;
-  }) => isSafeExpressModuleEscape(effect, state);
-  if (
-    requiredModuleMayHaveChangedAt(state, "express", call, safeModuleEscape) ||
-    requiredModuleMayHaveChangedAt(state, "express", current, safeModuleEscape)
-  ) {
-    return false;
-  }
-
-  for (const binding of chain) {
-    const changed = bindingMethodOrPrototypeMayHaveChangedAt(
-      binding,
-      method,
-      call,
-      state,
-      (escape) =>
-        (escape.path.length === 0 &&
-          isSafeExpressInstanceEscape(escape, seen, state)) ||
-        (escape.path.length === 0 &&
-          escape.receiverEscape !== true &&
-          !checkedBindings.has(binding.bindingId) &&
-          isSafeExpressAppUseMount(
-            escape,
-            state,
-            new Set([...checkedBindings, binding.bindingId]),
-          )),
+  #isModuleTouchedAt(site: t.Node): boolean {
+    const cached = this.#moduleTouchedAt.get(site);
+    if (cached !== undefined) return cached;
+    const touched = requiredModuleMayHaveChangedAt(
+      this.state,
+      "express",
+      site,
+      (effect) => this.#isSafeModuleEscape(effect),
     );
-    if (changed) return false;
+    this.#moduleTouchedAt.set(site, touched);
+    return touched;
   }
-  return true;
-};
+
+  #isSafeModuleEscape(effect: {
+    readonly node?: t.Node | undefined;
+    readonly receiverEscape?: true | undefined;
+  }): boolean {
+    const cached = this.#safeModuleEscapes.get(effect);
+    if (cached !== undefined) return cached;
+    const safe =
+      effect.receiverEscape === true &&
+      effect.node !== undefined &&
+      (t.isCallExpression(effect.node) ||
+        t.isOptionalCallExpression(effect.node)) &&
+      hasSingleModuleOrCandidateProvenance(
+        evaluateSemanticExpressionProvenance(effect.node.callee, this.state),
+        isExpressSafeModuleOrigin,
+      );
+    this.#safeModuleEscapes.set(effect, safe);
+    return safe;
+  }
+
+  #isSafeInstanceEscape(
+    effect: JavaScriptSemanticMemberEffect,
+    allowedBindings: ReadonlySet<string>,
+    checkedEscapes: WeakSet<JavaScriptSemanticMemberEffect>,
+  ): boolean {
+    const cached = this.#safeInstanceEscapes.get(effect);
+    if (cached !== undefined) return cached;
+    if (checkedEscapes.has(effect)) return false;
+    checkedEscapes.add(effect);
+    const safe = this.#checkSafeInstanceEscape(
+      effect,
+      allowedBindings,
+      checkedEscapes,
+    );
+    this.#safeInstanceEscapes.set(effect, safe);
+    return safe;
+  }
+
+  #checkSafeInstanceEscape(
+    effect: JavaScriptSemanticMemberEffect,
+    allowedBindings: ReadonlySet<string>,
+    checkedEscapes: WeakSet<JavaScriptSemanticMemberEffect>,
+  ): boolean {
+    if (effect.receiverEscape !== true || effect.node === undefined)
+      return false;
+    if (
+      !t.isCallExpression(effect.node) &&
+      !t.isOptionalCallExpression(effect.node)
+    )
+      return false;
+    const callee = unwrapJavaScriptExpression(effect.node.callee).node;
+    if (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee))
+      return false;
+    const method = semanticStaticPropertyName(callee.property, callee.computed);
+    if (method === undefined || !EXPRESS_SAFE_INSTANCE_METHODS.has(method))
+      return false;
+    let receiver = unwrapJavaScriptExpression(callee.object).node;
+    const visited = new Set<string>();
+    const chain: JavaScriptSemanticBindingState[] = [];
+    let matched = false;
+    while (t.isIdentifier(receiver) && visited.size < MAX_ALIAS_HOPS) {
+      const binding = resolveSemanticBindingState(
+        this.state,
+        receiver,
+        receiver.name,
+      );
+      if (binding === undefined || visited.has(binding.bindingId)) return false;
+      visited.add(binding.bindingId);
+      chain.push(binding);
+      if (allowedBindings.has(binding.bindingId)) {
+        matched = true;
+        break;
+      }
+      const initializer = semanticStableInitializer(binding, this.state);
+      if (initializer === undefined || initializer.projection.length !== 0)
+        return false;
+      receiver = unwrapJavaScriptExpression(initializer.node).node;
+    }
+    if (!matched) return false;
+    for (const binding of chain) {
+      const changed = bindingMethodOrPrototypeMayHaveChangedAt(
+        binding,
+        method,
+        effect.node,
+        this.state,
+        (nestedEscape) =>
+          nestedEscape.path.length === 0 &&
+          this.#isSafeInstanceEscape(
+            nestedEscape,
+            allowedBindings,
+            checkedEscapes,
+          ),
+      );
+      if (changed) return false;
+    }
+    return true;
+  }
+
+  #isSafeAppUseMount(
+    escape: JavaScriptSemanticMemberEffect,
+    checkedBindings: Set<string>,
+    checkedEscapes: WeakSet<JavaScriptSemanticMemberEffect>,
+  ): boolean {
+    if (escape.node === undefined) return false;
+    if (
+      !t.isCallExpression(escape.node) &&
+      !t.isOptionalCallExpression(escape.node)
+    )
+      return false;
+    const callee = unwrapJavaScriptExpression(escape.node.callee).node;
+    if (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee))
+      return false;
+    if (semanticStaticPropertyName(callee.property, callee.computed) !== "use")
+      return false;
+    return this.#isProvenReceiverCall(
+      escape.node,
+      "use",
+      checkedBindings,
+      checkedEscapes,
+    );
+  }
+
+  #isProvenReceiverCall(
+    call: t.CallExpression | t.OptionalCallExpression,
+    method: string,
+    checkedBindings: Set<string>,
+    checkedEscapes: WeakSet<JavaScriptSemanticMemberEffect>,
+  ): boolean {
+    const callee = unwrapJavaScriptExpression(call.callee).node;
+    if (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee))
+      return false;
+    if (!this.state.memberMutationFactsComplete) return false;
+
+    const chain: JavaScriptSemanticBindingState[] = [];
+    const seen = new Set<string>();
+    let current = unwrapJavaScriptExpression(callee.object).node;
+    const unknownRuntime =
+      javaScriptRuntimeContext(this.state.program) === "unknown";
+
+    while (t.isIdentifier(current)) {
+      if (seen.size >= MAX_ALIAS_HOPS) return false;
+      const binding = resolveSemanticBindingState(
+        this.state,
+        current,
+        current.name,
+      );
+      if (binding === undefined || seen.has(binding.bindingId)) return false;
+      seen.add(binding.bindingId);
+      if (
+        unknownRuntime &&
+        binding.declarationKinds.has("var") &&
+        this.state.scopesById.get(binding.scopeId)?.kind === "program"
+      )
+        return false;
+      if (
+        !semanticBindingAtRead(binding, current, this.state)
+          .hasDefiniteInitializer
+      )
+        return false;
+      const initializer = semanticStableInitializer(binding, this.state);
+      if (initializer === undefined || initializer.projection.length !== 0)
+        return false;
+      chain.push(binding);
+      current = unwrapJavaScriptExpression(initializer.node).node;
+    }
+
+    if (!t.isCallExpression(current) && !t.isOptionalCallExpression(current))
+      return false;
+    if (!isExpressFactoryCall(current, this.state)) return false;
+    if (this.#isModuleTouchedAt(call) || this.#isModuleTouchedAt(current))
+      return false;
+
+    for (const binding of chain) {
+      const changed = bindingMethodOrPrototypeMayHaveChangedAt(
+        binding,
+        method,
+        call,
+        this.state,
+        (escape) =>
+          (escape.path.length === 0 &&
+            this.#isSafeInstanceEscape(escape, seen, checkedEscapes)) ||
+          (escape.path.length === 0 &&
+            escape.receiverEscape !== true &&
+            !checkedBindings.has(binding.bindingId) &&
+            this.#isSafeAppUseMount(
+              escape,
+              new Set([...checkedBindings, binding.bindingId]),
+              checkedEscapes,
+            )),
+      );
+      if (changed) return false;
+    }
+    return true;
+  }
+
+  isProvenVerbCall(
+    call: t.CallExpression | t.OptionalCallExpression,
+    method: string,
+  ): boolean {
+    if (!EXPRESS_HTTP_METHODS.has(method) || call.arguments.length < 2)
+      return false;
+    return this.#isProvenReceiverCall(call, method, new Set(), new WeakSet());
+  }
+}
 
 export const isProvenExpressVerbCall = (
   call: t.CallExpression | t.OptionalCallExpression,
   method: string,
   index: JavaScriptBindingIndex,
-): boolean => {
-  if (!EXPRESS_HTTP_METHODS.has(method) || call.arguments.length < 2)
-    return false;
-  return isProvenExpressReceiverCall(call, method, index.bindings, new Set());
-};
+): boolean =>
+  new ExpressProvenanceVerifier(index.bindings).isProvenVerbCall(call, method);

@@ -1405,6 +1405,35 @@ export const semanticReferenceChangedSinceDeclaration = (
   return metadata.resolution !== "resolved" || changed;
 };
 
+const moduleOriginBindingsCache = new WeakMap<
+  JavaScriptSemanticAnalysisState,
+  Map<string, readonly JavaScriptSemanticBindingState[]>
+>();
+
+const bindingsWithModuleOrigin = (
+  state: JavaScriptSemanticAnalysisState,
+  specifier: string,
+): readonly JavaScriptSemanticBindingState[] => {
+  let bySpecifier = moduleOriginBindingsCache.get(state);
+  if (bySpecifier === undefined) {
+    bySpecifier = new Map();
+    const collected = new Map<string, JavaScriptSemanticBindingState[]>();
+    for (const binding of state.bindingsById.values()) {
+      for (const origin of binding.directOrigins) {
+        let list = collected.get(origin.specifier);
+        if (list === undefined) {
+          list = [];
+          collected.set(origin.specifier, list);
+        }
+        if (list.at(-1) !== binding) list.push(binding);
+      }
+    }
+    for (const [key, list] of collected) bySpecifier.set(key, list);
+    moduleOriginBindingsCache.set(state, bySpecifier);
+  }
+  return bySpecifier.get(specifier) ?? [];
+};
+
 export const requiredModuleMayHaveChangedAt = (
   state: JavaScriptSemanticAnalysisState,
   specifier: string,
@@ -1419,9 +1448,7 @@ export const requiredModuleMayHaveChangedAt = (
     if (effect.kind === "write") return true;
     if (!isSafeEscape(effect)) return true;
   }
-  for (const binding of state.bindingsById.values()) {
-    if (!binding.directOrigins.some((origin) => origin.specifier === specifier))
-      continue;
+  for (const binding of bindingsWithModuleOrigin(state, specifier)) {
     for (const effect of semanticOpaqueReferenceEffects(binding, state)) {
       if (semanticEffectTiming(site, effect.node, state) !== "after")
         return true;

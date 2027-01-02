@@ -1724,6 +1724,16 @@ it.each([
     "routes.mjs",
     'import express from "express"; eval("express.Router = () => ({ get() {} })"); express.Router().get("/ghost", () => {});',
   ],
+  [
+    "replaced helper method before escape call",
+    "routes.mjs",
+    'import express from "express"; const app = express(); app.use = custom; app.use(middleware); app.get("/ghost", handler);',
+  ],
+  [
+    "program-level var overwritten on globalThis in unknown runtime",
+    "routes.js",
+    'var app = require("express")(); globalThis.app = fake; app.get("/ghost", handler);',
+  ],
 ] as const)(
   "refuses unproven or potentially mutated Express routes (%s)",
   (_label, filename, source) => {
@@ -1736,11 +1746,17 @@ it("records an unresolved router-call for dynamic Express paths without leaking 
   const facts = analyze(`
     import express from "express";
     const app = express();
+    const prefix = flag ? "/api/a" : "/api/b";
     app.get("/api/ok", handler);
-    app.get((flag ? "/api/a" : "/api/b") + "/detail", handler);
+    app.get((flag ? "/api/c" : "/api/d") + "/detail", handler);
+    app.get(prefix + "/detail", handler);
   `);
   expect(facts.candidates.map(({ path }) => path)).toEqual(["/api/ok"]);
   expect(facts.unresolved).toEqual([
+    expect.objectContaining({
+      mechanism: "router-call",
+      reason: "The registered path is not a supported literal.",
+    }),
     expect.objectContaining({
       mechanism: "router-call",
       reason: "The registered path is not a supported literal.",

@@ -18,7 +18,10 @@ import {
   range as sourceRange,
   STATIC_ROUTE_CALL_NAMES,
 } from "./javascriptStaticAnalysisHelpers.js";
-import { traverseJavaScriptValueAstSteps } from "./javascriptSemanticTraversal.js";
+import {
+  childNodes,
+  traverseJavaScriptValueAstSteps,
+} from "./javascriptSemanticTraversal.js";
 import {
   semanticStableInitializer,
   type JavaScriptBindingIndex,
@@ -47,7 +50,7 @@ import {
 import { globalReferenceNamespace } from "./javascriptSemanticGlobalReference.js";
 import {
   EXPRESS_HTTP_METHODS,
-  isProvenExpressVerbCall,
+  ExpressProvenanceVerifier,
 } from "./javascriptExpressProvenance.js";
 import type {
   JavaScriptRouteCandidate,
@@ -819,6 +822,23 @@ export class JavaScriptRouteScan {
     )
       yield* index.indexMemberMutationFactsSteps();
     const claimedExpressArgs = new WeakSet<t.Node>();
+    const expressVerifier = new ExpressProvenanceVerifier(index.bindings);
+    const claimDynamicExpressArg = (rootArg: t.Node): void => {
+      const pending: t.Node[] = [rootArg];
+      const visited = new WeakSet<t.Node>();
+      while (pending.length > 0) {
+        const current = pending.pop()!;
+        if (visited.has(current) || !this.#queue(current)) continue;
+        visited.add(current);
+        claimedExpressArgs.add(current);
+        if (t.isIdentifier(current)) {
+          const resolved = this.#resolve(current, rootArg, index);
+          if (resolved !== undefined) pending.push(resolved.node);
+          continue;
+        }
+        for (const child of childNodes(current)) pending.push(child);
+      }
+    };
     for (const { node, method } of this.#expressCalls) {
       if (this.#result.capacity !== null) break;
       yield;
@@ -829,8 +849,8 @@ export class JavaScriptRouteScan {
         t.isArgumentPlaceholder(first)
       )
         continue;
-      if (!isProvenExpressVerbCall(node, method, index)) continue;
-      if (stringValue(first) === undefined) claimedExpressArgs.add(first);
+      if (!expressVerifier.isProvenVerbCall(node, method)) continue;
+      if (stringValue(first) === undefined) claimDynamicExpressArg(first);
       this.#registeredPath(first);
     }
     yield* this.#indexRouteParents(index);
