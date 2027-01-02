@@ -1405,6 +1405,102 @@ export const semanticReferenceChangedSinceDeclaration = (
   return metadata.resolution !== "resolved" || changed;
 };
 
+const moduleOriginBindingsCache = new WeakMap<
+  JavaScriptSemanticAnalysisState,
+  Map<string, readonly JavaScriptSemanticBindingState[]>
+>();
+
+const bindingsWithModuleOrigin = (
+  state: JavaScriptSemanticAnalysisState,
+  specifier: string,
+): readonly JavaScriptSemanticBindingState[] => {
+  let bySpecifier = moduleOriginBindingsCache.get(state);
+  if (bySpecifier === undefined) {
+    bySpecifier = new Map();
+    const collected = new Map<string, JavaScriptSemanticBindingState[]>();
+    for (const binding of state.bindingsById.values()) {
+      for (const origin of binding.directOrigins) {
+        let list = collected.get(origin.specifier);
+        if (list === undefined) {
+          list = [];
+          collected.set(origin.specifier, list);
+        }
+        if (list.at(-1) !== binding) list.push(binding);
+      }
+    }
+    for (const [key, list] of collected) bySpecifier.set(key, list);
+    moduleOriginBindingsCache.set(state, bySpecifier);
+  }
+  return bySpecifier.get(specifier) ?? [];
+};
+
+export const requiredModuleMayHaveChangedAt = (
+  state: JavaScriptSemanticAnalysisState,
+  specifier: string,
+  site: t.Node,
+  isSafeEscape: (effect: {
+    readonly node?: t.Node | undefined;
+    readonly receiverEscape?: true | undefined;
+  }) => boolean,
+): boolean => {
+  for (const effect of state.requiredModuleEffects.get(specifier) ?? []) {
+    if (semanticEffectTiming(site, effect.node, state) === "after") continue;
+    if (effect.kind === "write") return true;
+    if (!isSafeEscape(effect)) return true;
+  }
+  for (const binding of bindingsWithModuleOrigin(state, specifier)) {
+    for (const effect of semanticOpaqueReferenceEffects(binding, state)) {
+      if (semanticEffectTiming(site, effect.node, state) !== "after")
+        return true;
+    }
+    for (const writeNode of state.bindingWrites.get(binding.bindingId) ?? []) {
+      if (semanticEffectTiming(site, writeNode, state) !== "after") return true;
+    }
+    for (const write of binding.memberWrites) {
+      if (semanticEffectTiming(site, write.node, state) !== "after")
+        return true;
+    }
+    for (const escape of binding.escapedPaths) {
+      if (semanticEffectTiming(site, escape.node, state) === "after") continue;
+      if (!isSafeEscape(escape)) return true;
+    }
+  }
+  return (
+    state.requiredModuleEffects.has(specifier) &&
+    state.opaqueEffects.evalCalls.some(
+      (evalCall) => semanticEffectTiming(site, evalCall, state) !== "after",
+    )
+  );
+};
+
+export const bindingMethodOrPrototypeMayHaveChangedAt = (
+  binding: JavaScriptSemanticBindingState,
+  method: string,
+  site: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+  isSafeEscape: (effect: JavaScriptSemanticMemberEffect) => boolean,
+): boolean => {
+  for (const effect of semanticOpaqueReferenceEffects(binding, state)) {
+    if (semanticEffectTiming(site, effect.node, state) !== "after") return true;
+  }
+  for (const writeNode of state.bindingWrites.get(binding.bindingId) ?? []) {
+    if (semanticEffectTiming(site, writeNode, state) !== "after") return true;
+  }
+  const watchedPaths = [[method], ["__proto__"], ["constructor"]] as const;
+  for (const write of binding.memberWrites) {
+    if (semanticEffectTiming(site, write.node, state) === "after") continue;
+    if (watchedPaths.some((path) => semanticPathsOverlap(path, write.path)))
+      return true;
+  }
+  for (const escape of binding.escapedPaths) {
+    if (semanticEffectTiming(site, escape.node, state) === "after") continue;
+    if (!watchedPaths.some((path) => semanticPathsOverlap(path, escape.path)))
+      continue;
+    if (!isSafeEscape(escape)) return true;
+  }
+  return false;
+};
+
 export const semanticReadMayObserveEffect = (
   state: JavaScriptSemanticAnalysisState,
   ambientPaths: SemanticAmbientRootPaths,

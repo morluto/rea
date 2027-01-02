@@ -1,6 +1,7 @@
 import { appendAll } from "../appendAll.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { builtinResourceReleases } from "./javascriptBuiltinResourceMethods.js";
+import { isExpressFactoryCall } from "./javascriptExpressProvenance.js";
 import * as t from "@babel/types";
 import { semanticKnownSymbolKey } from "./javascriptSemanticPropertyKeys.js";
 import {
@@ -3098,6 +3099,7 @@ const observableMutationPaths = (
         ) {
           if (
             isSemanticModuleConversion(expression, state) ||
+            isExpressFactoryCall(expression, state) ||
             evaluateSemanticExpressionProvenance(
               expression.callee,
               state,
