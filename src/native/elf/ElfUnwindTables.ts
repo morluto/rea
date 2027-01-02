@@ -28,7 +28,6 @@ import { elfObjectTypeName } from "../../domain/native/elfNotes.js";
 import {
   ELF_UNWIND_LIMITATIONS,
   elfEhPointerEncodingName,
-  MAX_ELF_UNWIND_SYMBOLS,
   type ElfUnwindLimitationCode,
   type ElfUnwindRanges,
   type elfUnwindRangesSchema,
@@ -1062,10 +1061,13 @@ function* elfUnwindRangesSteps(
 
   const wantedStarts = new Set<bigint>();
   for (const range of ranges) wantedStarts.add(range.startValue);
-  const symbols = yield* scanSymbols(directory, wantedStarts, signal, {
-    fail,
-    note,
-  });
+  const symbols = yield* scanSymbols(
+    directory,
+    wantedStarts,
+    fileBytes,
+    signal,
+    { fail, note },
+  );
   if (relocatable) fail("Relocations are not applied.");
   const pageRanges = ranges.slice(input.offset, input.offset + input.limit);
   const containingSection = containingSectionIndex(
@@ -1816,6 +1818,7 @@ interface MatchedSymbol {
 function* scanSymbols(
   directory: ElfSectionDirectory,
   wanted: ReadonlySet<bigint>,
+  fileBytes: number,
   signal: AbortSignal | undefined,
   report: {
     readonly fail: (text: string) => void;
@@ -1832,7 +1835,8 @@ function* scanSymbols(
   const byIndex = new Map<number, NativeSection>();
   for (const section of directory.sections)
     if (!byIndex.has(section.index)) byIndex.set(section.index, section);
-  let remaining = MAX_ELF_UNWIND_SYMBOLS;
+  const maximum = Math.floor(fileBytes / standard);
+  let remaining = maximum;
   for (const table of tables) {
     assertArtifactReadActive(signal);
     if (table.compressed) {
@@ -1866,7 +1870,7 @@ function* scanSymbols(
     let count = Math.floor(size / width);
     if (count > remaining) {
       fail(
-        `Symbol tables were capped at ${String(MAX_ELF_UNWIND_SYMBOLS)} combined entries.`,
+        `Symbol tables were capped at ${String(maximum)} combined entries based on the admitted file size.`,
       );
       count = remaining;
     }
@@ -1877,7 +1881,6 @@ function* scanSymbols(
     let strWinBuf: Buffer = Buffer.alloc(0);
     let strWinStart = 0;
     const symtabBonus = table.type === SHT_SYMTAB ? 1 : 0;
-    const names = new Map<number, SymbolName | null>();
     let recentName: SymbolName | undefined;
     const entriesPerChunk = Math.max(
       1,
@@ -1926,61 +1929,58 @@ function* scanSymbols(
       );
       if (isArm && symbolType !== STT_NOTYPE) address &= ~1n;
       if (!wanted.has(address)) continue;
-      let name = names.get(nameOffset);
-      if (name === undefined) {
-        name = null;
-        if (nameOffset >= 0 && nameOffset < strSize) {
-          const offset = strStart + nameOffset;
+      const score =
+        (symbolType === STT_FUNC ? 4 : symbolType === STT_GNU_IFUNC ? 2 : 0) +
+        symtabBonus;
+      const previous = found.get(address);
+      if (previous !== undefined && score <= previous.score) continue;
+      let name: SymbolName | null = null;
+      if (nameOffset >= 0 && nameOffset < strSize) {
+        const offset = strStart + nameOffset;
+        if (
+          recentName !== undefined &&
+          offset >= recentName.offset &&
+          offset <= recentName.offset + recentName.contentBytes
+        ) {
+          const contentBytes =
+            recentName.offset + recentName.contentBytes - offset;
+          name = { contentBytes, offset };
+        } else {
+          const relative = offset - strWinStart;
+          let observed: ElfStringTableObservation | undefined;
+          if (relative >= 0 && relative < strWinBuf.length)
+            observed = observeElfStringTableEntry(
+              strWinBuf,
+              relative,
+              STREAM_WINDOW_BYTES,
+            );
           if (
-            recentName !== undefined &&
-            offset >= recentName.offset &&
-            offset <= recentName.offset + recentName.contentBytes
+            observed === undefined ||
+            (observed.state === "truncated" &&
+              strWinStart + strWinBuf.length < strEnd)
           ) {
-            const contentBytes =
-              recentName.offset + recentName.contentBytes - offset;
-            name = { contentBytes, offset };
-          } else {
-            const relative = offset - strWinStart;
-            let observed: ElfStringTableObservation | undefined;
-            if (relative >= 0 && relative < strWinBuf.length)
-              observed = observeElfStringTableEntry(
-                strWinBuf,
-                relative,
-                STREAM_WINDOW_BYTES,
-              );
-            if (
-              observed === undefined ||
-              (observed.state === "truncated" &&
-                strWinStart + strWinBuf.length < strEnd)
-            ) {
-              strWinBuf = yield* readSlice(
-                offset,
-                Math.min(STREAM_WINDOW_BYTES, strEnd - offset),
-              );
-              strWinStart = offset;
-              observed = observeElfStringTableEntry(
-                strWinBuf,
-                0,
-                STREAM_WINDOW_BYTES,
-              );
-            }
-            if (observed.state === "terminated") {
-              name = { contentBytes: observed.contentBytes, offset };
-              recentName = name;
-            }
+            strWinBuf = yield* readSlice(
+              offset,
+              Math.min(STREAM_WINDOW_BYTES, strEnd - offset),
+            );
+            strWinStart = offset;
+            observed = observeElfStringTableEntry(
+              strWinBuf,
+              0,
+              STREAM_WINDOW_BYTES,
+            );
+          }
+          if (observed.state === "terminated") {
+            name = { contentBytes: observed.contentBytes, offset };
+            recentName = name;
           }
         }
-        names.set(nameOffset, name);
       }
       if (name === null) {
         fail("A symbol name could not be read.");
         continue;
       }
       if (name.contentBytes === 0) continue;
-      const score =
-        (symbolType === STT_FUNC ? 4 : symbolType === STT_GNU_IFUNC ? 2 : 0) +
-        symtabBonus;
-      const previous = found.get(address);
       if (previous === undefined || score > previous.score)
         found.set(address, {
           name,

@@ -138,3 +138,25 @@ fileInspectionTest(
     expect(report.coverage.eh_frame_hdr_agreement).toBe("agree");
   },
 );
+
+fileInspectionTest(
+  "finds a function symbol beyond 65536 entries through CLI and MCP",
+  async ({ client }) => {
+    const path = await createTestTempFile(
+      "rea-elf-unwind-many-symbols-",
+      "program",
+      elfUnwindFixture({ header: "match", largeSymbolTables: true }),
+    );
+    const report = await inspect(client, path);
+    expect(report.ranges[0]?.symbol?.text).toBe("alpha");
+    expect(report.coverage).toMatchObject({
+      status: "complete",
+      ranges_with_symbols: 1,
+    });
+    expect(
+      report.limitations.some((limitation) =>
+        limitation.startsWith("Symbol tables were capped"),
+      ),
+    ).toBe(false);
+  },
+);
