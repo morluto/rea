@@ -467,6 +467,63 @@ describe("captureOwnedPlaywrightScreenshot", () => {
     });
   });
 
+  it("reports only the profile when a late browser closes before profile removal fails", async () => {
+    const controller = new AbortController();
+    const retained: AnalysisCleanupLease[] = [];
+    const close = vi.fn(async () => undefined);
+    let profilePath = "";
+    let settleLaunch!: (context: BrowserContext) => void;
+    const launch = vi.fn<ScenarioBrowserLauncher["launchPersistentContext"]>(
+      (profile) => {
+        profilePath = profile;
+        return new Promise<BrowserContext>((resolve) => {
+          settleLaunch = resolve;
+        });
+      },
+    );
+    let removalAttempts = 0;
+    const removalFailure = new Error("profile busy");
+    const removeDirectory = vi.fn(async (path: string) => {
+      removalAttempts += 1;
+      if (removalAttempts === 1) throw removalFailure;
+      await rm(path, { recursive: true, force: true });
+    });
+    const capture = captureOwnedPlaywrightScreenshot(
+      captureWebScreenshotInputSchema.parse({
+        url: "https://app.example.test/",
+        command_timeout_ms: 50,
+      }),
+      environment,
+      {
+        launcher: { launchPersistentContext: launch },
+        platform: "linux",
+        signal: controller.signal,
+        retainCleanup: (lease) => retained.push(lease),
+        removeDirectory,
+      },
+    ).catch((cause: unknown) => cause);
+    await waitFor(() => expect(launch).toHaveBeenCalledOnce());
+    controller.abort("caller cancelled");
+    await expect(capture).resolves.toMatchObject({
+      reason: "cancelled",
+      operation: "capture_web_screenshot",
+    });
+    await waitFor(() => expect(retained).toHaveLength(1));
+    settleLaunch({ close } as unknown as BrowserContext);
+    await waitFor(() => expect(removeDirectory).toHaveBeenCalledOnce());
+    expect(close).toHaveBeenCalledOnce();
+    expect(retained[0]!.released).toBe(false);
+    expect(retained[0]!.cleanupResources).toEqual(["browser_profile"]);
+    await expect(access(profilePath)).resolves.toBeUndefined();
+    await expect(retained[0]!.release()).resolves.toBeUndefined();
+    expect(retained[0]!.released).toBe(true);
+    expect(close).toHaveBeenCalledOnce();
+    expect(removeDirectory).toHaveBeenCalledTimes(2);
+    await expect(access(profilePath)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
   it("refuses a main-frame navigation outside allowed_origins during screenshot capture", async () => {
     const fake = fakeContext();
     vi.mocked(fake.page.screenshot).mockImplementationOnce(async () => {

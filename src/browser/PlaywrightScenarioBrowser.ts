@@ -1300,6 +1300,7 @@ export const launchOwnedPlaywrightBrowser = async (
         : undefined;
     const lateClose =
       lateLaunch === undefined ? undefined : new RetryableClose();
+    let browserClosurePending = lateLaunch !== undefined;
     const cleanup = new AnalysisCleanupLease(
       async () => {
         if (lateLaunch === undefined || lateClose === undefined) {
@@ -1314,12 +1315,19 @@ export const launchOwnedPlaywrightBrowser = async (
               await lateContext.close();
             }
           });
+          browserClosurePending = false;
         }
         await removeDirectory(profilePath);
       },
       lateLaunch === undefined
         ? ["browser_profile"]
-        : ["browser_process", "browser_profile"],
+        : {
+            get cleanupResources() {
+              return browserClosurePending
+                ? ["browser_process", "browser_profile"]
+                : ["browser_profile"];
+            },
+          },
     );
     const primary =
       launchStarted && !(cause instanceof AnalysisError)
