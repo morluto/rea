@@ -16,6 +16,7 @@ import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { providerCleanupErrorFromFailures } from "../domain/analysisErrorCleanup.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { RetainedCommandCleanup } from "../process/RetainedCommandCleanup.js";
+import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import {
   OwnedCommandFailure,
   runOwnedCommand,
@@ -82,7 +83,9 @@ export class ScreenJudgeProcess {
   constructor(readonly environment: Readonly<NodeJS.ProcessEnv>) {}
 
   readonly judge: ScreenJudge = async (verifier, check, image, signal) => {
-    const cleanup = await this.close();
+    const cleanup = await waitForAbortable(this.close(), signal);
+    if (cleanup instanceof AbortedWait)
+      throw cancelledBy("check_build_task", cleanup);
     if (!cleanup.verified) {
       const pending = [...this.#retained].map((item) => item.failure);
       if (pending.length === 1) throw pending[0];

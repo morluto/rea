@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { chmod } from "node:fs/promises";
 import { dirname } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 
 import {
@@ -14,7 +15,9 @@ import type {
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { ScreenJudgeProcess } from "./ScreenJudgeProcess.js";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 import { waitFor } from "../../tests/support/testWait.js";
 
 vi.mock("./AgentEnvComputerHelper.js", async (importOriginal) => ({
@@ -329,4 +332,53 @@ it("falls back to the failure message when the judge wrote no stderr", async () 
     "The bundle's screen judge failed: exited 2",
   );
   expect(await judge.close()).toMatchObject({ verified: true });
+});
+
+it("cancels a judge that waits for retained cleanup to settle", async () => {
+  const stop = vi.fn<ProviderProcessSupervisor["stop"]>();
+  const dispose = vi.fn();
+  const owner = { stop, dispose } as unknown as ProviderProcessSupervisor;
+  stop.mockResolvedValueOnce(stillRunning);
+  vi.mocked(runOwnedCommand).mockRejectedValueOnce(
+    new OwnedCommandFailure(
+      "cancelled",
+      "cancelled",
+      null,
+      "still running",
+      undefined,
+      ["run"],
+      owner,
+    ),
+  );
+  const judge = new ScreenJudgeProcess({});
+  const first: unknown = await judgeFailure(judge);
+  expect(first).toBeInstanceOf(ProviderCleanupError);
+  expect((first as ProviderCleanupError).cleanupIncomplete).toBe(true);
+  expect(await judge.close()).toMatchObject({ verified: false });
+  const gate = phaseGate();
+  stop.mockImplementationOnce(async () => {
+    await gate.hold();
+    return terminated;
+  });
+  const launches = vi.mocked(runOwnedCommand).mock.calls.length;
+  const controller = new AbortController();
+  const reason = new Error("cancel while retained judge cleanup settles");
+  const waiting = judgeFailure(judge, controller.signal);
+  await gate.reached(waiting, "retained screen judge cleanup");
+  controller.abort(reason);
+  const settled = await Promise.race([
+    waiting,
+    nextTurn("waiting for retained screen judge cleanup" as const),
+  ]);
+  if (typeof settled === "string") throw new Error(settled);
+  expect(settled).toBeInstanceOf(AnalysisCancelledError);
+  expect((settled as AnalysisCancelledError).cause).toBe(reason);
+  expect(projectAnalysisError(settled as AnalysisCancelledError).code).toBe(
+    "cancelled",
+  );
+  expect(vi.mocked(runOwnedCommand).mock.calls).toHaveLength(launches);
+  expect((first as ProviderCleanupError).cleanupIncomplete).toBe(true);
+  gate.release();
+  expect(await judge.close()).toMatchObject({ verified: true });
+  expect((first as ProviderCleanupError).cleanupIncomplete).toBe(false);
 });
