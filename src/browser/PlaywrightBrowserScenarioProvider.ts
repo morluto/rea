@@ -47,6 +47,7 @@ import {
 } from "../domain/browserObservationError.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import type {
   RetainBrowserScenarioCleanup,
   BrowserScenarioSessionOpener,
@@ -418,7 +419,17 @@ export class PlaywrightBrowserScenarioProvider implements BrowserScenarioCapture
     scenario: BrowserScenario,
     options: ExecutionOptions,
   ): Promise<Result<BrowserScenarioCapture, AnalysisError>> {
-    const pending = await this.#retryCleanup();
+    const retried = await waitForAbortable(
+      this.#retryCleanup(),
+      options.signal,
+    );
+    if (retried instanceof AbortedWait)
+      return err(
+        new BrowserObservationError(OPERATION, "cancelled", {
+          cause: retried.carried,
+        }),
+      );
+    const pending = retried;
     if (pending !== undefined) return err(pending);
     const retained: AnalysisCleanupLease[] = [];
     try {
